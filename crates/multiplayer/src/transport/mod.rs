@@ -2,13 +2,17 @@
 //! top of the platform library; [`simulated`] is the deterministic one for tests.
 
 use std::sync::Arc;
+use std::time::Duration;
 
+pub mod framing;
 pub mod simulated;
 #[cfg(not(target_family = "wasm"))]
 pub mod tcp;
 pub mod udp;
 #[cfg(feature = "websocket")]
 pub mod websocket;
+
+pub use framing::Framing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerId(pub u64);
@@ -70,5 +74,14 @@ pub trait Transport: Send {
     /// transports return the datagram limit.
     fn max_packet_len(&self) -> usize {
         64 * 1024
+    }
+    /// How messages are framed for `peer`. Defaults to [`Framing::LinkFragments`] with
+    /// [`max_packet_len`](Self::max_packet_len).
+    fn framing(&self, _peer: PeerId) -> Framing {
+        Framing::LinkFragments { max_packet: self.max_packet_len() }
+    }
+    /// Called once per logical network update before polling or flushing.
+    fn begin_tick(&mut self, _elapsed: Duration) -> Result<(), TransportError> {
+        Ok(())
     }
 }

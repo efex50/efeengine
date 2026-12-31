@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use efe_net_protocol::{Header, Message, Reason, Snapshot, WireError, seq_diff, seq_newer};
+use efe_net_protocol::{Header, Message, PROTOCOL_VERSION, Reason, Snapshot, WireError, seq_diff, seq_newer};
 use efeengine_core::engine::Engine;
 use efeengine_core::engine::EngineState;
 use efeengine_core::engine::components::{GlobalTransform, Parent, Transform};
@@ -13,13 +13,13 @@ use efeengine_core::glam::Vec2;
 use efeengine_core::hecs::{Entity, World};
 
 use crate::input::{InputBuffer, InputInfo, NetInput, from_bytes};
-use crate::link::{Link, Refused};
+use crate::link::{Link, LinkError, Refused};
 use crate::plugin::Config;
 use crate::replication::capture::Capture;
 use crate::replication::view::{self, Candidate, PeerView};
 use crate::replication::{NetId, Replicated, Replication};
 use crate::sim::{SimFn, SimStep};
-use crate::transport::{Channel, PeerId, Transport, TransportEvent};
+use crate::transport::{Channel, PeerId, Transport, TransportError, TransportEvent};
 
 /// Bad packets or rate violations within [`STRIKE_WINDOW`] after which a client is dropped.
 const MAX_STRIKES: u32 = 64;
@@ -97,6 +97,7 @@ pub struct ServerSession<I> {
     capture: Capture,
     tick: u32,
     sessions: u64,
+    last_tick: Option<Duration>,
     pub(crate) simulate: Option<SimFn<I>>,
     pub(crate) join: Option<JoinFn>,
     pub(crate) leave: Option<LeaveFn>,
@@ -117,6 +118,7 @@ impl<I: NetInput> ServerSession<I> {
             capture: Capture::default(),
             tick: 0,
             sessions: 0,
+            last_tick: None,
             simulate: None,
             join: None,
             leave: None,
@@ -161,13 +163,17 @@ impl<I: NetInput> ServerSession<I> {
 
     pub(crate) fn receive(&mut self, engine: &mut Engine) {
         let now = Duration::from_secs_f64(engine.time().elapsed());
+        let elapsed = self.last_tick.replace(now).map_or(Duration::ZERO, |prev| now.saturating_sub(prev));
+        if let Err(e) = transport(&mut self.transport).begin_tick(elapsed) {
+            log::warn!("server transport begin_tick: {e}");
+        }
         loop {
             match transport(&mut self.transport).poll() {
                 Ok(Some(TransportEvent::Connected(id))) => {
                     if self.peers.len() >= self.config.max_clients {
                         let mut link = Link::new(id, now, true, &self.config.limits);
-                        self.send_control(&mut link, &Message::Reject { reason: Reason::Full });
-                        link.flush(transport(&mut self.transport), &self.config.limits);
+                        let _ = self.send_control(&mut link, &Message::Reject { reason: Reason::Full });
+                        link.flush_final(transport(&mut self.transport), &self.config.limits);
                         let _ = transport(&mut self.transport).disconnect(id);
                         continue;
                     }
@@ -214,22 +220,25 @@ impl<I: NetInput> ServerSession<I> {
         for id in late {
             self.drop_peer(engine, id, Some(Reason::Timeout));
         }
-        self.flush();
+        self.flush(engine, now);
     }
 
-    fn send_control(&mut self, link: &mut Link, message: &Message) {
+    fn send_control(&mut self, link: &mut Link, message: &Message) -> Result<(), LinkError> {
         let header = Header { tick: self.tick, ..Header::default() };
-        let max_packet = transport(&mut self.transport).max_packet_len().min(self.config.limits.max_datagram);
-        link.send(Channel::Control, header, message, max_packet, &self.config.limits);
+        let framing = transport(&mut self.transport).framing(link.peer);
+        link.send(framing, Channel::Control, header, message, &self.config.limits)
     }
 
     fn packet(&mut self, engine: &mut Engine, id: PeerId, channel: Channel, data: &[u8], now: Duration) {
-        let max_packet = transport(&mut self.transport).max_packet_len();
+        let framing = transport(&mut self.transport).framing(id);
         let Some(peer) = self.peers.get_mut(&id) else { return };
-        let (header, message) = match peer.link.receive(channel, data, now, max_packet, &self.config.limits) {
+        let (header, message) = match peer.link.receive(channel, data, now, framing, &self.config.limits) {
             Ok(Some(m)) => m,
             Ok(None) => return,
-            Err(Refused::Bad(WireError::UnsupportedVersion(_))) => return self.drop_peer(engine, id, Some(Reason::Version)),
+            Err(Refused::Bad(WireError::UnsupportedVersion(v))) => {
+                log::warn!("peer {id:?} uses unsupported protocol version {v} (expected {PROTOCOL_VERSION})");
+                return self.drop_peer(engine, id, Some(Reason::Version));
+            }
             Err(e) => {
                 let reason = match e {
                     Refused::RateLimit => Reason::RateLimit,
@@ -293,7 +302,11 @@ impl<I: NetInput> ServerSession<I> {
         let Some(mut peer) = self.peers.remove(&id) else { return };
         peer.link.session = session;
         peer.ready = true;
-        self.send_control(&mut peer.link, &welcome);
+        if let Err(e) = self.send_control(&mut peer.link, &welcome) {
+            log::warn!("failed to queue welcome for peer {id:?}: {e}");
+            self.peers.insert(id, peer);
+            return self.drop_peer(engine, id, Some(reason_for(&e)));
+        }
         if let Some(join) = &mut self.join {
             let avatar = join(engine, id);
             let _ = engine.world_mut().insert_one(avatar, Replicated);
@@ -305,10 +318,14 @@ impl<I: NetInput> ServerSession<I> {
     /// Remove a client; `reason` is sent to it first.
     fn drop_peer(&mut self, engine: &mut Engine, id: PeerId, reason: Option<Reason>) {
         let Some(mut peer) = self.peers.remove(&id) else { return };
-        if let Some(reason) = reason {
+        let already_gone = matches!(peer.link.failed(), Some(LinkError::Transport(TransportError::NotConnected)));
+        if let Some(reason) = reason
+            && !already_gone
+        {
             let message = if peer.ready { Message::Disconnect { reason } } else { Message::Reject { reason } };
-            self.send_control(&mut peer.link, &message);
-            peer.link.flush(transport(&mut self.transport), &self.config.limits);
+            if self.send_control(&mut peer.link, &message).is_ok() {
+                peer.link.flush_final(transport(&mut self.transport), &self.config.limits);
+            }
         }
         let _ = transport(&mut self.transport).disconnect(id);
         if let Some(avatar) = peer.avatar {
@@ -318,6 +335,32 @@ impl<I: NetInput> ServerSession<I> {
                     let _ = engine.world_mut().despawn(avatar);
                 }
             }
+        }
+    }
+
+    fn drop_failed_peers(&mut self, engine: &mut Engine) {
+        let failed: Vec<(PeerId, Option<Reason>)> = self
+            .peers
+            .iter()
+            .filter_map(|(&id, p)| {
+                let err = p.link.failed()?;
+                let reason = reason_for_opt(err);
+                match err {
+                    LinkError::Framing(_) | LinkError::Transport(TransportError::TooLarge) => {
+                        log::error!("dropping peer {id:?}: {err}");
+                    }
+                    LinkError::Transport(TransportError::NotConnected) => {
+                        log::debug!("peer {id:?}: {err}");
+                    }
+                    _ => {
+                        log::warn!("dropping peer {id:?}: {err}");
+                    }
+                }
+                Some((id, reason))
+            })
+            .collect();
+        for (id, reason) in failed {
+            self.drop_peer(engine, id, reason);
         }
     }
 
@@ -359,7 +402,6 @@ impl<I: NetInput> ServerSession<I> {
         let world = &*world;
 
         let expiry = self.config.expiry_ticks;
-        let max_packet = transport(&mut self.transport).max_packet_len();
         let max_lag = expiry.saturating_mul(MAX_LAG);
         // what is lost is found by acknowledgements; the age only bounds what is remembered
         let limits = view::Limits {
@@ -378,7 +420,9 @@ impl<I: NetInput> ServerSession<I> {
             .filter(|_| budgeted)
             .map(|(&id, t)| Candidate { id, tracked: t, latest: t.latest(), position: position(world, t.entity) })
             .collect();
+        let t = transport(&mut self.transport);
         for (&id, peer) in self.peers.iter_mut().filter(|(_, p)| p.ready) {
+            let framing = t.framing(id);
             if let Some(view) = &mut peer.view {
                 let avatar = peer.avatar.filter(|&e| world.contains(e));
                 let center = avatar.and_then(|e| position(world, e));
@@ -414,7 +458,7 @@ impl<I: NetInput> ServerSession<I> {
                     peer.full_snapshots += 1;
                     (Channel::Control, Message::Snapshot(snapshot))
                 };
-                peer.link.send(channel, header, &message, max_packet, &self.config.limits);
+                let _ = peer.link.send(framing, channel, header, &message, &self.config.limits);
                 continue;
             }
             if let (Some(full), Some(acked)) = (peer.pending_full, peer.acked)
@@ -453,7 +497,7 @@ impl<I: NetInput> ServerSession<I> {
                 peer.full_snapshots += 1;
                 (Channel::Control, Message::Snapshot(snapshot))
             };
-            peer.link.send(channel, header, &message, max_packet, &self.config.limits);
+            let _ = peer.link.send(framing, channel, header, &message, &self.config.limits);
         }
         // a pending full older than the lag limit means a link that will never catch up
         let floor = self.tick.wrapping_sub(max_lag);
@@ -461,21 +505,32 @@ impl<I: NetInput> ServerSession<I> {
             needed = floor;
         }
         self.capture.prune(needed.wrapping_sub(1));
-        let overflowed: Vec<PeerId> = self.peers.iter().filter(|(_, p)| p.link.overflowed).map(|(&id, _)| id).collect();
-        for id in overflowed {
-            self.drop_peer(engine, id, Some(Reason::Timeout));
-        }
-        self.flush();
+        let now = Duration::from_secs_f64(engine.time().elapsed());
+        self.flush(engine, now);
     }
 
-    fn flush(&mut self) {
+    fn flush(&mut self, engine: &mut Engine, now: Duration) {
         let t = transport(&mut self.transport);
         for peer in self.peers.values_mut() {
-            peer.link.flush(t, &self.config.limits);
+            let _ = peer.link.flush(t, now, &self.config.limits, self.config.idle_timeout);
         }
         if let Err(e) = t.flush() {
             log::warn!("server transport: {e}");
         }
+        self.drop_failed_peers(engine);
+    }
+}
+
+fn reason_for(err: &LinkError) -> Reason {
+    reason_for_opt(err).unwrap_or(Reason::Quit)
+}
+
+fn reason_for_opt(err: &LinkError) -> Option<Reason> {
+    match err {
+        LinkError::Framing(_) | LinkError::Transport(TransportError::TooLarge) => Some(Reason::Protocol),
+        LinkError::QueueFull { .. } | LinkError::SendBlocked { .. } | LinkError::Transport(TransportError::Io(_)) => Some(Reason::Timeout),
+        LinkError::Transport(TransportError::NotConnected) => None,
+        LinkError::Transport(TransportError::WouldBlock) => Some(Reason::Timeout),
     }
 }
 

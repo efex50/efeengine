@@ -1,0 +1,406 @@
+//! Runs the shared transport contract suite against every built-in transport.
+
+#[path = "../common/mod.rs"]
+mod common;
+mod simulated;
+mod suite;
+#[cfg(not(target_family = "wasm"))]
+mod tcp;
+#[cfg(not(target_family = "wasm"))]
+mod udp;
+#[cfg(not(target_family = "wasm"))]
+mod udp_proxy;
+#[cfg(all(not(target_family = "wasm"), feature = "websocket", feature = "client", feature = "server"))]
+mod websocket;
+mod whole;
+
+use std::time::Duration;
+
+use efeengine_multiplayer::{Config, Replicate};
+use simulated::SimFixture;
+use suite::{
+    control_is_complete_and_ordered, disconnect_delivers_prior_control, rough_network_prediction_converges, session_replicates_world,
+    sizes_and_unknown_peers,
+};
+
+// --- Simulated (unreliable, virtual clock) ---
+
+#[test]
+fn simulated_lossy_control_is_complete_and_ordered() {
+    control_is_complete_and_ordered(SimFixture::new(simulated::LOSSY, false));
+}
+
+#[test]
+fn simulated_clean_sizes_and_unknown_peers() {
+    sizes_and_unknown_peers(SimFixture::new(efeengine_multiplayer::transport::simulated::Conditions::default(), false));
+}
+
+#[test]
+fn simulated_lossy_disconnect_delivers_prior_control() {
+    disconnect_delivers_prior_control(SimFixture::new(simulated::LOSSY, false));
+}
+
+#[test]
+fn simulated_lossy_session_replicates_world() {
+    session_replicates_world(simulated::session_pair(simulated::LOSSY, false, Config::default(), Replicate::LATEST));
+}
+
+#[test]
+fn simulated_rough_network_converges() {
+    rough_network_prediction_converges(simulated::session_pair(simulated::ROUGH, false, Config::default(), Replicate::PREDICTED));
+}
+
+// --- Simulated (in-order reliable, virtual clock) ---
+
+#[test]
+fn simulated_ordered_control_is_complete_and_ordered() {
+    control_is_complete_and_ordered(SimFixture::new(simulated::LOSSY, true));
+}
+
+#[test]
+fn simulated_ordered_sizes_and_unknown_peers() {
+    sizes_and_unknown_peers(SimFixture::new(simulated::LOSSY, true));
+}
+
+#[test]
+fn simulated_ordered_disconnect_delivers_prior_control() {
+    disconnect_delivers_prior_control(SimFixture::new(simulated::LOSSY, true));
+}
+
+#[test]
+fn simulated_ordered_session_replicates_world() {
+    session_replicates_world(simulated::session_pair(simulated::LOSSY, true, Config::default(), Replicate::LATEST));
+}
+
+// --- Custom UDP (native, loopback fault proxy) ---
+
+#[cfg(not(target_family = "wasm"))]
+mod udp_tests {
+    use super::*;
+    use efeengine_multiplayer::transport::udp::UdpConfig;
+    use suite::keepalive_holds_idle_and_silence_ends_it;
+    use udp::UdpFixture;
+    use udp_proxy::{CLEAN, LOSSY, ROUGH};
+
+    #[test]
+    fn udp_lossy_control_is_complete_and_ordered() {
+        control_is_complete_and_ordered(UdpFixture::new(LOSSY, UdpConfig::default()));
+    }
+
+    #[test]
+    fn udp_clean_sizes_and_unknown_peers() {
+        sizes_and_unknown_peers(UdpFixture::new(CLEAN, UdpConfig::default()));
+    }
+
+    #[test]
+    fn udp_lossy_disconnect_delivers_prior_control() {
+        disconnect_delivers_prior_control(UdpFixture::new(LOSSY, UdpConfig::default()));
+    }
+
+    #[test]
+    fn udp_keepalive_holds_idle_and_silence_ends_it() {
+        let idle = Duration::from_millis(400);
+        let cfg = UdpConfig { idle_timeout: idle, keepalive: Duration::from_millis(50), ..Default::default() };
+        keepalive_holds_idle_and_silence_ends_it(UdpFixture::new(CLEAN, cfg), idle);
+    }
+
+    #[test]
+    fn udp_lossy_session_replicates_world() {
+        session_replicates_world(udp::session_pair(LOSSY, Config::default(), Replicate::LATEST));
+    }
+
+    #[test]
+    fn udp_rough_network_converges() {
+        rough_network_prediction_converges(udp::session_pair(ROUGH, Config::default(), Replicate::PREDICTED));
+    }
+}
+
+// --- TCP (native, loopback) ---
+
+#[cfg(not(target_family = "wasm"))]
+mod tcp_tests {
+    use super::*;
+    use efeengine_multiplayer::transport::tcp::TcpConfig;
+    use tcp::TcpFixture;
+
+    #[test]
+    fn tcp_control_is_complete_and_ordered() {
+        control_is_complete_and_ordered(TcpFixture::new(TcpConfig::default()));
+    }
+
+    #[test]
+    fn tcp_sizes_and_unknown_peers() {
+        sizes_and_unknown_peers(TcpFixture::new(TcpConfig::default()));
+    }
+
+    #[test]
+    fn tcp_disconnect_delivers_prior_control() {
+        disconnect_delivers_prior_control(TcpFixture::new(TcpConfig::default()));
+    }
+
+    #[test]
+    fn tcp_session_replicates_world() {
+        session_replicates_world(tcp::session_pair(TcpConfig::default(), Config::default(), Replicate::LATEST));
+    }
+
+    #[test]
+    fn tcp_prediction_converges() {
+        rough_network_prediction_converges(tcp::session_pair(TcpConfig::default(), Config::default(), Replicate::PREDICTED));
+    }
+}
+
+// --- WebSocket (native, feature `websocket`) ---
+
+#[cfg(all(not(target_family = "wasm"), feature = "websocket", feature = "client", feature = "server"))]
+mod websocket_tests {
+    use super::*;
+    use efeengine_multiplayer::transport::websocket::WebSocketConfig;
+    use websocket::WebSocketFixture;
+
+    #[test]
+    fn websocket_control_is_complete_and_ordered() {
+        control_is_complete_and_ordered(WebSocketFixture::new(WebSocketConfig::default()));
+    }
+
+    #[test]
+    fn websocket_sizes_and_unknown_peers() {
+        sizes_and_unknown_peers(WebSocketFixture::new(WebSocketConfig::default()));
+    }
+
+    #[test]
+    fn websocket_disconnect_delivers_prior_control() {
+        disconnect_delivers_prior_control(WebSocketFixture::new(WebSocketConfig::default()));
+    }
+
+    #[test]
+    fn websocket_session_replicates_world() {
+        session_replicates_world(websocket::session_pair(WebSocketConfig::default(), Config::default(), Replicate::LATEST));
+    }
+
+    #[test]
+    fn websocket_prediction_converges() {
+        rough_network_prediction_converges(websocket::session_pair(WebSocketConfig::default(), Config::default(), Replicate::PREDICTED));
+    }
+}
+
+// --- Framing::Whole (virtual clock) + B1 regression checks ---
+
+mod whole_and_framing_tests {
+    use std::sync::atomic::Ordering;
+
+    use efeengine_core::prelude::*;
+    use efeengine_multiplayer::protocol::{Fragment, Header, Message, PROTOCOL_VERSION, Reason, encode};
+    use efeengine_multiplayer::transport::simulated::{Conditions, SimNetwork};
+    use efeengine_multiplayer::{
+        Channel, ClientSession, ClientStatus, MultiplayerPlugin, NetAppExt, PeerId, ServerSession, Transport, TransportError,
+        TransportEvent,
+    };
+
+    use super::*;
+    use crate::common::{DT, Move, headless, register};
+    use whole::{WholeFixture, WireCounters};
+
+    #[test]
+    fn whole_lossy_control_is_complete_and_ordered() {
+        control_is_complete_and_ordered(WholeFixture::new(simulated::LOSSY, 2 << 20, 64 * 1024));
+    }
+
+    #[test]
+    fn whole_clean_sizes_and_unknown_peers() {
+        sizes_and_unknown_peers(WholeFixture::new(Conditions::default(), 4096, 1200));
+    }
+
+    #[test]
+    fn whole_lossy_disconnect_delivers_prior_control() {
+        disconnect_delivers_prior_control(WholeFixture::new(simulated::LOSSY, 2 << 20, 64 * 1024));
+    }
+
+    #[test]
+    fn whole_lossy_session_replicates_world_without_efen_fragmentation() {
+        let (pair, server_c, client_c) = whole::session_pair(simulated::LOSSY, 2 << 20, 1200, Config::default(), Replicate::LATEST);
+        session_replicates_world(pair);
+        assert_eq!(server_c.fragments_sent.load(Ordering::Relaxed), 0, "server must not EFEN-fragment on Framing::Whole");
+        assert_eq!(client_c.fragments_sent.load(Ordering::Relaxed), 0, "client must not EFEN-fragment on Framing::Whole");
+        assert!(server_c.largest_sent.load(Ordering::Relaxed) > 1200, "full snapshot should go as one whole message");
+    }
+
+    #[test]
+    fn whole_rough_network_converges() {
+        let (pair, server_c, client_c) = whole::session_pair(simulated::ROUGH, 2 << 20, 1200, Config::default(), Replicate::PREDICTED);
+        rough_network_prediction_converges(pair);
+        assert_eq!(server_c.fragments_sent.load(Ordering::Relaxed), 0);
+        assert_eq!(client_c.fragments_sent.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn whole_oversized_baseline_and_large_welcome_do_not_stall_or_fragment() {
+        let content = (0..45).map(|i| [i; 32]).collect();
+        let mut config = Config { content, ..Config::default() };
+        // Smaller than both the 401-entity baseline and the 45-hash Welcome.
+        config.limits.max_queued_outbound = 1024;
+        let (pair, server_c, client_c) = whole::session_pair(simulated::LOSSY, 2 << 20, 1200, config, Replicate::LATEST);
+        session_replicates_world(pair);
+        assert_eq!(server_c.fragments_sent.load(Ordering::Relaxed), 0);
+        assert_eq!(client_c.fragments_sent.load(Ordering::Relaxed), 0);
+        assert!(server_c.largest_sent.load(Ordering::Relaxed) > 1024);
+    }
+
+    #[test]
+    fn begin_tick_runs_once_per_frame_not_per_poll() {
+        let (mut pair, server_c, client_c) =
+            whole::session_pair(Conditions::default(), 64 * 1024, 1200, Config::default(), Replicate::LATEST);
+        pair.driver.step(Duration::from_secs_f64(DT));
+        let s_before = server_c.begin_ticks.load(Ordering::Relaxed);
+        let c_before = client_c.begin_ticks.load(Ordering::Relaxed);
+        for _ in 0..10 {
+            pair.driver.step(Duration::from_secs_f64(DT));
+            pair.server.run_frames(1, DT);
+            pair.client.run_frames(1, DT);
+        }
+        assert_eq!(server_c.begin_ticks.load(Ordering::Relaxed) - s_before, 10);
+        assert_eq!(client_c.begin_ticks.load(Ordering::Relaxed) - c_before, 10);
+    }
+
+    /// A server that refuses and closes at once: every send fails, its reason waits in the queue.
+    struct ClosedAfterReject(std::collections::VecDeque<TransportEvent>);
+
+    impl Transport for ClosedAfterReject {
+        fn poll(&mut self) -> Result<Option<TransportEvent>, TransportError> {
+            Ok(self.0.pop_front())
+        }
+        fn send(&mut self, _: PeerId, _: Channel, _: std::sync::Arc<[u8]>) -> Result<(), TransportError> {
+            Err(TransportError::NotConnected)
+        }
+        fn disconnect(&mut self, _: PeerId) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn flush(&mut self) -> Result<(), TransportError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_reason_of_a_server_that_already_closed_is_read() {
+        let peer = PeerId(1);
+        let reject: std::sync::Arc<[u8]> = encode(&Header::default(), &Message::Reject { reason: Reason::Full }).into();
+        for (reason, expected) in [(Some(reject), ClientStatus::Rejected(Reason::Full)), (None, ClientStatus::Disconnected(Reason::Quit))] {
+            let mut events = std::collections::VecDeque::from([TransportEvent::Connected(peer)]);
+            events.extend(reason.map(|data| TransportEvent::Packet(peer, Channel::Control, data)));
+            events.push_back(TransportEvent::Disconnected(peer));
+            let mut client = headless();
+            client.add_plugin(MultiplayerPlugin::<Move>::client(ClosedAfterReject(events), Config::default())).expect("client plugin");
+            register(&mut client, Replicate::LATEST);
+            client.run_frames(2, DT);
+            assert_eq!(client.resources().get::<ClientSession<Move>>().expect("session").status(), expected);
+        }
+    }
+
+    #[test]
+    fn mixed_protocol_version_is_rejected_immediately_on_both_sides() {
+        let net = SimNetwork::new(Conditions::default(), 77);
+        let mut server = headless();
+        server.add_plugin(MultiplayerPlugin::<Move>::server(net.server(), Config::default())).expect("server plugin");
+        register(&mut server, Replicate::LATEST);
+        let mut raw_client = net.connect();
+
+        let mut bad_version = encode(&Header::default(), &Message::Hello { schema_hash: 0, game: "game".into() });
+        bad_version[4..6].copy_from_slice(&(PROTOCOL_VERSION + 1).to_le_bytes());
+
+        net.advance(Duration::from_millis(10));
+        server.run_frames(1, DT);
+        raw_client
+            .send(efeengine_multiplayer::transport::simulated::SERVER, efeengine_multiplayer::Channel::Control, bad_version.clone().into())
+            .expect("send");
+        net.advance(Duration::from_millis(10));
+        server.run_frames(1, DT);
+        net.advance(Duration::from_millis(10));
+        let mut rejected = false;
+        while let Some(ev) = raw_client.poll().expect("poll") {
+            if let efeengine_multiplayer::TransportEvent::Packet(_, _, data) = ev
+                && matches!(
+                    efeengine_multiplayer::protocol::decode(&data, &efeengine_multiplayer::Limits::default()),
+                    Ok((_, Message::Reject { reason: Reason::Version }))
+                )
+            {
+                rejected = true;
+            }
+        }
+        assert!(rejected, "server must immediately reject unsupported protocol version");
+
+        // Now test the client side rejecting a server speaking another version.
+        let net2 = SimNetwork::new(Conditions::default(), 78);
+        let mut raw_server = net2.server();
+        let mut client = headless();
+        client.add_plugin(MultiplayerPlugin::<Move>::client(net2.connect(), Config::default())).expect("client plugin");
+        register(&mut client, Replicate::LATEST);
+        net2.advance(Duration::from_millis(10));
+        client.run_frames(1, DT);
+        let peer = match raw_server.poll().expect("poll") {
+            Some(efeengine_multiplayer::TransportEvent::Connected(p)) => p,
+            other => panic!("expected Connected, got {other:?}"),
+        };
+        let mut bad_welcome = encode(
+            &Header::default(),
+            &Message::Welcome { client: peer.0, schema_hash: 0, tick_rate: 60, scene: String::new(), content: vec![] },
+        );
+        bad_welcome[4..6].copy_from_slice(&(PROTOCOL_VERSION + 1).to_le_bytes());
+        raw_server.send(peer, efeengine_multiplayer::Channel::Control, bad_welcome.into()).expect("send");
+        net2.advance(Duration::from_millis(10));
+        client.run_frames(1, DT);
+        assert_eq!(client.resources().get::<ClientSession<Move>>().expect("session").status(), ClientStatus::Rejected(Reason::Version));
+    }
+
+    #[test]
+    fn client_fails_explicitly_when_single_input_exceeds_max_unreliable() {
+        let net = SimNetwork::new(Conditions::default(), 79);
+        let mut server = headless();
+        server.add_plugin(MultiplayerPlugin::<Move>::server(net.server(), Config::default())).expect("server plugin");
+        register(&mut server, Replicate::LATEST);
+        server.on_join::<Move>(|e, _| e.world_mut().spawn((Transform::default(),))).expect("on_join");
+
+        // 38 bytes holds the header (36) + count (2), not even a single Move input (11 bytes).
+        let client_transport = whole::WholeTransport::new(net.connect(), 64 * 1024, 38, WireCounters::default());
+        let mut client = headless();
+        client.add_plugin(MultiplayerPlugin::<Move>::client(client_transport, Config::default())).expect("client plugin");
+        register(&mut client, Replicate::LATEST);
+
+        let mut status = ClientStatus::Connecting;
+        for _ in 0..30 {
+            net.advance(Duration::from_secs_f64(DT));
+            server.run_frames(1, DT);
+            client.run_frames(1, DT);
+            status = client.resources().get::<ClientSession<Move>>().expect("session").status();
+            if matches!(status, ClientStatus::Disconnected(_)) {
+                break;
+            }
+        }
+        assert_eq!(status, ClientStatus::Disconnected(Reason::Protocol));
+    }
+
+    #[test]
+    fn server_rejects_efen_fragment_on_whole_peer() {
+        let net = SimNetwork::new(Conditions::default(), 80);
+        let server_transport = whole::WholeTransport::new(net.server(), 64 * 1024, 1200, WireCounters::default());
+        let mut server = headless();
+        server.add_plugin(MultiplayerPlugin::<Move>::server(server_transport, Config::default())).expect("server plugin");
+        register(&mut server, Replicate::LATEST);
+        let mut raw_client = net.connect();
+        net.advance(Duration::from_millis(10));
+        server.run_frames(1, DT);
+        let frag = encode(&Header::default(), &Message::Fragment(Fragment { message: 1, index: 0, count: 2, total: 10, data: vec![1; 5] }));
+        for _ in 0..70 {
+            raw_client
+                .send(efeengine_multiplayer::transport::simulated::SERVER, efeengine_multiplayer::Channel::Control, frag.clone().into())
+                .expect("send");
+            net.advance(Duration::from_millis(1));
+            server.run_frames(1, DT);
+        }
+        assert_eq!(server.resources().get::<ServerSession<Move>>().expect("session").clients().count(), 0);
+        let mut disconnected = false;
+        net.advance(Duration::from_millis(10));
+        while let Some(ev) = raw_client.poll().expect("poll") {
+            disconnected |= matches!(ev, efeengine_multiplayer::TransportEvent::Disconnected(_));
+        }
+        assert!(disconnected, "server must drop a whole-framing peer sending EFEN fragments");
+    }
+}

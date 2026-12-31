@@ -11,17 +11,27 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/replication/view.rs` | per-client baselines per entity: byte budget, priority, interest (below) |
 | `src/smoothing.rs` | decaying presentation offset for prediction corrections |
 | `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote interpolation (below) |
-| `src/link.rs` | per-peer sequence, fragmentation, outbox, rate limit |
+| `src/link.rs` | per-peer sequence, `Framing` enforcement, fragmentation, separate ordinary/large-slot outbox, stale state replacement, explicit `LinkError`, rate limit |
 | `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
-| `src/transport/` | `Transport` trait and `SimulatedTransport` |
+| `src/transport/` | `Transport` trait (`framing`, `begin_tick`), `framing.rs` (`Framing::LinkFragments` / `Framing::Whole`, `FramingError`), and `SimulatedTransport` |
 | `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
 | `src/transport/websocket.rs` | feature `websocket` (enables `websocket-tls`): `WebSocketServer` (native, `ws://`), `WebSocketClient` (native and browser, `ws://` and `wss://`) |
 | `examples/websocket_*`, `tests/web/`, `tests/websocket_tls.rs` | browser test (wasm client against a native server) and native `wss://` TLS tests |
 | `src/transport/udp/` | `UdpTransport` (native): `mod` connections and handshake, `admission` cookie and per-address shares, `wire` datagram format, `reliable` ordered stream |
 | `src/side.rs` | re-exports `Role` and `Side` from `efeengine_core::efemod::systems`, plus `SideSystems` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
 
-Packets carrying control messages are at most `min(Limits::max_datagram,
-Transport::max_packet_len)`; larger messages are fragmented.
+Each peer is framed via `Transport::framing(peer)`. `Framing::LinkFragments { max_packet }`
+fragments messages above `min(max_packet, Limits::max_message, Limits::max_reassembled)`.
+`Framing::Whole { max_message, max_unreliable }` sends complete encoded EFEN messages without EFEN
+fragmentation, promotes `State` messages above `max_unreliable` to `Control` when they fit
+`max_message`, shrinks `Input` redundancy (or fails explicitly with `Reason::Protocol` if even one
+input cannot fit) so inputs never become reliable, and rejects inbound `Message::Fragment`.
+`Transport::begin_tick(elapsed)` is called once per frame before polling. Outbound queues keep
+ordinary bytes (`<= Limits::max_queued_outbound`) separate from a single reserved large-message slot
+for oversized baselines; `flush` allows one oversized front packet per flush so a legal baseline
+cannot stall permanently. Unsent `State`/`Input` messages are replaced by newer ones and evicted
+when `Control` needs room; `TooLarge`, `QueueFull`, `NotConnected`, and sustained `WouldBlock`
+past `idle_timeout` produce explicit `LinkError` disconnects instead of silent drops.
 
 Order in a frame: `PreUpdate` receives and applies; each `FixedUpdate` step simulates avatars first
 and captures (server) or records (client) last, through `Commands::engine_task`.
@@ -92,10 +102,14 @@ Per IPv4 address or IPv6 /64, a server takes 16 connections and remembers 32 han
 (64 and 4,096 in all; `UdpConfig`). When a total is reached a newcomer takes a place from the
 address holding the most.
 
-Limits: `ServerSession` sizes its control messages by `Limits::max_datagram` (1,200), not by the
-transport, so a `Welcome` above 1,171 bytes (about 35 content hashes) does not go over UDP.
+Framing: `ServerSession` uses each peer's `Transport::framing(peer)` rather than capping control
+messages to `Limits::max_datagram`, so a `Welcome` larger than 1,171 bytes is fragmented over UDP
+and sent whole over transports with a larger packet or whole-message limit.
 
-`tests/udp.rs` runs it through a lossy in-process proxy.
+`tests/transport_contract/` runs the reusable contract suite (including rough-network conditions)
+against simulated (lossy, ordered and `Framing::Whole`), UDP (via the extracted `udp_proxy.rs`),
+TCP and WebSocket (`--features websocket`). `tests/udp.rs` keeps UDP-only cookie, amplification and
+1,200-byte datagram assertions.
 
 `examples/net_game` uses all three transports: its server can listen on several at once through a
 small multiplexing `Transport` of its own, and its client also runs in the browser.
