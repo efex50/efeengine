@@ -23,9 +23,9 @@ use crate::suite::{
 };
 use crate::udp_proxy::{CLEAN, Conditions, LOSSY, Proxy, local_addr};
 
-const PROTOCOL_ID: u64 = 0xEFE1_2026_0001;
+pub(super) const PROTOCOL_ID: u64 = 0xEFE1_2026_0001;
 
-fn token_for(
+pub(super) fn token_for(
     key: &ServerKey,
     protocol_id: u64,
     client_id: u64,
@@ -49,7 +49,12 @@ fn token_for(
     .expect("generate local connect token")
 }
 
-fn server_and_proxy(conditions: Conditions, limits: RenetLimits, key: &ServerKey, protocol_id: u64) -> (RenetServerTransport, Proxy) {
+pub(super) fn server_and_proxy(
+    conditions: Conditions,
+    limits: RenetLimits,
+    key: &ServerKey,
+    protocol_id: u64,
+) -> (RenetServerTransport, Proxy) {
     // Reserve the server port first so the proxy targets it, then bind the server at that exact
     // address with `public_addresses: [proxy.addr()]`.
     let server_probe = UdpSocket::bind(local_addr()).expect("reserve server port");
@@ -169,7 +174,7 @@ impl TransportFixture for RenetFixture {
     }
 }
 
-struct ProxyDriver(Proxy);
+pub(super) struct ProxyDriver(pub(super) Proxy);
 
 impl SessionDriver for ProxyDriver {
     fn step(&mut self, _dt: Duration) {
@@ -400,7 +405,7 @@ pub fn wrong_key_wrong_protocol_and_expired_token_are_rejected() {
     assert_rejected("expired token", &mut server, &mut client, &mut proxy, &[secret_hex]);
 }
 
-fn assert_rejected(
+pub(super) fn assert_rejected(
     label: &str,
     server: &mut RenetServerTransport,
     client: &mut RenetClientTransport,

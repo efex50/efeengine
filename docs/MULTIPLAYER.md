@@ -23,13 +23,17 @@ never duplicate them. It runs natively (TCP, UDP, WebSocket) and compiles for th
 `examples/net_game` (see its README) is a server-authoritative arena with a native and a browser client. What
 was measured with it, on one machine:
 
-- Over UDP with 150 ms delay each way, 30 ms jitter and 5% loss (`tests/rough_network.rs`): the own player
-  moves in the first frame after an input, both clients end at the server's positions, and there were no
-  corrections after joining. Players do not collide, so nothing but lost input can make one.
+- Over UDP, encrypted `renet`, and WebSocket with 150 ms delay each way, ±30 ms jitter and 5% loss/stalls
+  (`tests/rough_network.rs`, plus 5% dup / 10% reorder variants for UDP and `renet`): the own player moves in
+  the first frame after an input and all clients end at the server's positions. On UDP and `renet` there were
+  0 corrections after joining; WebSocket stalled head-of-line (15–18 corrections, largest step 14.94 vs 2.33
+  normal).
 - 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
+- Loopback wire benchmark across custom UDP, encrypted `renet`, WebSocket and TCP (package B7): see
+  [docs/reports/2027-01-01-transport-benchmark.md](reports/2027-01-01-transport-benchmark.md).
 - A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
 
-Not built: server-side TLS termination, rough-network/load comparisons across transports (B7), WebTransport.
+Not built: server-side TLS termination, WebTransport.
 Mixed-transport server integration in `examples/net_game` (B6) is built: `net_game_server --public` binds
 encrypted `renet` and `AdmittedWebSocketServer` together through `TransportMux` with one shared
 `SharedAdmissionLedger`, `require_admission` defense-in-depth, env/file-only keys, and an optional embedded
@@ -53,6 +57,10 @@ are built (see `crates/multiplayer/structure.md`).
 `renet` notes for server owners: bind to `0.0.0.0` only together with `public_addresses`, because a
 connect token must name the address it is for. `renetcode` logs an error for every packet it cannot
 decode, so set the `renetcode` log target to `off` on a public server; anyone can send it junk.
+`RenetLimits::default().control_resend` is a fixed 100 ms (upstream `renet` 2.0.1 is not RTT-adaptive):
+keep per-tick state deltas within `max_unreliable` (1,200 B) using `Config::budget` / `interest_radius`
+so snapshots are not promoted to reliable `Control`, or raise `control_resend` above expected RTT
+(see [reports/2027-01-01-transport-benchmark.md](reports/2027-01-01-transport-benchmark.md)).
 
 ## Admission and deployment
 
