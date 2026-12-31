@@ -26,11 +26,15 @@
 //! that order. Hot reload of source items is `Scripting::check_sources`.
 
 mod assets;
+mod fingerprint;
+mod folder;
 mod preset;
+mod sources;
 #[cfg(all(test, feature = "efa", not(target_family = "wasm")))]
 mod systems_pack_tests;
 
 pub use preset::{ModOverride, Preset, PresetPolicy};
+pub(crate) use sources::Origin;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,9 +42,9 @@ use efemod::{Manifest, Package, PackageError, ResolveProblem, Version};
 
 use super::Scripting;
 use super::components::{ModComponent, parse_components, same_declarations};
-use super::load::{FolderKept, ModBody, ModItem, ModSource};
+use super::load::ModSource;
 use super::mods::ModOptions;
-use super::types::{Grant, LogLevel, ModError, ModuleId, PackageInfo, ScriptError, is_buke_ns, is_canonical_wire_vec, same_layout};
+use super::types::{Grant, LogLevel, ModError, ModuleId, PackageInfo, ScriptError, is_buke_ns};
 use crate::engine::resources::Resources;
 use crate::engine::types::TypeRegistry;
 use hecs::World;
@@ -267,49 +271,83 @@ impl Scripting {
         components: &[ModComponent],
         user_provided: bool,
     ) -> Result<Negotiated, ModError> {
+        let (res, warnings) = self.negotiate_raw(manifest, module, components, user_provided);
+        for w in warnings {
+            self.log(LogLevel::Warn, w);
+        }
+        res
+    }
+
+    /// Like [`negotiate`](Self::negotiate), but returns policy warnings instead of logging them
+    /// so a skipped dependent rebuild does not re-emit identical warnings.
+    fn negotiate_raw(
+        &mut self,
+        manifest: &Manifest,
+        module: &efevm::Module,
+        components: &[ModComponent],
+        user_provided: bool,
+    ) -> (Result<Negotiated, ModError>, Vec<String>) {
         let imports = imports_of(module);
         let events: Vec<String> =
             module.data().event_namespaces().into_iter().filter(|ns| *ns != manifest.id).map(str::to_string).collect();
         let req = ModRequest { manifest, imports: &imports, events: &events, components };
         let exact = self.policy.exact_namespaces();
         let res = self.policy.grant(&req);
-        for w in self.policy.drain_warnings() {
-            self.log(LogLevel::Warn, w);
-        }
-        let mut grant = res.map_err(|reason| ModError::Denied { id: manifest.id.clone(), reason })?;
-        grant.jit &= !user_provided;
-        grant.namespaces = if exact {
-            grant.namespaces.into_iter().filter(|g| manifest.permissions.namespaces.contains(g)).collect()
-        } else {
-            intersect(&grant.namespaces, &manifest.permissions.namespaces)
-        };
-        grant.shader = grant.shader.intersect(manifest.permissions.shader);
-        let mut allowed = grant.namespaces.clone();
-        allowed.extend(manifest.dependencies.iter().map(|d| d.id.clone()));
-        let mut bad: Vec<String> = Vec::new();
-        for ns in imports.iter().chain(&events).filter(|ns| !is_buke_ns(ns) && !efemod::is_shader_ns(ns)) {
-            if !allowed.iter().any(|p| covers(p, ns)) && !bad.contains(ns) {
-                bad.push(ns.clone());
+        let warnings = self.policy.drain_warnings();
+        let negotiate_res = (|| {
+            let mut grant = res.map_err(|reason| ModError::Denied { id: manifest.id.clone(), reason })?;
+            grant.jit &= !user_provided;
+            grant.namespaces = if exact {
+                grant.namespaces.into_iter().filter(|g| manifest.permissions.namespaces.contains(g)).collect()
+            } else {
+                intersect(&grant.namespaces, &manifest.permissions.namespaces)
+            };
+            grant.shader = grant.shader.intersect(manifest.permissions.shader);
+            let mut allowed = grant.namespaces.clone();
+            allowed.extend(manifest.dependencies.iter().map(|d| d.id.clone()));
+            let mut bad: Vec<String> = Vec::new();
+            for ns in imports.iter().chain(&events).filter(|ns| !is_buke_ns(ns) && !efemod::is_shader_ns(ns)) {
+                if !allowed.iter().any(|p| covers(p, ns)) && !bad.contains(ns) {
+                    bad.push(ns.clone());
+                }
+            }
+            if !bad.is_empty() {
+                return Err(ModError::NotGranted { id: manifest.id.clone(), namespaces: bad });
+            }
+            if components.len() as u64 > grant.max_component_types as u64 {
+                return Err(ModError::Component {
+                    id: manifest.id.clone(),
+                    component: String::new(),
+                    reason: format!("{} component types declared, the grant allows {}", components.len(), grant.max_component_types),
+                });
+            }
+            if let Some(c) = components.iter().find(|c| c.size() > grant.max_component_size) {
+                return Err(ModError::Component {
+                    id: manifest.id.clone(),
+                    component: c.name.clone(),
+                    reason: format!("{} bytes, the grant allows {}", c.size(), grant.max_component_size),
+                });
+            }
+            Ok(Negotiated { grant, allowed })
+        })();
+        (negotiate_res, warnings)
+    }
+
+    /// Loaded modules that depend on `idx`: they import a namespace it owns (or copy a struct
+    /// or use an event of it), or declare it in their manifest.
+    pub(crate) fn direct_dependents(&self, idx: usize) -> Vec<usize> {
+        let mut v = self.dependents_of(idx);
+        let name = &self.modules[idx].name;
+        for (j, m) in self.modules.iter().enumerate() {
+            if j != idx
+                && m.loaded
+                && !v.contains(&j)
+                && m.package.as_ref().is_some_and(|p| p.manifest.dependencies.iter().any(|d| d.id == *name))
+            {
+                v.push(j);
             }
         }
-        if !bad.is_empty() {
-            return Err(ModError::NotGranted { id: manifest.id.clone(), namespaces: bad });
-        }
-        if components.len() as u64 > grant.max_component_types as u64 {
-            return Err(ModError::Component {
-                id: manifest.id.clone(),
-                component: String::new(),
-                reason: format!("{} component types declared, the grant allows {}", components.len(), grant.max_component_types),
-            });
-        }
-        if let Some(c) = components.iter().find(|c| c.size() > grant.max_component_size) {
-            return Err(ModError::Component {
-                id: manifest.id.clone(),
-                component: c.name.clone(),
-                reason: format!("{} bytes, the grant allows {}", c.size(), grant.max_component_size),
-            });
-        }
-        Ok(Negotiated { grant, allowed })
+        v
     }
 
     /// Would the package `bytes` pass the checks that come before instantiating it? The reader
@@ -429,11 +467,26 @@ impl Scripting {
     /// the handlers get `unload` then `commit` and the [`PackageInfo`] is replaced; on failure
     /// the old version keeps running.
     pub(crate) fn reload_package_parsed(&mut self, idx: usize, b: Built, res: &mut Resources) -> Result<(), ModError> {
+        self.reload_package_inner(idx, b, res, false).map(|_| ())
+    }
+
+    /// Like [`reload_package_parsed`](Self::reload_package_parsed), returning `Ok(false)` without
+    /// touching the live slot when `only_if_behavior_changed` is `true` and both the behavioral
+    /// fingerprint and the negotiated grant/allow-list match the loaded package.
+    pub(super) fn reload_package_inner(
+        &mut self,
+        idx: usize,
+        b: Built,
+        res: &mut Resources,
+        only_if_behavior_changed: bool,
+    ) -> Result<bool, ModError> {
         let Built { pkg, label, hash, user_provided } = b;
         let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
         // A replacement in place keeps what the loaded one was: a folder rebuild or a watched
         // path does not say.
         let user_provided = user_provided || self.modules[idx].package.as_ref().is_some_and(|p| p.user_provided);
+        let new_fp = only_if_behavior_changed
+            .then(|| fingerprint::behavioral_fingerprint(&manifest, &module_bytes, roots.as_deref(), user_provided));
         let name = self.modules[idx].name.clone();
         #[cfg(feature = "buke")]
         let buke_meta = self.decode_and_validate_meta(&name, &module, &module_bytes, roots.as_deref())?;
@@ -443,8 +496,8 @@ impl Scripting {
         }
         self.check_game(&manifest)?;
         self.check_deps(&manifest)?;
-        // Loaded dependents must accept the new version.
-        for d in self.dependents_of(idx) {
+        // Loaded dependents (including manifest-only ones) must accept the new version.
+        for d in self.direct_dependents(idx) {
             let Some(p) = self.modules[d].package.as_ref() else { continue };
             if let Some(dep) = p.manifest.dependencies.iter().find(|x| x.id == name)
                 && !dep.req.matches(&manifest.version)
@@ -464,8 +517,29 @@ impl Scripting {
                 reason: "the declared components changed; a hot reload in place cannot migrate them (use Engine::reload_mod, or the engine's reload_mods)".to_string(),
             });
         }
-        let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components, user_provided)?;
         let system_plan = super::system_plan::SystemPlan::build(&module, &manifest.systems)?;
+        let (neg_res, warnings) = self.negotiate_raw(&manifest, &module, &components, user_provided);
+        let Negotiated { grant, allowed } = match neg_res {
+            Ok(n) => n,
+            Err(e) => {
+                for w in warnings {
+                    self.log(LogLevel::Warn, w);
+                }
+                return Err(e);
+            }
+        };
+        if only_if_behavior_changed
+            && self.modules[idx].package.as_ref().is_some_and(|p| {
+                Some(fingerprint::package_fingerprint(p)) == new_fp
+                    && p.grant == grant
+                    && self.modules[idx].allowed.as_deref() == Some(allowed.as_slice())
+            })
+        {
+            return Ok(false);
+        }
+        for w in warnings {
+            self.log(LogLevel::Warn, w);
+        }
         let routes = self.route_assets(&manifest, &assets)?;
         let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
         let doc = manifest.namespace_doc();
@@ -493,7 +567,7 @@ impl Scripting {
                 let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
                 let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
                 self.modules[idx].package = Some(info);
-                Ok(())
+                Ok(true)
             }
             Err(e) => {
                 let slot = &mut self.modules[idx];
@@ -503,344 +577,6 @@ impl Scripting {
                     slot.buke_quota = old_quota;
                 }
                 Err(e.into())
-            }
-        }
-    }
-
-    /// The game index (the registry's without the namespaces and types of loaded modules)
-    /// merged with the index of each declared dependency, which `m` is compiled against.
-    #[cfg(feature = "efa")]
-    fn folder_index(&self, m: &Manifest) -> Result<efevm::api::ApiIndex, ModError> {
-        use efevm::api::ApiIndex;
-        let full = self.registry.index();
-        let owners: BTreeSet<&str> = self.modules.iter().filter(|x| x.loaded).map(|x| x.name.as_str()).collect();
-        let mut game = ApiIndex { game: full.game.clone(), ..ApiIndex::default() };
-        game.namespaces = full.namespaces.iter().filter(|n| !owners.contains(n.owner.as_str())).cloned().collect();
-        let keep: BTreeSet<&str> = game.namespaces.iter().map(|n| n.name.as_str()).collect();
-        game.types = full.types.iter().filter(|t| !owners.contains(t.owner.as_str())).cloned().collect();
-        game.functions = full.functions.iter().filter(|f| keep.contains(f.namespace.as_str())).cloned().collect();
-        game.events = full.events.iter().filter(|e| keep.contains(e.namespace.as_str())).cloned().collect();
-        let mut deps: Vec<ApiIndex> = m
-            .dependencies
-            .iter()
-            .filter_map(|d| self.modules.iter().find(|x| x.loaded && x.name == d.id))
-            .map(|x| efa::mod_folder::mod_index(&x.module, &x.name, x.version, &x.doc))
-            .collect();
-        // Reuse the live registry's canonical `BukeVec2`/`3`/`4` descriptor when independent mods
-        // each emitted their own identical copy, so `ApiIndex::merge` does not treat them as a clash.
-        for dep in &mut deps {
-            for ty in &mut dep.types {
-                if is_canonical_wire_vec(ty)
-                    && let Some(reg) = self.registry.struct_type(&ty.name)
-                    && is_canonical_wire_vec(reg)
-                    && same_layout(reg, ty)
-                {
-                    *ty = reg.clone();
-                }
-            }
-        }
-        let mut parts: Vec<&ApiIndex> = vec![&game];
-        parts.extend(deps.iter());
-        ApiIndex::merge(&parts).map_err(|e| ModError::Build(e.to_string()))
-    }
-
-    /// Read just the manifest of a mod folder and hash its files, so the caller can compare
-    /// before compiling anything.
-    #[cfg(feature = "efa")]
-    pub(crate) fn peek_folder(files: &dyn efa::asm::FileSource) -> Result<(Manifest, String), ModError> {
-        use efa::mod_folder::{BuildLimits, LimitedSource, prepare_mod};
-        let limits = BuildLimits::default();
-        let lim = LimitedSource::new(files, &limits);
-        let prep = prepare_mod(&lim, &limits).map_err(ModError::Build)?;
-        Ok((prep.manifest, Self::folder_hash(files)?))
-    }
-
-    /// The content hash of a mod folder: blake3 over every file, sorted by path, each as
-    /// its path and its bytes (both length-prefixed). A source that cannot list its files
-    /// gets a hash that is unique to this call, so it always counts as changed.
-    #[cfg(feature = "efa")]
-    fn folder_hash(files: &dyn efa::asm::FileSource) -> Result<String, ModError> {
-        use efa::asm::FileSource;
-        use efa::mod_folder::{BuildLimits, LimitedSource};
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static UNLISTED: AtomicU64 = AtomicU64::new(0);
-        let mut h = blake3::Hasher::new();
-        let Some(mut list) = files.list() else {
-            h.update(b"efe-mod-unlisted\0");
-            h.update(&UNLISTED.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-            return Ok(h.finalize().to_hex().to_string());
-        };
-        list.sort();
-        list.dedup();
-        if let Ok(text) = files.read("mod.toml")
-            && let Ok(mt) = efa::mod_folder::read_mod_toml(&text)
-            && mt.build.is_wasm()
-        {
-            let entry_raw = mt.build.wasm.as_deref().unwrap_or(&mt.build.entry);
-            let what = if mt.build.wasm.is_some() { "wasm" } else { "entry" };
-            let entry = efa::mod_folder::inside(entry_raw, what).map_err(ModError::Build)?.join("/");
-            let assets_dir = efa::mod_folder::inside(&mt.build.assets, "assets").map_err(ModError::Build)?.join("/");
-            let assets_prefix = format!("{assets_dir}/");
-            list.retain(|p| p == "mod.toml" || p == &entry || p.starts_with(&assets_prefix));
-        }
-        let limits = BuildLimits::default();
-        let lim = LimitedSource::new(files, &limits);
-        h.update(b"efe-mod-folder\0");
-        for path in list {
-            let bytes = lim.read_bytes(&path).map_err(|e| ModError::Build(format!("{path}: {e}")))?;
-            h.update(&(path.len() as u64).to_le_bytes());
-            h.update(path.as_bytes());
-            h.update(&(bytes.len() as u64).to_le_bytes());
-            h.update(&bytes);
-        }
-        Ok(h.finalize().to_hex().to_string())
-    }
-
-    /// Build a mod folder into a package: `prepare_mod`, compile through the cache, `finish_mod`.
-    /// `hash` is the folder's hash when the caller has it already.
-    #[cfg(feature = "efa")]
-    pub(crate) fn build_folder(
-        &mut self,
-        label: &str,
-        files: &dyn efa::asm::FileSource,
-        assets: &[String],
-        hash: Option<String>,
-    ) -> Result<Built, ModError> {
-        use efa::mod_folder::{BuildLimits, LimitedSource, asm_options, finish_mod, prepare_mod};
-        let hash = match hash {
-            Some(h) => h,
-            None => Self::folder_hash(files)?,
-        };
-        let limits = BuildLimits::default();
-        let src = LimitedSource::new(files, &limits);
-        #[allow(unused_mut)]
-        let mut prep = prepare_mod(&src, &limits).map_err(ModError::Build)?;
-        self.check_game(&prep.manifest)?;
-        self.check_deps(&prep.manifest)?;
-        let api = self.folder_index(&prep.manifest)?;
-        let game = self.registry.game().to_string();
-        // The encoded GC root maps of a Buke entry (`module.roots`).
-        #[allow(unused_mut)]
-        let mut roots: Option<Vec<u8>> = None;
-        let (module, bytes) = if prep.build.is_buke() {
-            #[cfg(feature = "buke")]
-            {
-                use efa::asm::FileSource;
-                let text = src.read(&prep.entry).map_err(|e| ModError::Build(format!("{}: {e}", prep.entry)))?;
-                let compiled = self
-                    .cache
-                    .compile_buke_with(&prep.manifest.id, &text, &api, Some(&prep.manifest.id))
-                    .map_err(|e| ModError::Build(e.to_string()))?;
-                efa::mod_folder::apply_buke(&mut prep, &compiled).map_err(ModError::Build)?;
-                let module = compiled.module.clone();
-                let bytes = module.encode();
-                let digest = *blake3::hash(&bytes).as_bytes();
-                roots = Some(compiled.metadata.encode_v2(Some(digest)));
-                (module, bytes)
-            }
-            #[cfg(not(feature = "buke"))]
-            {
-                return Err(ModError::Build(format!(
-                    "mod `{}` has a Buke entry (`{}`), which requires the `buke` feature",
-                    prep.manifest.id, prep.entry
-                )));
-            }
-        } else if prep.build.is_wasm() {
-            #[cfg(all(feature = "wasm-mods", not(target_family = "wasm")))]
-            {
-                let opts = efe_wasm::TranslateOptions { fallback: efa::mod_folder::to_fallback(&prep), ..Default::default() };
-                self.cache.translate_wasm(&game, &prep.entry, &src, &api, &opts).map_err(ModError::Build)?
-            }
-            #[cfg(not(all(feature = "wasm-mods", not(target_family = "wasm"))))]
-            {
-                return Err(ModError::Build(format!(
-                    "mod `{}` has a wasm entry (`{}`), which requires the `wasm-mods` feature (or pack it into an .efmod with `efescript pack`)",
-                    prep.manifest.id, prep.entry
-                )));
-            }
-        } else {
-            self.cache.compile(&game, &prep.entry, &src, &api, &asm_options(None, &limits)).map_err(|d| ModError::Build(d.to_string()))?
-        };
-        let built = finish_mod(prep, module, &src, assets, &limits).map_err(ModError::Build)?;
-        let pkg = Package {
-            manifest: built.manifest,
-            module: built.module,
-            module_bytes: bytes,
-            assets: built.assets,
-            roots,
-            ignored: Vec::new(),
-        };
-        Ok(Built { pkg, label: label.to_string(), hash, user_provided: false })
-    }
-
-    /// Reload module `idx` from a source item. Returns what to keep of a folder.
-    fn reload_body(&mut self, idx: usize, item: ModItem, res: &mut Resources) -> Result<FolderKept, ModError> {
-        let ModItem { label, body, user_provided } = item;
-        match body {
-            ModBody::Package(bytes) => {
-                let mut b = self.read_built(&label, &bytes)?;
-                b.user_provided = user_provided;
-                self.reload_package_parsed(idx, b, res)?;
-                Ok(None)
-            }
-            #[cfg(feature = "efa")]
-            ModBody::Folder { files, assets } => {
-                let mut b = self.build_folder(&label, &*files, &assets, None)?;
-                b.user_provided = user_provided;
-                self.reload_package_parsed(idx, b, res)?;
-                Ok(Some((files, assets)))
-            }
-        }
-    }
-
-    fn log_reload(&mut self, name: &str, what: &str, r: &Result<(), ModError>) {
-        match r {
-            Ok(()) => self.log(LogLevel::Info, format!("[{name}] reloaded from {what}")),
-            Err(e) => self.log(LogLevel::Error, format!("[{name}] reload failed, keeping the old version: {e}")),
-        }
-    }
-
-    /// Hot reload of mods that came from sources: ask each source what changed, reload the
-    /// changed ones that are loaded in place, then rebuild the loaded folder mods that depend
-    /// on a reloaded one (when their module bytes change). Reloaded modules are appended to
-    /// `reloaded`.
-    pub(crate) fn check_sources(&mut self, reloaded: &mut Vec<ModuleId>, res: &mut Resources) {
-        if self.sources.is_empty() {
-            return;
-        }
-        let mut sources = std::mem::take(&mut self.sources);
-        for (si, src) in sources.iter_mut().enumerate() {
-            let changed = src.changed();
-            if changed.is_empty() {
-                continue;
-            }
-            let targets: Vec<(ModuleId, String)> = self
-                .origins
-                .iter()
-                .filter(|o| o.source == si && changed.contains(&o.label) && self.is_loaded(o.id))
-                .map(|o| (o.id, o.label.clone()))
-                .collect();
-            if targets.is_empty() {
-                continue;
-            }
-            let mut items = src.list();
-            for (id, label) in targets {
-                let Some(pos) = items.iter().position(|i| i.label == label) else { continue };
-                let item = items.swap_remove(pos);
-                let name = self.modules[id.0 as usize].name.clone();
-                match self.reload_body(id.0 as usize, item, res) {
-                    Ok(kept) => {
-                        if let Some(o) = self.origins.iter_mut().find(|o| o.id == id) {
-                            o.folder = kept;
-                        }
-                        self.log_reload(&name, &label, &Ok(()));
-                        reloaded.push(id);
-                        self.rebuild_dependents(id, reloaded, res);
-                    }
-                    Err(e) => {
-                        // Changed component declarations cannot be hot reloaded in place: ask
-                        // the engine for a full reload (the mod is replaced, with migration).
-                        if matches!(e, ModError::Component { .. }) {
-                            self.pending.reload_mods();
-                        }
-                        self.log_reload(&name, &label, &Err(e));
-                    }
-                }
-            }
-        }
-        sources.append(&mut self.sources);
-        self.sources = sources;
-    }
-
-    /// After `root` reloaded: recompile each loaded folder mod that depends on it (transitively,
-    /// in load order) and reload it when its module bytes changed.
-    #[cfg(feature = "efa")]
-    fn rebuild_dependents(&mut self, root: ModuleId, reloaded: &mut Vec<ModuleId>, res: &mut Resources) {
-        let mut changed_ids = vec![self.modules[root.0 as usize].name.clone()];
-        for idx in 0..self.modules.len() {
-            let slot = &self.modules[idx];
-            let Some(p) = slot.package.as_ref().filter(|_| slot.loaded) else { continue };
-            if !p.manifest.dependencies.iter().any(|d| changed_ids.contains(&d.id)) {
-                continue;
-            }
-            let id = ModuleId(idx as u32);
-            let name = slot.name.clone();
-            let Some(oi) = self.origins.iter().position(|o| o.id == id && o.folder.is_some()) else { continue };
-            let Some((files, assets)) = self.origins[oi].folder.take() else { continue };
-            let label = self.origins[oi].label.clone();
-            let built = self.build_folder(&label, &*files, &assets, None);
-            self.origins[oi].folder = Some((files, assets));
-            match built {
-                Ok(b) => {
-                    if b.pkg.module.encode() == self.modules[idx].module.encode() {
-                        continue;
-                    }
-                    let r = self.reload_package_parsed(idx, b, res);
-                    self.log_reload(&name, &format!("{label} (a dependency changed)"), &r);
-                    if r.is_ok() {
-                        changed_ids.push(name);
-                        reloaded.push(id);
-                    }
-                }
-                Err(e) => self.log_reload(&name, "its folder", &Err(e)),
-            }
-        }
-    }
-
-    #[cfg(not(feature = "efa"))]
-    fn rebuild_dependents(&mut self, _root: ModuleId, _reloaded: &mut Vec<ModuleId>, _res: &mut Resources) {}
-}
-
-/// Where a loaded mod came from (a source registered with `add_mod_source`).
-pub(crate) struct Origin {
-    pub id: ModuleId,
-    pub source: usize,
-    pub label: String,
-    /// The files and asset list of a folder mod, to rebuild it when a dependency reloads.
-    pub folder: FolderKept,
-}
-
-#[cfg(not(target_family = "wasm"))]
-impl Scripting {
-    /// Hot reload of a package: whenever `path` changes, the script
-    /// system re-reads the package (the id must be unchanged, the dependencies must still
-    /// resolve against loaded packages, the policy is asked again, and every loaded dependent
-    /// must still accept the version), then reloads like [`watch`](Scripting::watch) does
-    /// (the rules of `reload_module`) and replaces the [`PackageInfo`]. A failure is logged
-    /// and the old version keeps running.
-    pub fn watch_package(&mut self, id: ModuleId, path: impl AsRef<std::path::Path>) -> Result<(), ScriptError> {
-        if self.package(id).is_none() {
-            return if self.is_loaded(id) {
-                Err(ScriptError::Io(format!("module {} is not a package", id.0)))
-            } else {
-                Err(ScriptError::NoSuchModule(id))
-            };
-        }
-        self.watch(id, path)?;
-        if let Some(w) = self.modules[id.0 as usize].watch.as_mut() {
-            w.package = true;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn reload_package(&mut self, idx: usize, path: &std::path::Path, res: &mut Resources) -> Result<(), ModError> {
-        let bytes = efeengine_platform::fs::native::read(path, efemod::ReadLimits::default().file_size)
-            .map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
-        let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let b = self.read_built(&label, &bytes)?;
-        self.reload_package_parsed(idx, b, res)
-    }
-
-    /// Log helper for the watcher.
-    pub(crate) fn log_package_reload(&mut self, name: &str, path: &std::path::Path, r: Result<(), ModError>) -> bool {
-        match r {
-            Ok(()) => {
-                self.log(LogLevel::Info, format!("[{name}] reloaded from {}", path.display()));
-                true
-            }
-            Err(e) => {
-                self.log(LogLevel::Error, format!("[{name}] reload failed, keeping the old version: {e}"));
-                false
             }
         }
     }

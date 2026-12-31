@@ -93,8 +93,12 @@ impl Scripting {
     /// discarded and `Script.state` is queued for reset before the next script phase.
     pub fn reload_module_with_meta(&mut self, id: ModuleId, bytes: &[u8], meta: Arc<RuntimeMeta>) -> Result<(), ScriptError> {
         let idx = id.0 as usize;
-        let name = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?.name.clone();
-        let version = self.modules[idx].version;
+        let slot = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
+        let name = slot.name.clone();
+        if slot.package.is_some() {
+            return Err(ScriptError::Io(format!("module `{name}` is a package; reload it with reload_mod, reload_mods or watch_package")));
+        }
+        let version = slot.version;
         let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
         meta.validate_for_module(&module).map_err(|e| ScriptError::ReloadRefused { module: name, reasons: vec![e] })?;
         self.reload_module_buke(idx, module, version, Some(LoadedBukeMeta::from_meta(meta)), None)
