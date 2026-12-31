@@ -1,6 +1,6 @@
 # Native mods: design and status
 
-Status: **packages D1 (ABI v1, Rust/C/C++ SDK, and generator tools) and D2 (package format 3, folder parser, stub generator, and packer/inspector) are built.** Consent/inspection (D0), the external-provider seam (D3), the in-process loader (`efe-native-host`, D4), Wasm fallback wiring (D5), optional helper isolation (D6–D7), and game-facing consent/debug UI (D8) are **planned and not built yet**. Until D0/D4 exist, `efeengine-core` refuses format 3 packages and native `mod.toml` folders with a clear error, and no preset (including `PresetPolicy::trusted()`) grants `native`.
+Status: **packages D0 (pure inspection, capability catalog, and content-bound consent), D1 (ABI v1, Rust/C/C++ SDK, and generator tools), and D2 (package format 3, folder parser, stub generator, and packer/inspector) are built.** The external-provider seam (D3), the in-process loader (`efe-native-host`, D4), Wasm fallback wiring (D5), optional helper isolation (D6–D7), and game-facing consent/debug UI (D8) are **planned and not built yet**. No preset (including `PresetPolicy::trusted()`) grants `native`. Unapproved or changed format 3 packages and native `mod.toml` folders are refused with a consent error (`not approved` / `approval invalid`); an approved format 3 package passes consent and policy negotiation and is refused at the final gate (`refuse_format3`) with a distinct error stating that this build has no native loader.
 
 Read first: [`MOD_LOADING.md`](MOD_LOADING.md) (grants, policy, packages, provides), `crates/efe-wasm/README.md` (how wasm mods translate to EFVM), and `docs/reports/2026-12-31-net-physics-mods.md` (full architecture and Owner decisions, which override earlier drafts).
 
@@ -144,7 +144,7 @@ What currently stands in the way of running it directly in the browser (Owner de
 
 ## Remaining roadmap packages
 
-- [ ] **D0 (N0):** pure package inspection (`efemod`) and content-bound native consent (never implied by `Trusted`).
+- [x] **D0 (N0):** pure package inspection (`efemod::inspect_mod` / `inspect_package` in `crates/efemod/src/inspection.rs`), engine-written capability catalog (`capability_catalog` / `capability_info`), content-bound `BoundConsent` (`NativeMode::{Off, InProcess}`, versioned strict JSON `encode`/`decode`, no paths or personal data), `ApprovalPolicy`, `approve_mod`, free function `load_approved_mod`, consent enforcement on all 9 load paths, and `refuse_format3` moved to the final gate with a distinct `"this build has no native loader"` error.
 - [x] **D1 (N1 SDK):** `efe-native-abi`, `efe-native-macros`, `efe-native`, `include/efe_native.h`, and `efescript` generators (`--native-rust`, `--native-c`, `native-describe`).
 - [x] **D2 (N1 format 3):** `efemod::native`, format 3 `manifest.json` / `Package::write_with_native` / `Package::read` validation (`native/descriptor.json`, embedded libraries or plain-named external `.dll`/`.so`/`.dylib` with size + hash, `permissions.native`, `verify_external_library`), `efa::mod_folder::native` (`[native]` / `[[native.library]]` / trapping EFVM stub generator), `efescript pack` & `inspect` integration, and engine-side format 3 / `PresetPolicy` refusal until D0/D4.
 - [ ] **D3:** external-provider seam in scripting.

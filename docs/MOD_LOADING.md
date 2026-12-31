@@ -37,25 +37,59 @@ component limits `max_component_types` (16) and `max_component_size` (256 bytes)
 [Mod components](#mod-components). The default policy (`DefaultPolicy`) grants nothing, and
 nothing is loaded unless you register a source or call `load`.
 
-## Consent: inspect, then load with a grant (planned)
+## Consent: inspect, then approve and load
 
-Planned, not built (see `NATIVE_MODS.md`, N0). The engine never shows a prompt. The game developer
-does, using two calls:
+The engine never shows a prompt and never grants `native` through any preset (including
+`PresetPolicy::trusted()`). Games inspect a package without executing code, show the
+engine-written capability explanations, obtain explicit approval, and supply a content-bound
+`BoundConsent`:
 
-```text
-inspect_mod(bytes) -> ModInspection   // no side effects: manifest, requested capabilities,
-                                      // native libraries with hashes, level of each, package hash
-load_mod(bytes, grant: Grant)         // loads only if the grant covers the request and its hash
-                                      // equals the bytes' hash
+```rust
+use efeengine_core::efemod::{ReadLimits, inspect_mod};
+use efeengine_core::mods::{
+    ApprovalPolicy, BoundConsent, ConsentDecision, Grant, NativeMode, PresetPolicy,
+    approve_mod, capability_catalog, load_approved_mod,
+};
+
+let inspection = inspect_mod(&bytes, &ReadLimits::HARD)?; // pure: runs nothing, opens no library
+let catalog = capability_catalog(); // `native` states it gets the same access to the computer as the game
+let consent = approve_mod(&inspection, ConsentDecision {
+    game_id: "my_game".into(),
+    grant: Grant::default(),
+    native_mode: NativeMode::Off, // or NativeMode::InProcess with `native_target: Some(triple)`
+    native_target: None,
+    dependencies: vec![],
+    user_provided: false,
+})?;
+let saved: String = consent.encode()?; // format_version 1 JSON, <= 64 KiB, no paths/personal data
+let restored = BoundConsent::decode(saved.as_bytes())?;
+
+// Either load directly (free function; no new methods on `Engine`):
+let id = load_approved_mod(&mut engine, &bytes, &restored)?;
+
+// Or keep standing approvals for `load_mods`, `DirSource`, hot reload, and `watch_package`:
+engine.set_mod_policy(ApprovalPolicy::new(PresetPolicy::trusted()).with_approval(restored));
 ```
 
-- Nothing loads unless the developer calls `load_mod`. A game that never calls it loads no mods.
-- A `Grant` is serialisable; the developer stores it. The engine keeps no decisions.
-- Capabilities are checked at load (imports and events must be granted) and on every host call
-  (each host function carries its capability, and a call without it is refused and logged).
-- `revoke_capability(mod_id, cap)` reloads the mod without that capability.
-
-Until N0 is built, `set_mod_policy` (below) and `load` are the only way in.
+- **Script-only mods keep working without an approval record.** `DefaultPolicy`, `PresetPolicy`,
+  and ordinary `ModPolicy` closures need no `BoundConsent` for format 1/2 packages.
+- **Native mods always require explicit approval.** Only `NativeMode::Off` (optional native mod
+  with a runnable fallback) and `NativeMode::InProcess` exist today (helper and Wasm modes are
+  omitted until implemented). No preset, mod manifest, or server can grant `native`.
+- **Content binding.** `BoundConsent` pins `package_hash` (exact BLAKE3 of the `.efmod`),
+  `request_hash` (canonical digest of requests, interface, systems, components, dependencies, and
+  native metadata), `game_id`, `mod_id`, effective `grant`, `dependencies` (exact versions and
+  hashes), and — for `NativeMode::InProcess` — `native_target` and `native_library_hash`. A
+  changed byte in the package, library, or dependency invalidates approval.
+- **All load paths.** Approval is checked on direct bytes (`load_input`, `load_approved_mod`,
+  `check_package`), registered `ModSource`s (`load_mods`, `reload_mods`, `check_sources`),
+  `DirSource`, mod folders (`LoadInput::Folder`, `build_folder`), package watchers
+  (`watch_package`), explicit reload (`reload_mod_input`, `reload_mod`), dependent folder rebuilds
+  (`rebuild_dependents`), rollback (`swap_mods` / `restore`), and retained-package reinstallation.
+- **Final loader gate.** Until the native loader (D4) is built, an unapproved or changed format 3
+  package fails with a consent error (`not approved` / `approval invalid`), whereas an approved
+  format 3 package passes consent and policy negotiation and is refused at the final gate
+  (`refuse_format3`) with a distinct error stating that this build has no native loader.
 
 ## `Engine::load` and `load_input`
 

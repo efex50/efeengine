@@ -351,7 +351,12 @@ decoder's window also grows only with the decoded output.
 9. Manifest-against-module rules (3).
 
 The result is `efemod::Package { manifest: Manifest, module: efevm::Module, module_bytes,
-assets: BTreeMap<String, Vec<u8>>, roots: Option<Vec<u8>>, ignored: Vec<String> }`. Errors are
+assets: BTreeMap<String, Vec<u8>>, roots: Option<Vec<u8>>, ignored: Vec<String>, native: Option<NativePackage> }`.
+For consent prompts and preflight tooling without loading or asking any policy,
+`efemod::inspect_mod(bytes, limits)` (and `efemod::inspect_package(pkg, package_hash)`) returns a
+`ModInspection` with `package_hash`, canonical `request_hash()`, observed `imports` and events,
+`provides`, `systems`, parsed `components`, per-platform `native` metadata and exports, and
+deterministic `warnings` (including `NATIVE_WARNING` for native code). Errors are
 `efemod::PackageError` with variants `TooLarge { what, size, limit }`, `Container(String)`,
 `BadEntryName { name, reason }`, `Missing(&'static str)`, `Crc { name }`, `Manifest(String)`
 (with the key path, for example ``dependencies[2].req: `^1.x` is not a range``),
