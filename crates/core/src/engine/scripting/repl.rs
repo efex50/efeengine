@@ -82,7 +82,7 @@ impl Scripting {
         let (name, version) = (slot.name.clone(), slot.version);
         let index = self.registry.index();
         let (module, meta) = self.cache.compile_buke_meta(&name, src, &index)?;
-        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)))?;
+        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)), None)?;
         Ok(())
     }
 }

@@ -38,6 +38,9 @@ pub struct ModOptions {
     pub doc: Option<String>,
     /// Whether the mod may run on the JIT (default `false`; see `Grant::jit`).
     pub jit: bool,
+    /// Explicit frame and entity system declarations (default empty: conventional `frame` and
+    /// attached entity scripts run as [`efemod::Side::Hybrid`]).
+    pub systems: Vec<efemod::SystemDecl>,
 }
 
 impl ModOptions {
@@ -51,7 +54,14 @@ impl ModOptions {
             memory_pages: DEFAULT_MEMORY_PAGES,
             doc: None,
             jit: false,
+            systems: Vec::new(),
         }
+    }
+
+    /// Declares explicit frame and entity systems (and their sides) for this mod.
+    pub fn with_systems(mut self, systems: impl IntoIterator<Item = efemod::SystemDecl>) -> Self {
+        self.systems = systems.into_iter().collect();
+        self
     }
 
     pub fn allow(mut self, prefix: impl Into<String>) -> Self {
@@ -223,6 +233,7 @@ impl Scripting {
         memory_pages: u32,
         doc: Option<String>,
         jit: bool,
+        systems: Vec<efemod::SystemDecl>,
     ) -> Result<ModuleId, ScriptError> {
         if !efevm::api::is_ident(name) {
             return Err(ScriptError::InvalidName(name.to_string()));
@@ -240,6 +251,8 @@ impl Scripting {
         if module.data().interface.is_some() && allowed.is_none() {
             return Err(ScriptError::NotAMod(name.to_string()));
         }
+        let system_plan = super::system_plan::SystemPlan::build(&module, &systems)
+            .map_err(|e| ScriptError::Io(format!("module `{name}` has invalid system declarations: {e}")))?;
         let (mut instance, relink) = self.link(name, &module, allowed.as_deref(), memory_pages, version)?;
         let doc = doc.unwrap_or_else(|| default_doc(name));
         // The id the slot will get: trampolines capture it. The slot is pushed only after the
@@ -262,7 +275,20 @@ impl Scripting {
             }
         }
         let aot = self.attach_backend(&mut instance, name, jit);
-        self.modules.push(ModuleSlot::new(name.to_string(), module, instance, version, budget, memory_pages, jit, aot, allowed, doc, true));
+        self.modules.push(ModuleSlot::new(
+            name.to_string(),
+            module,
+            instance,
+            version,
+            budget,
+            memory_pages,
+            jit,
+            aot,
+            allowed,
+            doc,
+            true,
+            system_plan,
+        ));
         self.invalidate_topology();
         Ok(id)
     }
@@ -299,6 +325,7 @@ impl Scripting {
         match id {
             Some(id) => {
                 let s = &mut self.modules[id.0 as usize];
+                let system_plan = super::system_plan::SystemPlan::legacy(&module);
                 s.module = module;
                 s.instance = Some(instance);
                 s.budget = budget;
@@ -308,12 +335,14 @@ impl Scripting {
                 s.buke_roots = Some(roots);
                 s.buke_meta = Some(meta);
                 s.buke_tasks.clear();
+                s.system_plan = system_plan;
                 s.refresh_targets();
                 self.invalidate_topology();
                 Ok(id)
             }
             None => {
                 let id = ModuleId(self.modules.len() as u32);
+                let system_plan = super::system_plan::SystemPlan::legacy(&module);
                 let mut slot = ModuleSlot::new(
                     name.to_string(),
                     module,
@@ -326,6 +355,7 @@ impl Scripting {
                     None,
                     String::new(),
                     false,
+                    system_plan,
                 );
                 slot.buke_roots = Some(roots);
                 slot.buke_meta = Some(meta);
@@ -349,7 +379,7 @@ impl Scripting {
 
     /// [`load_module`](Self::load_module) for a module that is already decoded.
     pub(crate) fn load_module_decoded(&mut self, name: &str, module: Module) -> Result<ModuleId, ScriptError> {
-        self.instantiate(name, module, None, 1, DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, None, true)
+        self.instantiate(name, module, None, 1, DEFAULT_BUDGET, DEFAULT_MEMORY_PAGES, None, true, Vec::new())
     }
 
     /// Load a mod: only the namespaces in `opts.allowed` may be imported; a refused import
@@ -370,7 +400,17 @@ impl Scripting {
 
     /// [`load_mod`](Self::load_mod) for a module that is already decoded.
     pub(crate) fn load_mod_decoded(&mut self, module: Module, opts: ModOptions) -> Result<ModuleId, ScriptError> {
-        self.instantiate(&opts.name, module, Some(opts.allowed), opts.version, opts.budget, opts.memory_pages, opts.doc, opts.jit)
+        self.instantiate(
+            &opts.name,
+            module,
+            Some(opts.allowed),
+            opts.version,
+            opts.budget,
+            opts.memory_pages,
+            opts.doc,
+            opts.jit,
+            opts.systems,
+        )
     }
 
     /// The copies of external structs in `iface` must equal what the registry holds.
@@ -586,20 +626,43 @@ impl Scripting {
     /// refused when the mod owns other namespaces, or when another owner's function takes one of
     /// its structs.
     pub(crate) fn reload_module(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
+        self.reload_module_with_plan(idx, module, version, None)
+    }
+
+    pub(crate) fn reload_module_with_plan(
+        &mut self,
+        idx: usize,
+        module: Module,
+        version: u32,
+        new_plan: Option<super::system_plan::SystemPlan>,
+    ) -> Result<(), ScriptError> {
         #[cfg(feature = "buke")]
         {
-            self.reload_module_buke(idx, module, version, None)
+            self.reload_module_buke(idx, module, version, None, new_plan)
         }
         #[cfg(not(feature = "buke"))]
         {
-            self.reload_module_inner(idx, module, version)
+            self.reload_module_inner(idx, module, version, new_plan)
         }
     }
 
-    pub(super) fn reload_module_inner(&mut self, idx: usize, module: Module, version: u32) -> Result<(), ScriptError> {
+    pub(super) fn reload_module_inner(
+        &mut self,
+        idx: usize,
+        module: Module,
+        version: u32,
+        new_plan: Option<super::system_plan::SystemPlan>,
+    ) -> Result<(), ScriptError> {
         let (name, allowed, old_module, old_version, doc) = {
             let s = &self.modules[idx];
             (s.name.clone(), s.allowed.clone(), s.module.clone(), s.version, s.doc.clone())
+        };
+        let system_plan = match new_plan {
+            Some(p) => p,
+            None => self.modules[idx]
+                .system_plan
+                .rebuild_for(&module)
+                .map_err(|e| ScriptError::ReloadRefused { module: name.clone(), reasons: vec![e.to_string()] })?,
         };
         let (old_if, new_if) = (old_module.data().interface.as_ref(), module.data().interface.as_ref());
         if new_if.is_some() && allowed.is_none() {
@@ -715,7 +778,7 @@ impl Scripting {
         let may_jit = self.modules[idx].jit;
         let aot = self.attach_backend(&mut instance, &name, may_jit);
         let slot = &mut self.modules[idx];
-        slot.clear_for_reload(module, instance, aot, version);
+        slot.clear_for_reload(module, instance, aot, version, system_plan);
         self.invalidate_topology();
         Ok(())
     }
@@ -841,7 +904,7 @@ impl Scripting {
         let (name, version) = (self.modules[idx].name.clone(), self.modules[idx].version);
         let index = self.registry().index();
         let (module, meta) = self.cache.compile_buke_meta(&name, src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
-        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)))
+        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)), None)
     }
 
     #[cfg(feature = "efa")]

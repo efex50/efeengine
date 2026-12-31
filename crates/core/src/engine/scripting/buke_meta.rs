@@ -53,7 +53,7 @@ impl Scripting {
         let version = self.modules[idx].version;
         let module = self.cache.decode(bytes).map_err(ScriptError::Load)?;
         meta.validate_for_module(&module).map_err(|e| ScriptError::ReloadRefused { module: name, reasons: vec![e] })?;
-        self.reload_module_buke(idx, module, version, Some(LoadedBukeMeta::from_meta(meta)))
+        self.reload_module_buke(idx, module, version, Some(LoadedBukeMeta::from_meta(meta)), None)
     }
 
     /// Decodes and validates a package's `module.roots` entry against `module` and `module_bytes`.
@@ -99,6 +99,7 @@ impl Scripting {
         module: Module,
         version: u32,
         buke_meta: Option<LoadedBukeMeta>,
+        new_plan: Option<super::system_plan::SystemPlan>,
     ) -> Result<(), ScriptError> {
         let name = self.modules[idx].name.clone();
         if let Some(bm) = &buke_meta {
@@ -126,7 +127,7 @@ impl Scripting {
                 reasons: vec![format!("module imports `{imp}` which requires BKRM v2 metadata")],
             });
         }
-        self.reload_module_inner(idx, module, version)?;
+        self.reload_module_inner(idx, module, version, new_plan)?;
         if let Some(bm) = buke_meta {
             let slot = &mut self.modules[idx];
             slot.buke_roots = Some(bm.roots);

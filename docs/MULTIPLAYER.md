@@ -84,6 +84,23 @@ Behaviour:
   Explicit lists avoid `inventory`-style linker tricks, which do not work reliably on wasm. A test checks that every tagged function appears in the list.
 - A hybrid system must not check the side with `cfg`. It reads the **`Role` resource** (`Role::Server`, `Role::Client`) for the few places where behaviour differs (for example, the client skips audio). Keeping one code path is what makes prediction match the server.
 
+### Mod systems
+
+Mod systems share the same `Role` and `Side` types (`efeengine_core::efemod::systems::{Role, Side}`,
+re-exported by `efeengine_multiplayer`). Package format 2 manifests (`manifest.systems`) and raw
+EFVM loads (`ModOptions::with_systems`) declare ordered `Frame` (`(f32) -> ()`) and `Entity`
+(`(i64, f32, i64) -> i64`) exports tagged `Server`, `Client`, or `Hybrid`.
+
+- `script_system` reads `Option<Role>` once per phase from ECS resources (no `Role` runs every
+  side). Untagged conventional `frame` and untagged entity scripts stay `Hybrid`.
+- `init` stays role-neutral; disabled systems never enter the VM, consume no budget, and do not
+  update `Script.state`. All frame and entity systems of a module share one frame budget.
+- Büke tasks inherit their creator's system side (`init` is `Hybrid`) and are cancelled before
+  resuming when their side is inactive or the module reloads. On a role change, `Script.state`
+  resets for entity entries leaving or re-entering eligibility while shared module globals survive.
+- Side declarations control automatic scheduling only, not authorization or secrecy: a client still
+  holds the module bytecode and helper functions remain directly callable inside the module.
+
 ### Authority
 
 Compile-time side and runtime authority are different things. The server is authoritative in every build that runs it; a client only predicts. The rules:

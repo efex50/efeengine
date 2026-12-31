@@ -5,6 +5,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use efeengine_core::efemod::{Role, Side, SystemDecl, SystemKind};
 use efeengine_core::efevm::ValType::{F32, I64};
 use efeengine_core::efevm::*;
 use efeengine_core::mods::ModOptions;
@@ -65,6 +66,23 @@ fn idle_module() -> Module {
     f.ret(2);
     let step = mb.add_func(FuncType::new([I64, F32, I64], [I64]), f);
     mb.export_func("step", step);
+    mb.finish().unwrap()
+}
+
+fn tagged_module() -> Module {
+    let mut mb = ModuleBuilder::new();
+    for name in ["srv_tick", "cli_tick", "hyb_tick", "frame"] {
+        let mut f = FunctionBuilder::new(2);
+        f.ret(0);
+        let id = mb.add_func(FuncType::new([F32], []), f);
+        mb.export_func(name, id);
+    }
+    for name in ["srv_ent", "cli_ent"] {
+        let mut f = FunctionBuilder::new(4);
+        f.ret(2);
+        let id = mb.add_func(FuncType::new([I64, F32, I64], [I64]), f);
+        mb.export_func(name, id);
+    }
     mb.finish().unwrap()
 }
 
@@ -181,8 +199,42 @@ fn steady_state_script_dispatch_and_cross_mod_calls_do_not_allocate() {
     }
     let call_2000 = count_allocs(|| c2000.run_frames(1, DT));
     assert_no_errors(&c2000);
+    // 4. Tagged mods (explicit Server/Client/Hybrid frames and entity scripts): 0 allocs/frame.
+    let tagged = tagged_module().encode();
+    let decls = [
+        SystemDecl { export: "srv_tick".into(), kind: SystemKind::Frame, side: Side::Server },
+        SystemDecl { export: "cli_tick".into(), kind: SystemKind::Frame, side: Side::Client },
+        SystemDecl { export: "hyb_tick".into(), kind: SystemKind::Frame, side: Side::Hybrid },
+        SystemDecl { export: "srv_ent".into(), kind: SystemKind::Entity, side: Side::Server },
+        SystemDecl { export: "cli_ent".into(), kind: SystemKind::Entity, side: Side::Client },
+    ];
+    let mut t100 = engine();
+    t100.insert_resource(Role::Server);
+    let tm100 = t100.load_mod(&tagged, ModOptions::new("tagged").with_systems(decls.clone())).unwrap();
+    for _ in 0..50 {
+        t100.world_mut().spawn((Script::new(tm100, "srv_ent"),));
+        t100.world_mut().spawn((Script::new(tm100, "cli_ent"),));
+    }
+    for _ in 0..3 {
+        t100.run_frames(1, DT);
+    }
+    let tagged_100 = count_allocs(|| t100.run_frames(1, DT));
+
+    let mut t1000 = engine();
+    t1000.insert_resource(Role::Server);
+    let tm1000 = t1000.load_mod(&tagged, ModOptions::new("tagged").with_systems(decls)).unwrap();
+    for _ in 0..500 {
+        t1000.world_mut().spawn((Script::new(tm1000, "srv_ent"),));
+        t1000.world_mut().spawn((Script::new(tm1000, "cli_ent"),));
+    }
+    for _ in 0..3 {
+        t1000.run_frames(1, DT);
+    }
+    let tagged_1000 = count_allocs(|| t1000.run_frames(1, DT));
+    assert_no_errors(&t1000);
+
     eprintln!(
-        "allocs: baseline={baseline} 1mod={frame_1} 32mods={frame_32} ent100={ent_100} ent1000={ent_1000} call100={call_100} call2000={call_2000}"
+        "allocs: baseline={baseline} 1mod={frame_1} 32mods={frame_32} ent100={ent_100} ent1000={ent_1000} call100={call_100} call2000={call_2000} tagged100={tagged_100} tagged1000={tagged_1000}"
     );
     assert_eq!(
         frame_32 - frame_1,
@@ -196,5 +248,15 @@ fn steady_state_script_dispatch_and_cross_mod_calls_do_not_allocate() {
         call_100 - baseline,
         0,
         "expected 0 extra allocations for cross-mod calls vs empty engine (baseline={baseline}, 100={call_100})"
+    );
+    assert_eq!(
+        tagged_100 - baseline,
+        0,
+        "expected 0 extra allocations for tagged mod vs empty engine (baseline={baseline}, tagged100={tagged_100})"
+    );
+    assert_eq!(
+        tagged_1000 - tagged_100,
+        0,
+        "expected 0 allocations per extra tagged entity script (tagged100={tagged_100}, tagged1000={tagged_1000})"
     );
 }

@@ -128,3 +128,79 @@ fn reserve_sequence_and_has_non_time_work() {
     assert_eq!(ts.enqueue_spawn(abi::NULL, abi::NULL).unwrap(), 2);
     assert!(ts.has_non_time_work());
 }
+
+#[test]
+fn task_origin_inheritance_and_cancellation() {
+    use crate::{ORIGIN_SIDE_CLIENT, ORIGIN_SIDE_HYBRID, ORIGIN_SIDE_SERVER, TaskOrigin, WaitingFiber};
+
+    let mut mb = ModuleBuilder::new();
+    let mut f = FunctionBuilder::new(1);
+    f.ret(0);
+    let noop = mb.add_func(FuncType::new([], []), f);
+    mb.export_func("noop", noop);
+    let module = mb.finish().unwrap();
+    let reg = HostRegistry::<()>::new();
+    let mut inst = Instance::new(&module, &reg.imports(), Limits::default()).unwrap();
+
+    let mut ts = TaskState::default();
+    let srv = TaskOrigin { module_generation: 3, system_id: 1, side: ORIGIN_SIDE_SERVER };
+    let cli = TaskOrigin { module_generation: 3, system_id: 2, side: ORIGIN_SIDE_CLIENT };
+    let hyb = TaskOrigin { module_generation: 3, system_id: 0, side: ORIGIN_SIDE_HYBRID };
+
+    // Default origin (untagged generation 0) is never stored in `task_origins`.
+    ts.replace_context(ExecutionContext::task(TaskOwner::Module));
+    let def_seq = ts.enqueue_spawn(abi::NULL, abi::NULL).unwrap();
+    assert_eq!(ts.origin_for(def_seq), TaskOrigin::default());
+
+    // Server context spawns `s1`; active server task spawns child `s2` inheriting `srv`.
+    ts.replace_origin(srv);
+    let s1 = ts.enqueue_spawn(abi::NULL, abi::NULL).unwrap();
+    assert_eq!(ts.origin_for(s1), srv);
+    ts.replace_origin(cli);
+    ts.replace_active_origin(Some(srv));
+    let s2 = ts.enqueue_spawn(abi::NULL, abi::NULL).unwrap();
+    assert_eq!(ts.origin_for(s2), srv);
+    ts.replace_active_origin(None);
+
+    // Hybrid spawn and client waiting fiber.
+    ts.replace_origin(hyb);
+    let h1 = ts.enqueue_spawn(abi::NULL, abi::NULL).unwrap();
+    ts.replace_origin(cli);
+    let c1 = ts.enqueue_spawn(abi::NULL, abi::NULL).unwrap();
+    let cli_fiber = inst.spawn("noop", &[]).unwrap();
+    ts.push_waiter(WaitingFiber {
+        fiber: cli_fiber,
+        wake: Wake::Time { earliest_frame: 10, deadline: 99.0 },
+        owner: TaskOwner::Module,
+        sequence: c1,
+        retained_regs: 0,
+        deferred: false,
+    });
+
+    // Staged spawn discarded clears its origin.
+    let sym = ts.intern_entry("cli_ent").unwrap();
+    ts.replace_context(ExecutionContext::script_entry(1, sym, 0));
+    let st = ts.enqueue_spawn(abi::NULL, abi::NULL).unwrap();
+    assert_eq!(ts.origin_for(st), cli);
+    ts.discard_staged();
+    assert_eq!(ts.origin_for(st), TaskOrigin::default());
+
+    // Cancel server tasks (and default gen-0 task) while keeping client and hybrid tasks.
+    let removed =
+        ts.retain_owners_with_origin(&mut inst, |_owner, origin, _ts| origin.module_generation == 3 && origin.side != ORIGIN_SIDE_SERVER);
+    assert_eq!(removed, 3);
+    assert_eq!(ts.origin_for(s1), TaskOrigin::default());
+    assert_eq!(ts.origin_for(s2), TaskOrigin::default());
+    assert_eq!(ts.origin_for(h1), hyb);
+    assert_eq!(ts.origin_for(c1), cli);
+
+    // Cancelling client removes its sleeping fiber immediately.
+    let removed_cli = ts.retain_owners_with_origin(&mut inst, |_owner, origin, _ts| origin.side != ORIGIN_SIDE_CLIENT);
+    assert_eq!(removed_cli, 1);
+    assert_eq!(ts.waiter_count(), 0);
+    assert_eq!(ts.origin_for(c1), TaskOrigin::default());
+
+    // Finishing the remaining hybrid task drops its recorded origin.
+    ts.finish_origin(h1);
+    assert_eq!(ts.origin_for(h1), TaskOrigin::default());
+}
