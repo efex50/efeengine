@@ -223,7 +223,7 @@ fn api_index_contains_engine_shader_namespace() {
     let e = engine();
     let idx = e.api_index();
     let ns = idx.namespaces.iter().find(|n| n.name == "engine.shader").expect("engine.shader namespace");
-    assert_eq!(ns.version, 1);
+    assert_eq!(ns.version, 2);
     assert_eq!(ns.owner, "render3d");
 
     for (name, params, ret) in [

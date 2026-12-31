@@ -35,7 +35,7 @@ pub fn ensure_registry(engine: &mut Engine) -> ShaderRegistry {
     registry
 }
 
-/// Install the `engine.shader` v1 namespace and `shaders/` mod asset handler once.
+/// Install the `engine.shader` v2 namespace and `shaders/` mod asset handler once.
 ///
 /// Fails without storing the installed marker if API registration is already closed or if
 /// namespace/function registration returns an error.
@@ -127,9 +127,9 @@ mod tests {
 
         let idx = open.api_index();
         let ns = idx.namespaces.iter().find(|n| n.name == "engine.shader").expect("engine.shader");
-        assert_eq!(ns.version, 1);
+        assert_eq!(ns.version, 2);
         assert_eq!(ns.owner, "render3d");
-        for name in ["enable", "disable", "set4", "status", "material_id", "draw_sprite"] {
+        for name in ["enable", "disable", "set4", "status", "material_id", "draw_sprite", "draw_sprite_ex"] {
             assert!(idx.function("engine.shader", name).is_some(), "missing {name}");
         }
     }

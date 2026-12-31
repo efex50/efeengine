@@ -66,6 +66,10 @@ pub mod scripting {
     };
     #[cfg(feature = "buke")]
     pub use crate::engine::scripting::{DEFAULT_REPL_BUDGET, LoadBukeError, REPL_MODULE, ReplSession};
+    pub use crate::engine::wire_vec::{
+        WIRE_VEC2, WIRE_VEC3, WIRE_VEC4, ensure_wire_vec, is_canonical_wire_vec, read_wire_vec2, read_wire_vec3, read_wire_vec4,
+        wire_vec_desc, wire_vec_name, write_wire_vec2, write_wire_vec3, write_wire_vec4,
+    };
 }
 
 pub mod mods {

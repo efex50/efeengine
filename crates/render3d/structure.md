@@ -36,7 +36,7 @@ The module graph is a DAG; an arrow means "imports".
 | `gpu/**`, `shaders/**` | `ForwardRenderer`, caches, targets, debug line pass (`gpu/lines.rs`, `shaders/lines.wesl`), custom shader pipelines (`gpu/custom.rs`), post-processing targets (`gpu/post.rs`), WGSL | contract, lines, settings, prepare, shader | GPU |
 | `tests/gpu*.rs` | | | GPU |
 | `shader/**` | feature `shader-registry`: `ShaderRegistry`, `ShaderAccess` (stages + `loops`), ABI v1 validation (`ValidatedShader::uses_loops`), `ShaderFrame` snapshot | components, contract | shader registry |
-| `shader_mods/**` | feature `shader-mods`: strict `[[meta.shader]]` parser, `shaders/` `AssetHandler` with bounded validation cache, `engine.shader` v1 script bridge | shader | shader mods |
+| `shader_mods/**` | feature `shader-mods`: strict `[[meta.shader]]` parser, `shaders/` `AssetHandler` with bounded validation cache, `engine.shader` v2 script bridge | shader | shader mods |
 | `tests/shader_*.rs` | | | shader registry / mods |
 
 The "contract" files are shared: a change there is kept additive and reported. New submodules go inside the owner's directory and need no `lib.rs` change. A new

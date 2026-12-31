@@ -54,6 +54,7 @@ fn unit_quad() -> SpriteQuad {
         center: [1.0, 2.0],
         size: [4.0, 5.0],
         radians: 0.5,
+        layer: 0,
         color: [0.25, 0.5, 0.75, 1.0],
         data0: [0.1, 0.2, 0.3, 0.4],
         data1: [-1.0, 0.0, 1.0, 2.0],
@@ -270,6 +271,7 @@ fn validation_rejects_nan_inf_and_out_of_range_accepts_boundaries() {
         center: [-16_777_216.0, 16_777_216.0],
         size: [0.001, 65_536.0],
         radians: -1000.0,
+        layer: i32::MIN,
         color: [0.0, 1.0, 0.0, 1.0],
         data0: [-1e6, 1e6, -0.0, 0.0],
         data1: [1e6, -1e6, 42.0, -42.0],
@@ -498,55 +500,83 @@ fn isolation_overlong_name_traps_and_reload_in_headless_engine() {
     let (mut engine, reg, published, reports) = setup_sprite_engine();
     let idx = engine.api_index();
 
-    // Verify draw_sprite signature in the exported API index.
-    let f = idx.function("engine.shader", "draw_sprite").expect("engine.shader.draw_sprite");
-    let params: Vec<(&str, ApiType)> = f.params.iter().map(|p| (p.name.as_str(), p.ty.clone())).collect();
-    let mut want = vec![("name", ApiType::Str)];
-    for name in ["x", "y", "width", "height", "radians", "r", "g", "b", "a", "d0x", "d0y", "d0z", "d0w", "d1x", "d1y", "d1z", "d1w"] {
-        want.push((name, ApiType::F32));
-    }
-    assert_eq!(params, want);
+    // Verify engine.shader v2 namespace, canonical wire vectors, and draw_sprite/draw_sprite_ex signatures.
+    let ns = idx.namespaces.iter().find(|n| n.name == "engine.shader").expect("engine.shader namespace");
+    assert_eq!(ns.version, 2);
+    assert!(idx.struct_type("BukeVec2").is_some(), "missing BukeVec2");
+    assert!(idx.struct_type("BukeVec4").is_some(), "missing BukeVec4");
+
+    let f_basic = idx.function("engine.shader", "draw_sprite").expect("engine.shader.draw_sprite");
+    let vec2_t = ApiType::Struct("BukeVec2".into());
+    let vec4_t = ApiType::Struct("BukeVec4".into());
+    assert_eq!(
+        f_basic.params.iter().map(|p| (p.name.as_str(), p.ty.clone())).collect::<Vec<_>>(),
+        vec![("name", ApiType::Str), ("layer", ApiType::I32), ("pos", vec2_t.clone()), ("size", vec2_t.clone()), ("color", vec4_t.clone())]
+    );
+    assert_eq!(f_basic.results.iter().map(|r| r.ty.clone()).collect::<Vec<_>>(), vec![ApiType::I32]);
+
+    let f = idx.function("engine.shader", "draw_sprite_ex").expect("engine.shader.draw_sprite_ex");
+    assert_eq!(
+        f.params.iter().map(|p| (p.name.as_str(), p.ty.clone())).collect::<Vec<_>>(),
+        vec![
+            ("name", ApiType::Str),
+            ("layer", ApiType::I32),
+            ("pos", vec2_t.clone()),
+            ("size", vec2_t),
+            ("radians", ApiType::F32),
+            ("color", vec4_t.clone()),
+            ("data0", vec4_t.clone()),
+            ("data1", vec4_t),
+        ]
+    );
     assert_eq!(f.results.iter().map(|r| r.ty.clone()).collect::<Vec<_>>(), vec![ApiType::I32]);
 
-    let emit_draw = |f: &mut FunctionBuilder, draw_fn: u32, ptr: i64, len: i64, x: f32, tag: i32, rep_fn: u32| {
+    // Data layout in test modules: size at 336 (16B), color at 352 (32B),
+    // zero vec4 at 384 (32B), pos_x at 416 (16B), nan vec2 at 432 (16B).
+    let pack2 = |vals: [f64; 2]| -> Vec<u8> { vals.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let pack4 = |vals: [f64; 4]| -> Vec<u8> { vals.iter().flat_map(|v| v.to_le_bytes()).collect() };
+
+    let emit_draw = |f: &mut FunctionBuilder, draw_fn: u32, ptr: i64, len: i64, layer: i32, pos_ptr: i64, tag: i32, rep_fn: u32| {
         f.const_i64(10, ptr);
         f.const_i64(11, len);
-        f.const_f32(12, x);
-        f.const_f32(13, 2.0);
-        f.const_f32(14, 10.0);
-        f.const_f32(15, 10.0);
-        f.const_f32(16, 0.0);
-        f.const_f32(17, 1.0);
-        f.const_f32(18, 1.0);
-        f.const_f32(19, 1.0);
-        f.const_f32(20, 1.0);
-        for reg_idx in 21..29 {
-            f.const_f32(reg_idx, 0.0);
-        }
+        f.const_i32(12, layer);
+        f.const_i64(13, pos_ptr);
+        f.const_i64(14, 336);
+        f.const_f32(15, 0.0);
+        f.const_i64(16, 352);
+        f.const_i64(17, 384);
+        f.const_i64(18, 384);
         f.call(draw_fn, 10);
         f.const_i32(30, tag);
         f.mov(31, 10);
         f.call(rep_fn, 30);
     };
 
-    // Mod A: enables and draws own "spark", tries foreign "glow", exact 128-byte name, and 129-byte name at bogus pointer.
-    let build_mod_a = |x: f32| -> Module {
+    // Mod A: enables and draws own "spark", tries foreign "glow", exact 128-byte name,
+    // 129-byte name at bogus pointer (with valid vector pointers), non-finite vec2, and bogus vec2 ptr.
+    let build_mod_a = |x: f64| -> Module {
         let mut mb = ModuleBuilder::new();
         let en = mb.import("engine.shader", "enable", idx.function("engine.shader", "enable").expect("enable").func_type());
-        let draw = mb.import("engine.shader", "draw_sprite", f.func_type());
+        let draw = mb.import("engine.shader", "draw_sprite_ex", f.func_type());
         let rep = mb.import("test", "report", idx.function("test", "report").expect("report").func_type());
         mb.memory(1, None);
         mb.data(100, b"spark");
         mb.data(120, b"glow");
         mb.data(200, &[b'a'; MAX_NAME_BYTES]);
+        mb.data(336, &pack2([10.0, 10.0]));
+        mb.data(352, &pack4([1.0, 1.0, 1.0, 1.0]));
+        mb.data(384, &pack4([0.0, 0.0, 0.0, 0.0]));
+        mb.data(416, &pack2([x, 2.0]));
+        mb.data(432, &pack2([f64::NAN, 2.0]));
         let mut frame = FunctionBuilder::new(40);
         frame.const_i64(10, 100);
         frame.const_i64(11, 5);
         frame.call(en, 10);
-        emit_draw(&mut frame, draw, 100, 5, x, 1, rep);
-        emit_draw(&mut frame, draw, 120, 4, x, 2, rep);
-        emit_draw(&mut frame, draw, 200, MAX_NAME_BYTES as i64, x, 3, rep);
-        emit_draw(&mut frame, draw, 0xdead_beef, (MAX_NAME_BYTES + 1) as i64, x, 4, rep);
+        emit_draw(&mut frame, draw, 100, 5, -7, 416, 1, rep);
+        emit_draw(&mut frame, draw, 120, 4, 0, 416, 2, rep);
+        emit_draw(&mut frame, draw, 200, MAX_NAME_BYTES as i64, 0, 416, 3, rep);
+        emit_draw(&mut frame, draw, 0xdead_beef, (MAX_NAME_BYTES + 1) as i64, 0, 416, 4, rep);
+        emit_draw(&mut frame, draw, 100, 5, 0, 432, 5, rep);
         frame.ret(0);
         let frame_fn = mb.add_func(FuncType::new([efeengine_core::efevm::ValType::F32], []), frame);
         mb.export_func("frame", frame_fn);
@@ -557,18 +587,22 @@ fn isolation_overlong_name_traps_and_reload_in_headless_engine() {
     let pkg_b = {
         let mut mb = ModuleBuilder::new();
         let en = mb.import("engine.shader", "enable", idx.function("engine.shader", "enable").expect("enable").func_type());
-        let draw = mb.import("engine.shader", "draw_sprite", f.func_type());
+        let draw = mb.import("engine.shader", "draw_sprite_ex", f.func_type());
         let rep = mb.import("test", "report", idx.function("test", "report").expect("report").func_type());
         mb.memory(1, None);
         mb.data(100, b"glow");
         mb.data(120, b"spark");
+        mb.data(336, &pack2([10.0, 10.0]));
+        mb.data(352, &pack4([1.0, 1.0, 1.0, 1.0]));
+        mb.data(384, &pack4([0.0, 0.0, 0.0, 0.0]));
+        mb.data(416, &pack2([2.0, 2.0]));
         let mut frame = FunctionBuilder::new(40);
         frame.const_i64(10, 100);
         frame.const_i64(11, 4);
         frame.call(en, 10);
-        emit_draw(&mut frame, draw, 120, 5, 2.0, 10, rep);
+        emit_draw(&mut frame, draw, 120, 5, 0, 416, 10, rep);
         // Valid len <= 128 with malformed pointer must trap.
-        emit_draw(&mut frame, draw, 0xdead_beef, 5, 2.0, 11, rep);
+        emit_draw(&mut frame, draw, 0xdead_beef, 5, 0, 416, 11, rep);
         frame.ret(0);
         let frame_fn = mb.add_func(FuncType::new([efeengine_core::efevm::ValType::F32], []), frame);
         mb.export_func("frame", frame_fn);
@@ -584,6 +618,7 @@ fn isolation_overlong_name_traps_and_reload_in_headless_engine() {
     assert_eq!(got.get(&2), Some(&(ShaderStatus::Unknown as i32)));
     assert_eq!(got.get(&3), Some(&(ShaderStatus::Unknown as i32)));
     assert_eq!(got.get(&4), Some(&(ShaderStatus::BadArgument as i32)));
+    assert_eq!(got.get(&5), Some(&(ShaderStatus::BadArgument as i32)));
     assert_eq!(got.get(&10), Some(&(ShaderStatus::Unknown as i32)));
     // Tag 11 must never be reached because the malformed pointer trapped.
     assert!(!got.contains_key(&11));
@@ -592,6 +627,7 @@ fn isolation_overlong_name_traps_and_reload_in_headless_engine() {
     assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].commands.len(), 1);
     assert_eq!(frames[0].commands[0].quad.center[0], 1.0);
+    assert_eq!(frames[0].commands[0].quad.layer, -7);
     let old_gen = match frames[0].commands[0].owner {
         ShaderOwner::Mod { generation, .. } => generation,
         other @ ShaderOwner::Plugin(_) => panic!("expected mod owner, got {other:?}"),
@@ -622,48 +658,45 @@ fn concurrent_script_lanes_with_efa_and_buke_mods_in_headless_engine() {
     let efa_src = r#"
 import engine.shader.enable
 import engine.shader.draw_sprite
+import engine.shader.draw_sprite_ex
 import test.report
 
 s_spark db "spark"
 s_glow db "glow"
 global mut did_enable: i32 = 0
 
+pos_v dq 50.0, 60.0
+size_v dq 16.0, 24.0
+col_v dq 1.0, 0.5, 0.25, 0.9
+d0_v dq 7.0, 8.0, 9.0, 10.0
+d1_v dq 11.0, 12.0, 13.0, 14.0
+bad_d0_v dq 7.0, 8.0, 9.0, 10000000.0
+
 export fn frame(dt: f32) {
-    reg st, enabled, tag, c, x, y, w, h, rad, cr, cg, cb, ca, d0x, d0y, d0z, d0w, d1x, d1y, d1z, d1w
+    reg st, enabled, tag, c, layer, rad
     global.get enabled, did_enable
     br_if enabled, ready
     call engine.shader.enable(s_spark, s_spark.len) -> st
     const.i32 c, 1
     global.set did_enable, c
 ready:
-    const.f32 x, 50.0
-    const.f32 y, 60.0
-    const.f32 w, 16.0
-    const.f32 h, 24.0
+    const.i32 layer, 3
     const.f32 rad, 0.75
-    const.f32 cr, 1.0
-    const.f32 cg, 0.5
-    const.f32 cb, 0.25
-    const.f32 ca, 0.9
-    const.f32 d0x, 7.0
-    const.f32 d0y, 8.0
-    const.f32 d0z, 9.0
-    const.f32 d0w, 10.0
-    const.f32 d1x, 11.0
-    const.f32 d1y, 12.0
-    const.f32 d1z, 13.0
-    const.f32 d1w, 14.0
-    call engine.shader.draw_sprite(s_spark, s_spark.len, x, y, w, h, rad, cr, cg, cb, ca, d0x, d0y, d0z, d0w, d1x, d1y, d1z, d1w) -> st
+    call engine.shader.draw_sprite_ex(s_spark, s_spark.len, layer, pos_v, size_v, rad, col_v, d0_v, d1_v) -> st
     const.i32 tag, 101
     call test.report(tag, st)
 
-    call engine.shader.draw_sprite(s_glow, s_glow.len, x, y, w, h, rad, cr, cg, cb, ca, d0x, d0y, d0z, d0w, d1x, d1y, d1z, d1w) -> st
+    call engine.shader.draw_sprite_ex(s_glow, s_glow.len, layer, pos_v, size_v, rad, col_v, d0_v, d1_v) -> st
     const.i32 tag, 102
     call test.report(tag, st)
 
-    const.f32 d0w, 1e7
-    call engine.shader.draw_sprite(s_spark, s_spark.len, x, y, w, h, rad, cr, cg, cb, ca, d0x, d0y, d0z, d0w, d1x, d1y, d1z, d1w) -> st
+    call engine.shader.draw_sprite_ex(s_spark, s_spark.len, layer, pos_v, size_v, rad, col_v, bad_d0_v, d1_v) -> st
     const.i32 tag, 103
+    call test.report(tag, st)
+
+    const.i32 layer, -4
+    call engine.shader.draw_sprite(s_spark, s_spark.len, layer, pos_v, size_v, col_v) -> st
+    const.i32 tag, 104
     call test.report(tag, st)
     ret
 }
@@ -682,29 +715,32 @@ func frame(dt: float):
     if not did_enable:
         shader.enable("glow")
         did_enable = true
-    var ok := shader.draw_sprite(
+    var ok := shader.draw_sprite_ex(
         "glow",
-        12.0, -4.0, 20.0, 10.0, 0.25,
-        0.2, 0.6, 0.9, 0.75,
-        1.0, 2.0, 3.0, 4.0,
-        -1.0, -2.0, -3.0, -4.0
+        -2,
+        Vec2(12.0, -4.0),
+        Vec2(20.0, 10.0),
+        0.25,
+        Vec4(0.2, 0.6, 0.9, 0.75),
+        Vec4(1.0, 2.0, 3.0, 4.0),
+        Vec4(-1.0, -2.0, -3.0, -4.0)
     )
     report(201, ok)
     var foreign := shader.draw_sprite(
         "spark",
-        0.0, 0.0, 1.0, 1.0, 0.0,
-        1.0, 1.0, 1.0, 1.0,
-        0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0
+        0,
+        Vec2(0.0, 0.0),
+        Vec2(1.0, 1.0),
+        Vec4(1.0, 1.0, 1.0, 1.0)
     )
     report(202, foreign)
     var zero := dt - dt
     var bad := shader.draw_sprite(
         "glow",
-        zero / zero, 0.0, 1.0, 1.0, 0.0,
-        1.0, 1.0, 1.0, 1.0,
-        0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0
+        0,
+        Vec2(zero / zero, 0.0),
+        Vec2(1.0, 1.0),
+        Vec4(1.0, 1.0, 1.0, 1.0)
     )
     report(203, bad)
 "#;
@@ -723,12 +759,13 @@ func frame(dt: float):
     assert_eq!(rep1[&101], ShaderStatus::Pending as i32);
     assert_eq!(rep1[&102], ShaderStatus::Unknown as i32);
     assert_eq!(rep1[&103], ShaderStatus::BadArgument as i32);
+    assert_eq!(rep1[&104], ShaderStatus::Pending as i32);
     assert_eq!(rep1[&201], ShaderStatus::Pending as i32);
     assert_eq!(rep1[&202], ShaderStatus::Unknown as i32);
     assert_eq!(rep1[&203], ShaderStatus::BadArgument as i32);
 
     let f1 = published.snapshot().pop().expect("frame 1");
-    assert_eq!(f1.commands.len(), 2);
+    assert_eq!(f1.commands.len(), 3);
     // Stable owner ordering puts "buke_glow" before "efa_sparks".
     assert_eq!(
         f1.commands[0].quad,
@@ -736,6 +773,7 @@ func frame(dt: float):
             center: [12.0, -4.0],
             size: [20.0, 10.0],
             radians: 0.25,
+            layer: -2,
             color: [0.2, 0.6, 0.9, 0.75],
             data0: [1.0, 2.0, 3.0, 4.0],
             data1: [-1.0, -2.0, -3.0, -4.0],
@@ -747,9 +785,22 @@ func frame(dt: float):
             center: [50.0, 60.0],
             size: [16.0, 24.0],
             radians: 0.75,
+            layer: 3,
             color: [1.0, 0.5, 0.25, 0.9],
             data0: [7.0, 8.0, 9.0, 10.0],
             data1: [11.0, 12.0, 13.0, 14.0],
+        }
+    );
+    assert_eq!(
+        f1.commands[2].quad,
+        SpriteQuad {
+            center: [50.0, 60.0],
+            size: [16.0, 24.0],
+            radians: 0.0,
+            layer: -4,
+            color: [1.0, 0.5, 0.25, 0.9],
+            data0: [0.0; 4],
+            data1: [0.0; 4],
         }
     );
 

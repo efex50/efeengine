@@ -48,6 +48,8 @@ pub struct SpriteQuad {
     pub size: [f32; 2],
     /// Counterclockwise rotation in radians.
     pub radians: f32,
+    /// 2D draw layer (ascending `i32`; drawn after sprites and quad batches of the same layer).
+    pub layer: i32,
     /// Straight-alpha linear RGBA tint.
     pub color: [f32; 4],
     /// Free per-instance data vector 0.

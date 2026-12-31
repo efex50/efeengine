@@ -185,8 +185,9 @@ Example: `examples/coin_dash` (tile ground from an atlas, an animated sprite she
 their own fragment shader. It installs the shared `ShaderRegistry` and the `engine.shader` script namespace, and wraps the
 built-in `SpriteRenderer`, so do not call `set_renderer_2d` as well; `linear_filtering` selects the filter.
 
-- Order in a frame: 3D, sprites, shader quads (in the order they were submitted), world UI, overlays. The quads are not
-  sorted into the sprite layers: a sprite cannot cover them.
+- Order in a frame: 3D, then one 2D pass ascending by `layer` (`i32`), then world UI, overlays. Inside a layer:
+  sprites and 9-slices, quad batches (particles, text), then sprite-shader quads; `Frame2D::draw` stays above all
+  layers. Area and buffer budgets are charged in submission order before the stable sort by layer.
 - Submissions are open while scripts run (`order::SCRIPTS`) and last one frame. Quads of a shader that is still compiling
   are skipped; at most two pipelines are started per frame.
 - A shader that fails gets status `Pipeline` and is not tried again; the sprites and the other shaders are not affected.

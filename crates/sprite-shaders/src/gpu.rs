@@ -1,13 +1,15 @@
 //! Render-thread GPU state for sprite shader passes: shared uniforms, parameter slots,
-//! single instance upload, projected area limits, buffer budgets and render pass recording.
+//! submission-order area/buffer budgets, stable layer sorting, single instance upload and
+//! [`SpriteLayerHook`] drawing inside `SpriteRenderer`'s pass.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
+use std::sync::Arc;
 
 use efeengine_core::bytemuck;
 use efeengine_core::glam::{Mat4, Vec4};
 use efeengine_core::prelude::global_warn;
-use efeengine_core::render::{Frame2D, Gpu, Target};
+use efeengine_core::render::{Frame2D, Gpu, GpuTextures, SpriteLayerHook};
 use efeengine_core::wgpu;
 use efeengine_shaders::scopes::{ErrorScopes, ScopedCompilation, format_errors};
 use efeengine_shaders::shader::{MAX_ERROR_BYTES, ShaderReporter};
@@ -23,6 +25,13 @@ struct ParamSlot {
     slot: u32,
     written: Option<(u64, ShaderParams)>,
     bind_group: Option<(u64, u64, wgpu::BindGroup)>,
+}
+
+#[derive(Clone, Copy)]
+struct StagedQuad {
+    layer: i32,
+    id: ShaderId,
+    gpu: InstanceGpu,
 }
 
 /// Render-thread GPU state bound to a single wgpu device epoch.
@@ -49,8 +58,21 @@ pub(crate) struct SpriteGpu {
     format_last_frame: HashMap<wgpu::TextureFormat, u64>,
     // Reused CPU scratch buffers to keep steady-state frames allocation-free.
     owner_areas: BTreeMap<ShaderOwner, f64>,
+    staged: Vec<StagedQuad>,
+    order: Vec<usize>,
+    order_scratch: Vec<usize>,
+    needed_ids: Vec<ShaderId>,
     staging: Vec<InstanceGpu>,
     runs: Vec<(ShaderId, Range<usize>)>,
+    layer_ranges: Vec<(i32, Range<usize>)>,
+    // Per-render hook state borrowed during `SpriteRenderer::render_with`.
+    current_frame: Option<Arc<SpriteShaderFrame>>,
+    current_reporter: Option<ShaderReporter>,
+    current_stats: WindowSpriteStats,
+    current_window: u32,
+    current_format: wgpu::TextureFormat,
+    current_error: Option<String>,
+    ready_to_draw: bool,
 }
 
 impl SpriteGpu {
@@ -76,8 +98,20 @@ impl SpriteGpu {
             windows_this_frame: BTreeSet::new(),
             format_last_frame: HashMap::new(),
             owner_areas: BTreeMap::new(),
+            staged: Vec::new(),
+            order: Vec::new(),
+            order_scratch: Vec::new(),
+            needed_ids: Vec::new(),
             staging: Vec::new(),
             runs: Vec::new(),
+            layer_ranges: Vec::new(),
+            current_frame: None,
+            current_reporter: None,
+            current_stats: WindowSpriteStats::default(),
+            current_window: gpu.window,
+            current_format: gpu.surface_format,
+            current_error: None,
+            ready_to_draw: false,
         }
     }
 
@@ -88,17 +122,39 @@ impl SpriteGpu {
         self.budget_error = None;
     }
 
-    /// Reconcile pipelines for `sprite_frame.active` and, when a camera and ready commands exist,
-    /// record and submit the additive/alpha sprite shader pass over `target`.
-    pub(crate) fn render(
-        &mut self,
-        gpu: &Gpu<'_>,
-        target: &Target<'_>,
-        frame_2d: &Frame2D,
-        sprite_frame: &SpriteShaderFrame,
-        reporter: &ShaderReporter,
-        diagnostics: &SpriteShaderDiagnostics,
-    ) {
+    /// Attach the immutable frame snapshot and reporter before `SpriteRenderer::render_with`.
+    pub(crate) fn begin_render(&mut self, sprite_frame: Arc<SpriteShaderFrame>, reporter: ShaderReporter) {
+        self.current_frame = Some(sprite_frame);
+        self.current_reporter = Some(reporter);
+        self.current_stats = WindowSpriteStats::default();
+        self.current_error = None;
+        self.ready_to_draw = false;
+    }
+
+    /// Publish diagnostics (with the actual recorded draw calls and quads) and release frame refs.
+    pub(crate) fn finish_render(&mut self, diagnostics: &SpriteShaderDiagnostics) {
+        let error = self.current_error.take();
+        self.publish_diagnostics(diagnostics, error, Some((self.current_window, self.current_stats)));
+        self.current_frame = None;
+        self.current_reporter = None;
+        self.ready_to_draw = false;
+    }
+
+    fn prepare_inner(&mut self, gpu: &Gpu<'_>, frame_2d: &Frame2D, layers: &mut Vec<i32>) {
+        self.current_window = gpu.window;
+        self.current_format = gpu.surface_format;
+        self.current_stats = WindowSpriteStats::default();
+        self.current_error = None;
+        self.ready_to_draw = false;
+        self.staged.clear();
+        self.staging.clear();
+        self.runs.clear();
+        self.layer_ranges.clear();
+
+        let (Some(sprite_frame), Some(reporter)) = (self.current_frame.clone(), self.current_reporter.clone()) else {
+            return;
+        };
+
         let new_frame = self.last_frame != Some(sprite_frame.frame) || self.windows_this_frame.contains(&gpu.window);
         if new_frame {
             self.last_frame = Some(sprite_frame.frame);
@@ -117,18 +173,18 @@ impl SpriteGpu {
         }
 
         if let Some(err) = self.shared_error.clone() {
-            self.publish_diagnostics(diagnostics, Some(err), Some((gpu.window, WindowSpriteStats::default())));
+            self.current_error = Some(err);
             return;
         }
 
         if sprite_frame.active.is_empty() {
             self.release_dynamic_buffers();
-            self.publish_diagnostics(diagnostics, None, Some((gpu.window, WindowSpriteStats::default())));
+            self.current_error = None;
             return;
         }
 
         if !self.ensure_shared(gpu.device) {
-            self.publish_diagnostics(diagnostics, self.shared_error.clone(), Some((gpu.window, WindowSpriteStats::default())));
+            self.current_error = self.shared_error.clone();
             return;
         }
 
@@ -137,7 +193,7 @@ impl SpriteGpu {
             self.pipelines.reconcile(
                 gpu.device,
                 shared,
-                reporter,
+                &reporter,
                 &sprite_frame.active,
                 gpu.surface_format,
                 &self.format_last_frame,
@@ -146,85 +202,74 @@ impl SpriteGpu {
         }
 
         let Some(camera) = frame_2d.camera.as_ref() else {
-            self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, WindowSpriteStats::default())));
+            self.current_error = self.active_error();
             return;
         };
         if gpu.size.0 == 0 || gpu.size.1 == 0 || sprite_frame.commands.is_empty() {
-            self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, WindowSpriteStats::default())));
+            self.current_error = self.active_error();
             return;
         }
 
-        let mut stats = self.stage_commands(camera.view_projection, gpu.size, gpu.surface_format, sprite_frame);
-        if self.staging.is_empty() {
-            self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, stats)));
+        let mut stats = self.stage_commands(camera.view_projection, gpu.size, gpu.surface_format, &sprite_frame);
+        if self.staged.is_empty() {
+            self.current_stats = stats;
+            self.current_error = self.active_error();
             return;
         }
 
         let effective_limit = self.max_buffer_bytes.min(gpu.device.limits().max_buffer_size);
-        let needed_shader_ids: BTreeSet<ShaderId> = self.runs.iter().map(|(id, _)| *id).collect();
-        if !self.upload_params(gpu.device, gpu.queue, &sprite_frame.active, &needed_shader_ids, effective_limit) {
-            stats.dropped_budget = stats.dropped_budget.saturating_add(self.staging.len());
-            self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, stats)));
+        if !self.ensure_param_buffer(gpu.device, &sprite_frame.active, effective_limit) {
+            stats.dropped_budget = stats.dropped_budget.saturating_add(self.staged.len());
+            self.current_stats = stats;
+            self.current_error = self.active_error();
             return;
         }
 
-        if !self.ensure_and_upload_instances(gpu.device, gpu.queue, effective_limit, &mut stats) {
-            self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, stats)));
+        // Charge instance buffer budget in submission order BEFORE the stable sort by layer.
+        if !self.ensure_instance_buffer_and_truncate(gpu.device, effective_limit, &mut stats) {
+            self.current_stats = stats;
+            self.current_error = self.active_error();
             return;
         }
+
+        self.needed_ids.clear();
+        self.needed_ids.extend(self.staged.iter().map(|q| q.id));
+        self.needed_ids.sort_unstable();
+        self.needed_ids.dedup();
+        if !self.write_params(gpu.device, gpu.queue, &sprite_frame.active) {
+            stats.dropped_budget = stats.dropped_budget.saturating_add(self.staged.len());
+            self.current_stats = stats;
+            self.current_error = self.active_error();
+            return;
+        }
+
+        pack_layered_runs(
+            &self.staged,
+            &mut self.order,
+            &mut self.order_scratch,
+            &mut self.staging,
+            &mut self.runs,
+            &mut self.layer_ranges,
+            layers,
+        );
 
         let Some(shared) = self.shared.as_ref() else {
-            self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, stats)));
+            self.current_stats = stats;
+            self.current_error = self.active_error();
             return;
         };
         let Some(instance_buffer) = self.instance_buffer.as_ref() else {
-            self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, stats)));
+            self.current_stats = stats;
+            self.current_error = self.active_error();
             return;
         };
 
+        gpu.queue.write_buffer(instance_buffer, 0, bytemuck::cast_slice(&self.staging));
         gpu.queue.write_buffer(&shared.camera_buffer, 0, bytemuck::bytes_of(&camera.view_projection));
 
-        let epoch = self.pipelines.device_epoch();
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sprite-shaders") });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("sprite-shaders pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, &shared.camera_bind_group, &[]);
-            let mut bound_shader: Option<ShaderId> = None;
-            for (id, range) in &self.runs {
-                let Some(draw) = sprite_frame.active.get(id) else { continue };
-                let ShaderKind::Sprite { blend } = draw.source.kind else { continue };
-                let key = PipelineKey { device_epoch: epoch, id: *id, revision: draw.revision, format: gpu.surface_format, blend };
-                let Some(pipeline) = self.pipelines.get(key) else { continue };
-                let Some(param_group) = self.param_slots.get(id).and_then(|s| s.bind_group.as_ref()).map(|(_, _, g)| g) else {
-                    continue;
-                };
-                if bound_shader != Some(*id) {
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(1, param_group, &[]);
-                    bound_shader = Some(*id);
-                }
-                let bytes = range.start as u64 * INSTANCE_BYTES..range.end as u64 * INSTANCE_BYTES;
-                pass.set_vertex_buffer(0, instance_buffer.slice(bytes));
-                pass.draw(0..6, 0..(range.end - range.start) as u32);
-                stats.draw_calls += 1;
-            }
-        }
-        gpu.queue.submit(std::iter::once(encoder.finish()));
-
-        stats.drawn_quads = self.staging.len();
-        self.publish_diagnostics(diagnostics, self.active_error(), Some((gpu.window, stats)));
+        self.current_stats = stats;
+        self.current_error = self.active_error();
+        self.ready_to_draw = !self.layer_ranges.is_empty();
     }
 
     fn ensure_shared(&mut self, device: &wgpu::Device) -> bool {
@@ -297,8 +342,7 @@ impl SpriteGpu {
         let epoch = self.pipelines.device_epoch();
 
         self.owner_areas.clear();
-        self.staging.clear();
-        self.runs.clear();
+        self.staged.clear();
         let mut stats = WindowSpriteStats { area_budget: global_budget, ..WindowSpriteStats::default() };
 
         for cmd in &sprite_frame.commands {
@@ -324,30 +368,22 @@ impl SpriteGpu {
             stats.area_used += area;
 
             let (sin, cos) = cmd.quad.radians.sin_cos();
-            let idx = self.staging.len();
-            self.staging.push(InstanceGpu {
-                rect: [cmd.quad.center[0], cmd.quad.center[1], cmd.quad.size[0], cmd.quad.size[1]],
-                rotation: [cos, sin],
-                color: cmd.quad.color,
-                data0: cmd.quad.data0,
-                data1: cmd.quad.data1,
+            self.staged.push(StagedQuad {
+                layer: cmd.quad.layer,
+                id: cmd.id,
+                gpu: InstanceGpu {
+                    rect: [cmd.quad.center[0], cmd.quad.center[1], cmd.quad.size[0], cmd.quad.size[1]],
+                    rotation: [cos, sin],
+                    color: cmd.quad.color,
+                    data0: cmd.quad.data0,
+                    data1: cmd.quad.data1,
+                },
             });
-            match self.runs.last_mut() {
-                Some((id, range)) if *id == cmd.id => range.end = idx + 1,
-                _ => self.runs.push((cmd.id, idx..idx + 1)),
-            }
         }
         stats
     }
 
-    fn upload_params(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        active: &BTreeMap<ShaderId, ShaderDraw>,
-        needed_ids: &BTreeSet<ShaderId>,
-        effective_limit: u64,
-    ) -> bool {
+    fn ensure_param_buffer(&mut self, device: &wgpu::Device, active: &BTreeMap<ShaderId, ShaderDraw>, effective_limit: u64) -> bool {
         self.param_slots.retain(|id, _| active.contains_key(id));
         let slot_target_count = active.len();
         if self.param_slots.values().any(|s| s.slot as usize >= slot_target_count) {
@@ -357,16 +393,18 @@ impl SpriteGpu {
                 entry.bind_group = None;
             }
         }
-        let mut used: BTreeSet<u32> = self.param_slots.values().map(|s| s.slot).collect();
-        let mut next_free = 0u32;
-        for &id in active.keys() {
-            self.param_slots.entry(id).or_insert_with(|| {
-                while used.contains(&next_free) {
-                    next_free += 1;
-                }
-                used.insert(next_free);
-                ParamSlot { slot: next_free, written: None, bind_group: None }
-            });
+        if self.param_slots.len() < slot_target_count {
+            let mut used: BTreeSet<u32> = self.param_slots.values().map(|s| s.slot).collect();
+            let mut next_free = 0u32;
+            for &id in active.keys() {
+                self.param_slots.entry(id).or_insert_with(|| {
+                    while used.contains(&next_free) {
+                        next_free += 1;
+                    }
+                    used.insert(next_free);
+                    ParamSlot { slot: next_free, written: None, bind_group: None }
+                });
+            }
         }
 
         let needed_bytes = slot_target_count as u64 * self.param_stride;
@@ -400,12 +438,15 @@ impl SpriteGpu {
             }
         }
         self.warned_param_budget = false;
+        true
+    }
 
+    fn write_params(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, active: &BTreeMap<ShaderId, ShaderDraw>) -> bool {
         let Some(buffer) = self.param_buffer.as_ref() else { return false };
         let Some(params_layout) = self.shared.as_ref().map(|s| &s.params_layout) else { return false };
         let buf_gen = self.param_buffer_gen;
 
-        for &id in needed_ids {
+        for &id in &self.needed_ids {
             let Some(draw) = active.get(&id) else { continue };
             let Some(slot) = self.param_slots.get_mut(&id) else { continue };
             let offset = u64::from(slot.slot) * self.param_stride;
@@ -432,17 +473,11 @@ impl SpriteGpu {
         true
     }
 
-    fn ensure_and_upload_instances(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        effective_limit: u64,
-        stats: &mut WindowSpriteStats,
-    ) -> bool {
-        let count = self.staging.len();
-        if count > self.instance_capacity {
-            let available = effective_limit.saturating_sub(CAMERA_BYTES + self.param_bytes());
-            let max_fit = (available / INSTANCE_BYTES) as usize;
+    fn ensure_instance_buffer_and_truncate(&mut self, device: &wgpu::Device, effective_limit: u64, stats: &mut WindowSpriteStats) -> bool {
+        let count = self.staged.len();
+        let available = effective_limit.saturating_sub(CAMERA_BYTES + self.param_bytes());
+        let max_fit = (available / INSTANCE_BYTES) as usize;
+        if count > self.instance_capacity || count > max_fit {
             if max_fit == 0 {
                 let msg = format!("sprite-shaders: instance buffer exceeds GPU budget ({effective_limit} bytes)");
                 self.budget_error = Some(msg.clone());
@@ -461,8 +496,7 @@ impl SpriteGpu {
                     self.warned_instance_budget = true;
                     global_warn(&msg);
                 }
-                self.staging.truncate(max_fit);
-                trim_runs(&mut self.runs, max_fit);
+                self.staged.truncate(max_fit);
                 max_fit
             } else {
                 self.warned_instance_budget = false;
@@ -484,15 +518,13 @@ impl SpriteGpu {
                         self.instance_capacity = new_cap;
                     }
                     None => {
-                        stats.dropped_budget = stats.dropped_budget.saturating_add(self.staging.len());
+                        stats.dropped_budget = stats.dropped_budget.saturating_add(self.staged.len());
                         return false;
                     }
                 }
             }
         }
-        let Some(buffer) = self.instance_buffer.as_ref() else { return false };
-        queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.staging));
-        true
+        self.instance_buffer.is_some()
     }
 
     fn create_scoped_buffer(&mut self, device: &wgpu::Device, desc: &wgpu::BufferDescriptor<'_>) -> Option<wgpu::Buffer> {
@@ -599,20 +631,133 @@ pub(crate) fn project_clipped_area(vp: Mat4, quad: &SpriteQuad, viewport: (u32, 
     (area.is_finite() && area > 0.0).then_some(area)
 }
 
-fn trim_runs(runs: &mut Vec<(ShaderId, Range<usize>)>, max_instances: usize) {
-    runs.retain_mut(|(_, range)| {
-        if range.start >= max_instances {
-            false
-        } else {
-            range.end = range.end.min(max_instances);
-            true
+impl SpriteLayerHook for SpriteGpu {
+    fn prepare(&mut self, gpu: &Gpu, frame: &Frame2D, _textures: &GpuTextures, layers: &mut Vec<i32>) {
+        self.prepare_inner(gpu, frame, layers);
+    }
+
+    fn draw(&mut self, layer: i32, pass: &mut wgpu::RenderPass<'_>, _textures: &GpuTextures) {
+        if !self.ready_to_draw {
+            return;
         }
-    });
+        let Some(sprite_frame) = self.current_frame.as_ref() else { return };
+        let Some(shared) = self.shared.as_ref() else { return };
+        let Some(instance_buffer) = self.instance_buffer.as_ref() else { return };
+        let Ok(li) = self.layer_ranges.binary_search_by_key(&layer, |&(l, _)| l) else { return };
+        let run_range = self.layer_ranges[li].1.clone();
+        if run_range.is_empty() {
+            return;
+        }
+
+        let epoch = self.pipelines.device_epoch();
+        pass.set_bind_group(0, &shared.camera_bind_group, &[]);
+        let mut bound_shader: Option<ShaderId> = None;
+        for (id, range) in &self.runs[run_range] {
+            let Some(draw) = sprite_frame.active.get(id) else { continue };
+            let ShaderKind::Sprite { blend } = draw.source.kind else { continue };
+            let key = PipelineKey { device_epoch: epoch, id: *id, revision: draw.revision, format: self.current_format, blend };
+            let Some(pipeline) = self.pipelines.get(key) else { continue };
+            let Some(param_group) = self.param_slots.get(id).and_then(|s| s.bind_group.as_ref()).map(|(_, _, g)| g) else {
+                continue;
+            };
+            if bound_shader != Some(*id) {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(1, param_group, &[]);
+                bound_shader = Some(*id);
+            }
+            let bytes = range.start as u64 * INSTANCE_BYTES..range.end as u64 * INSTANCE_BYTES;
+            pass.set_vertex_buffer(0, instance_buffer.slice(bytes));
+            pass.draw(0..6, 0..(range.end - range.start) as u32);
+            self.current_stats.draw_calls += 1;
+            self.current_stats.drawn_quads += range.end - range.start;
+        }
+    }
+}
+
+/// Stable bottom-up merge sort of indices into `staged` by `layer`, reusing both buffers so
+/// steady-state frames never allocate even when quads arrive in unsorted layer order.
+fn stable_sort_indices_by_layer(staged: &[StagedQuad], order: &mut Vec<usize>, scratch: &mut Vec<usize>) {
+    let n = staged.len();
+    order.clear();
+    order.extend(0..n);
+    if n <= 1 || staged.windows(2).all(|w| w[0].layer <= w[1].layer) {
+        return;
+    }
+    scratch.clear();
+    scratch.resize(n, 0);
+    let mut width = 1usize;
+    while width < n {
+        let mut start = 0usize;
+        while start < n {
+            let mid = (start + width).min(n);
+            let end = (start + width * 2).min(n);
+            let (mut l, mut r, mut out) = (start, mid, start);
+            while l < mid && r < end {
+                if staged[order[l]].layer <= staged[order[r]].layer {
+                    scratch[out] = order[l];
+                    l += 1;
+                } else {
+                    scratch[out] = order[r];
+                    r += 1;
+                }
+                out += 1;
+            }
+            if l < mid {
+                scratch[out..end].copy_from_slice(&order[l..mid]);
+            } else if r < end {
+                scratch[out..end].copy_from_slice(&order[r..end]);
+            }
+            start = end;
+        }
+        std::mem::swap(order, scratch);
+        width *= 2;
+    }
+}
+
+/// Stable-sort `staged` by `layer`, pack instances into `staging`, split `runs` on every layer or
+/// shader change, and record distinct ascending layers into `layer_ranges` and `layers`.
+fn pack_layered_runs(
+    staged: &[StagedQuad],
+    order: &mut Vec<usize>,
+    order_scratch: &mut Vec<usize>,
+    staging: &mut Vec<InstanceGpu>,
+    runs: &mut Vec<(ShaderId, Range<usize>)>,
+    layer_ranges: &mut Vec<(i32, Range<usize>)>,
+    layers: &mut Vec<i32>,
+) {
+    staging.clear();
+    runs.clear();
+    layer_ranges.clear();
+    if staged.is_empty() {
+        return;
+    }
+    stable_sort_indices_by_layer(staged, order, order_scratch);
+    for &src_idx in order.iter() {
+        let item = staged[src_idx];
+        let dst_idx = staging.len();
+        staging.push(item.gpu);
+        match layer_ranges.last_mut() {
+            Some((layer, run_range)) if *layer == item.layer => match runs.last_mut() {
+                Some((id, range)) if *id == item.id => range.end = dst_idx + 1,
+                _ => {
+                    runs.push((item.id, dst_idx..dst_idx + 1));
+                    run_range.end = runs.len();
+                }
+            },
+            _ => {
+                let ridx = runs.len();
+                runs.push((item.id, dst_idx..dst_idx + 1));
+                layer_ranges.push((item.layer, ridx..ridx + 1));
+                layers.push(item.layer);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use efeengine_core::glam::Vec3;
+    use efeengine_shaders::SpriteBlend;
 
     use super::*;
 
@@ -626,7 +771,96 @@ mod tests {
     }
 
     fn quad(center: [f32; 2], size: [f32; 2], radians: f32) -> SpriteQuad {
-        SpriteQuad { center, size, radians, color: [1.0; 4], data0: [0.0; 4], data1: [0.0; 4] }
+        SpriteQuad { center, size, radians, layer: 0, color: [1.0; 4], data0: [0.0; 4], data1: [0.0; 4] }
+    }
+
+    fn staged(layer: i32, id: ShaderId, marker: f32) -> StagedQuad {
+        StagedQuad {
+            layer,
+            id,
+            gpu: InstanceGpu { rect: [marker, 0.0, 1.0, 1.0], rotation: [1.0, 0.0], color: [1.0; 4], data0: [0.0; 4], data1: [0.0; 4] },
+        }
+    }
+
+    #[test]
+    fn pack_layered_runs_splits_at_layer_change_and_is_stable_without_alloc() {
+        let reg = efeengine_shaders::ShaderRegistry::default();
+        let src = "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+        let mk = |n: &str| {
+            reg.register(
+                "t",
+                efeengine_shaders::ShaderDesc {
+                    name: n.into(),
+                    kind: ShaderKind::Sprite { blend: SpriteBlend::Alpha },
+                    wgsl: Arc::from(src),
+                    vertex: None,
+                    fragment: Some("fs_main".into()),
+                    compute: None,
+                    params: Vec::new(),
+                },
+            )
+            .unwrap()
+        };
+        let a = mk("a");
+        let b = mk("b");
+
+        // Same shader across two layers splits runs; same layer keeps A -> B -> A submission order.
+        let items = [staged(5, a, 1.0), staged(0, a, 2.0), staged(0, b, 3.0), staged(0, a, 4.0), staged(5, a, 5.0), staged(-3, b, 6.0)];
+        let (mut order, mut scratch, mut staging, mut runs, mut layer_ranges, mut layers) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+
+        pack_layered_runs(&items, &mut order, &mut scratch, &mut staging, &mut runs, &mut layer_ranges, &mut layers);
+        assert_eq!(layers, vec![-3, 0, 5]);
+        assert_eq!(layer_ranges, vec![(-3, 0..1), (0, 1..4), (5, 4..5)]);
+        assert_eq!(runs, vec![(b, 0..1), (a, 1..2), (b, 2..3), (a, 3..4), (a, 4..6)]);
+        let markers: Vec<f32> = staging.iter().map(|g| g.rect[0]).collect();
+        assert_eq!(markers, vec![6.0, 2.0, 3.0, 4.0, 1.0, 5.0]);
+
+        // Second identical frame reuses every allocation (order/scratch may swap, capacities unchanged).
+        let caps = (order.capacity(), scratch.capacity(), staging.capacity(), runs.capacity(), layer_ranges.capacity(), layers.capacity());
+        let order_bufs = [order.as_ptr(), scratch.as_ptr()];
+        let other_ptrs = (staging.as_ptr(), runs.as_ptr(), layer_ranges.as_ptr());
+        layers.clear();
+        pack_layered_runs(&items, &mut order, &mut scratch, &mut staging, &mut runs, &mut layer_ranges, &mut layers);
+        assert_eq!(
+            (order.capacity(), scratch.capacity(), staging.capacity(), runs.capacity(), layer_ranges.capacity(), layers.capacity()),
+            caps
+        );
+        assert!(order_bufs.contains(&order.as_ptr()) && order_bufs.contains(&scratch.as_ptr()));
+        assert_eq!((staging.as_ptr(), runs.as_ptr(), layer_ranges.as_ptr()), other_ptrs);
+    }
+
+    #[test]
+    fn buffer_size_truncation_happens_in_submission_order_before_sort() {
+        let reg = efeengine_shaders::ShaderRegistry::default();
+        let src = "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+        let a = reg
+            .register(
+                "t",
+                efeengine_shaders::ShaderDesc {
+                    name: "a".into(),
+                    kind: ShaderKind::Sprite { blend: SpriteBlend::Alpha },
+                    wgsl: Arc::from(src),
+                    vertex: None,
+                    fragment: Some("fs_main".into()),
+                    compute: None,
+                    params: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut s1 = vec![staged(10, a, 1.0), staged(-5, a, 2.0), staged(-100, a, 3.0)];
+        let mut s2 = vec![staged(-100, a, 1.0), staged(50, a, 2.0), staged(100, a, 3.0)];
+        s1.truncate(2);
+        s2.truncate(2);
+        let (mut order, mut scratch, mut staging, mut runs, mut layer_ranges, mut layers) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        pack_layered_runs(&s1, &mut order, &mut scratch, &mut staging, &mut runs, &mut layer_ranges, &mut layers);
+        let kept1: Vec<f32> = staging.iter().map(|g| g.rect[0]).collect();
+        assert_eq!(kept1, vec![2.0, 1.0]);
+        layers.clear();
+        pack_layered_runs(&s2, &mut order, &mut scratch, &mut staging, &mut runs, &mut layer_ranges, &mut layers);
+        let kept2: Vec<f32> = staging.iter().map(|g| g.rect[0]).collect();
+        assert_eq!(kept2, vec![1.0, 2.0]);
     }
 
     #[test]

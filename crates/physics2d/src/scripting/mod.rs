@@ -11,8 +11,8 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use efeengine_core::efevm::{FieldDesc, Prim, StructDesc};
 use efeengine_core::prelude::*;
+use efeengine_core::scripting::ensure_wire_vec;
 
 use crate::world::Physics2D;
 
@@ -47,19 +47,6 @@ pub(crate) fn end_script_stage(scripts: &Physics2DScripts, cx: &mut Ctx<'_>) {
     }
 }
 
-fn register_buke_vec2(engine: &mut Engine) -> Result<(), String> {
-    if engine.api_index().struct_type(BUKE_VEC2_STRUCT).is_some() {
-        return Ok(());
-    }
-    let mut desc = StructDesc::new(BUKE_VEC2_STRUCT, 16, 8)
-        .doc("Wire representation of `Vec2` (`f64` coordinates).")
-        .field(FieldDesc::new("x", 0, Prim::F64, 1))
-        .field(FieldDesc::new("y", 8, Prim::F64, 1));
-    desc.owner = OWNER.to_string();
-    engine.register_struct(desc).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 /// Registers the `physics2d` namespace, structs, events, and host functions, marks events
 /// host-only, and inserts [`Physics2DScripts`] as an engine resource.
 pub(crate) fn register(engine: &mut Engine) -> Option<Physics2DScripts> {
@@ -92,7 +79,7 @@ fn register_all(engine: &mut Engine) -> Result<Physics2DScripts, String> {
             "2D physics for scripts and mods. Body, collider, material, motion, gravity, and character mutations validate synchronously and apply deterministically before the next physics sync. Queries answer immediately against the last synced/stepped world (outside the Update script stage they return status 6 / STATUS_UNAVAILABLE). Status codes: 0 ok, 1 bad entity, 3 limit (1024 ops or 1024 queries per frame for mods), 4 denied (mods cannot change gravity unless allowed), 5 bad argument, 6 unavailable, 7 not grounded (jump refused). Events CollisionStarted2D, CollisionStopped2D, SensorEntered2D, and SensorExited2D are host-only broadcasts carrying collider entities.",
         )
         .map_err(|e| e.to_string())?;
-    register_buke_vec2(engine)?;
+    ensure_wire_vec(engine, 2, OWNER)?;
     queries::register_structs(engine)?;
     events::register(engine, NS, OWNER)?;
     ops::register(engine, &scripts)?;

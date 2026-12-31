@@ -55,6 +55,7 @@ crates/core
 │       ├── commands.rs   `Commands` (`EngineCommands` alias), `EngineCommand`, `EngineTask`, queued `WorldOp`s and `ScheduleOp`s, `apply`, `append`
 │       ├── components.rs built-in components: `Transform`, `Velocity`, `MeshHandle`, `TextureHandle`, `Camera`, `Sprite`, `NineSlice2D` (`components/nine_slice.rs`), `Visibility`, `EditorId`, `Parent`, `GlobalTransform`, `Transform3D`, `GlobalTransform3D` (the last two in `components/spatial.rs`) (all `#[script_component]`), plus Rust-only `EditorOnly`, `Children`, `Name`
 │       ├── types.rs      `ScriptType`, `ComponentInfo`, `ScriptField`, `ScriptBool`, `TypeRegistry`, `TypeEntry`, `DynComponent`/`DynView`/`DynComponentMut`/`DynViewMut`, `CompError`, `TypeError`, `entity_to_bits`/`entity_from_bits`
+│       ├── wire_vec.rs   canonical `BukeVec2..4` (`f64`) wire vector registration, layout validation and guest memory read/write helpers (re-exported from `efeengine_core::scripting`)
 │       ├── inspect.rs    tool/editor reflection: `EntityRow`, `EntityData`, `InspectedComponent`, `editable_entities`, `inspect_entity`, `set_component_field`, `addable_components`, entity tree capture/spawn/duplicate/delete
 │       ├── scene.rs      facade of the scene modules: global systems, scene capture/load/switch/restore
 │       ├── scene/        `capture` (world to file), `load` (file to world, switching, system list), `snapshot`, `restart` (`RestartSnapshot`, `RestoreSnapshotPlugin`), `state`
