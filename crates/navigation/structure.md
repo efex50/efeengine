@@ -2,13 +2,15 @@
 
 Opt-in, headless navigation crate providing quantized integer geometry, authored waypoint graphs
 and convex polygon meshes, bounded nearest-point lookup, incremental weighted A* search, funnel
-smoothing, the runtime `Navigation` scheduler plugin, and an optional `nav` Büke scripting bridge
-(WP0, WP1, WP3, WP4 and WP11 of `docs/reports/2026-12-31-navigation.md`).
+smoothing, the runtime `Navigation` scheduler plugin, debug line extraction, and an optional `nav`
+Büke scripting bridge (version 0.1: WP0, WP1, WP3, WP4, WP11 and WP13 of `docs/reports/2026-12-31-navigation.md`).
 
-Depends on `efeengine-core` (`default-features = false`) and `thiserror`. The single optional
-Cargo feature is `scripts` (enables `src/scripting/` and `NavigationPlugin::with_scripts`).
-`.efnav` assets, baking, physics/scene adapters, ECS agent following, dynamic obstacles and debug
-drawing belong to later packages.
+Depends on `efeengine-core` (`default-features = false`) and `thiserror`. Optional Cargo
+features: `scripts` (`src/scripting/` and `NavigationPlugin::with_scripts`), `draw2d` (bridge to
+`DebugDraw2D`, enables `efeengine-core/client`) and `draw3d` (bridge to `DebugLines3D`, adds
+`efeengine-render3d`). A server uses neither of the last two.
+`.efnav` assets, baking, physics/scene adapters, ECS agent following and dynamic obstacles belong to
+later packages.
 
 ## Modules (acyclic DAG)
 
@@ -47,6 +49,12 @@ src/
 │   ├── maps.rs         # Generational `MapTable` (staged replace/remove/scene unload) and `FilterTable`
 │   ├── requests.rs     # Lazy `ScratchPool`, `PathPool`, generational `RequestTable`, bounded owner tracking
 │   └── scheduler.rs    # `Navigation` resource, priority + urgent-reservation + owner-fair + aging fixed-tick scheduler
+├── debug/
+│   ├── mod.rs          # `Navigation::debug_draw`, `debug_draw_request`
+│   ├── types.rs        # `NavDebugLayers`, `NavDebugOptions`, `NavDebugStats`, `NavDebugSink`, colours
+│   ├── extract.rs      # Read-only extraction of meshes, live searches and paths, with the segment limit
+│   ├── bridge2d.rs     # (`draw2d`) `DebugDraw2D`, linear to sRGB
+│   └── bridge3d.rs     # (`draw3d`) `DebugLines3D`
 ├── scripting/          # (`#[cfg(feature = "scripts")]`)
 │   ├── mod.rs          # `nav` namespace registration, canonical `BukeVec2`/`BukeVec3` setup, re-exports
 │   ├── state.rs        # 63-bit owner-leased handles, status/error codes, limits, `NavScripts`, `Inner` (incl. persistent draft builders)
@@ -58,7 +66,7 @@ src/
 ```
 
 Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph` →
-`query` → `runtime` (`stats` → `maps` / `requests` → `scheduler`) → `scripting` (`state` → `wire`
+`query` → `runtime` (`stats` → `maps` / `requests` → `scheduler`) → `debug` / `scripting` (`state` → `wire`
 → `maps` / `queries` → `pump` → `mod`) → `plugin` → `lib`.
 
 ## Tests
@@ -72,6 +80,7 @@ tests/
 ├── partial.rs            # Unreachable, GoalOutside, SearchLimit and zero-progress partial rules
 ├── funnel.rs             # Hole avoidance, U-room, area boundaries, 3D slope seam, action splits, narrow slit portals
 ├── determinism.rs        # Thread-scoped counting allocator zero-alloc check and 100x tie/order/budget invariance
+├── debug.rs              # Exact lines per mode, layers, limit, view filter, live search, 2D/3D bridges
 ├── scheduler.rs          # Idle/post-warmup zero-alloc, map replacement while running, scratch reclaim on failures, TTL, priorities, fairness, 100x determinism
 ├── plugin.rs             # Empty plugin, scene unload on 0-step frame, 30/60/144 Hz completion tick invariance
 ├── scripting.rs          # (`scripts`) All 3 modes, mod map/polygon/link authoring, cancel, wire-vec coexistence, docs/NAVIGATION.md Büke example
