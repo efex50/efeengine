@@ -1,0 +1,39 @@
+# Navigation Demo (`navigation_demo`)
+
+Interactive demonstration of `efeengine-navigation` (WP13 / version 0.1), built for native and web
+with headless-testable logic.
+
+## Scenes
+
+| Key | Slug | Mode | Contents |
+|---|---|---|---|
+| `1` | `ground3d` | `Ground3D` | Convex polygon room with a central pillar hole, weighted mud region and jump/drop alcove |
+| `2` | `dust2` | `Ground3D` | Waypoint graph shaped like Dust2 (independent local copy) |
+| `3` | `assault` | `Ground3D` | Waypoint graph shaped like Assault (independent local copy) |
+| `4` | `topdown2d` | `TopDown2D` | Convex polygon room with a central hole, weighted mud lane and door-linked annex |
+| `5` | `platform2d` | `Platform2D` | Multi-tier intervals with ladder, drop, drop-through, jump arcs and step links |
+
+## Controls
+
+- `1`–`5` or `Tab`: switch scene / mode
+- Left-click / `WASD` or Arrows: set or nudge goal
+- Right-click or `Shift` + click / `Shift` + `WASD` or Arrows: set or nudge start
+- `Space`: fire a burst of 8 requests (shows waiting and running counts draining)
+- `G`: cycle preset start/goal routes
+- `B`: cycle `work_per_tick` (`4`, `16`, `64`, `256`)
+- `F1`–`F8`: toggle outlines, portals/edges, blocked boundaries, area boundaries, live search (frontier/closed), corridor, path/partial endpoint, links
+- `F9`: enable all layers
+
+## Environment / URL Switches
+
+- Native: `NAV_DEMO_MODE=ground3d|dust2|assault|topdown2d|platform2d`, `NAV_DEMO_BUDGET=4`, `NAV_DEMO_AUTOPLAY=1`
+- Web: `?mode=topdown2d&budget=4&autoplay=1`
+
+## Commands
+
+```bash
+cargo test -p navigation_demo -j 2
+cargo run -p navigation_demo
+cargo xtask build navigation_demo web
+cargo xtask capture navigation_demo --seconds 2
+```

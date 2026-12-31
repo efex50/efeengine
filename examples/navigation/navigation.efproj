@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="efeengine/1">
+  <PropertyGroup>
+    <Name>Navigation Demo</Name>
+    <Package>navigation_demo</Package>
+    <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
+    <EngineVersion>1</EngineVersion>
+  </PropertyGroup>
+
+  <Pwa>
+    <ShortName>Nav Demo</ShortName>
+    <Display>fullscreen</Display>
+    <Orientation>any</Orientation>
+    <ThemeColor>#1d4ed8</ThemeColor>
+    <BackgroundColor>#0f172a</BackgroundColor>
+  </Pwa>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
+</Project>

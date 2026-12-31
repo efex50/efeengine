@@ -1,0 +1,31 @@
+[package]
+name = "navigation_demo"
+version = "0.1.0"
+publish = false
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "navigation_demo"
+path = "src/main.rs"
+
+[package.metadata.vcpkg]
+git = "https://github.com/microsoft/vcpkg"
+rev = "4c1db68"
+dependencies = ["sdl3"]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core" }
+efeengine-navigation = { path = "../../crates/navigation", features = ["draw2d", "draw3d"] }
+efeengine-render3d = { path = "../../crates/render3d" }
+efeengine-ui = { path = "../../crates/ui", default-features = false, features = ["fallback"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3.107", features = ["Location", "UrlSearchParams", "Window"] }
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"

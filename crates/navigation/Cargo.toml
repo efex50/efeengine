@@ -9,9 +9,14 @@ description = "Shared deterministic navigation graph, A* search, funnel smoothin
 default = []
 # Host scripting namespace (`nav`) for Buke scripts and mods.
 scripts = []
+# 2D renderer bridge into `efeengine_core::render::DebugDraw2D` (enables `core/client`).
+draw2d = ["efeengine-core/client"]
+# 3D renderer bridge into `efeengine_render3d::DebugLines3D` (optional renderer crate).
+draw3d = ["dep:efeengine-render3d"]
 
 [dependencies]
 efeengine-core = { path = "../core", default-features = false }
+efeengine-render3d = { path = "../render3d", optional = true, default-features = false }
 thiserror = "2.0.21"
 
 [dev-dependencies]
