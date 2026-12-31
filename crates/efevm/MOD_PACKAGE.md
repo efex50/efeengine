@@ -1,4 +1,4 @@
-# Mod packages (`.efmod`), format version 1
+# Mod packages (`.efmod`), format versions 1 and 2
 
 Status: implemented (E8), 2026-11-16 (container changed from ZIP to 7z).
 How the engine loads, reloads and caches mods: [`docs/MOD_LOADING.md`](../../docs/MOD_LOADING.md).
@@ -93,10 +93,12 @@ name without the `assets/` prefix.
 ## 3. `manifest.json`
 
 UTF-8 JSON, one object, parsed with efevm's JSON reader (`efevm::api::json`, depth limit 64,
-duplicate keys rejected). Readers ignore unknown keys but reject an unknown `format` or a
-`format_version` other than 1. The writer emits the keys in the order below, two-space
-indentation, `\n` line ends, a final newline; optional keys that are absent or empty are
-omitted.
+duplicate keys rejected). Readers ignore unknown top-level keys (except reserved keys below) but
+reject an unknown `format` or a `format_version` other than `1` or `2` (`3` is reserved for future
+native provider packages). The writer emits the keys in the order below, two-space indentation,
+`\n` line ends, a final newline; optional keys that are absent or empty are omitted. Format version
+`1` is written when `systems` is empty (preserving legacy bytes unchanged); format version `2` is
+written when at least one explicit system is declared (including explicit `Hybrid`).
 
 ```json
 {
@@ -124,7 +126,7 @@ omitted.
 | Key | Type | Required | Rule |
 |---|---|---|---|
 | `format` | string | yes | `"efmod"` |
-| `format_version` | integer | yes | `1` |
+| `format_version` | integer | yes | `1` (no explicit `systems`) or `2` (non-empty `systems`). `3` is reserved for native providers |
 | `id` | string | yes | mod id: `[a-z][a-z0-9_]{0,63}`; not `engine`, `std` or `efe`. It is the module name, the namespace of everything the mod provides, and the owner in the index. The loader also refuses an id that equals or is the first segment of a namespace already registered in the running game (`game`, `engine.log`, another mod's) with `ModError::IdClash`, before the game's policy is asked |
 | `version` | string | yes | a version (5.1) |
 | `name` | string | no | display name, 1–128 chars, no control characters; default: `id` |
@@ -138,6 +140,8 @@ omitted.
 | `permissions.budget` | integer | no | requested VM units per frame, `1 ..= 10^12`; default: the engine default (1 000 000) |
 | `permissions.memory_pages` | integer | no | requested maximum memory in 64 KiB pages, `1 ..= 65536`; default: the engine default (1024) |
 | `permissions.shader` | object | no | optional object with strict boolean keys `vertex`, `fragment`, `compute`, `loops` (default all `false`; unknown keys, duplicates and non-booleans are errors; an all-false group is omitted when written, and individual `false` keys are omitted). `loops` lets shaders contain `for`/`while`/`loop`; a long or endless loop can freeze the GPU for the whole machine (wgpu 30's `force_loop_bounding` is a `2^64`-iteration UB-prevention counter on Vulkan/Metal/DX12, absent in Naga 30's GLSL backend, and bypassed for WGSL on WebGPU), so grant it only to trusted mods |
+| `systems` | array | format `2` only | required and non-empty in format version `2`; forbidden (reserved) in format version `1`. At most 256 objects with strict keys `{ "export": <ident>, "kind": "frame" \| "entity", "side": "Server" \| "Client" \| "Hybrid" }`. `export` matches `[A-Za-z_][A-Za-z0-9_]*`, at most 128 bytes, unique, and not `init`. Written before `meta` |
+| `native` | reserved | no | forbidden in format versions `1` and `2` (reserved for format version `3`) |
 | `meta` | object | no | free-form data for the game (tags, display data, limits). The engine stores it and never reads it. Must be a JSON object; at most 64 KiB of canonical JSON (no spaces, keys in the order written); nesting depth at most 16 (the object itself is depth 1). Written last |
 
 Rules checked against the module by the reader (`PackageError::Manifest`):
@@ -150,6 +154,12 @@ Rules checked against the module by the reader (`PackageError::Manifest`):
 - exact `buke` and `engine.shader` (not prefixes such as `engine.shaders` or `engine.shader.x`;
   `efemod::is_shader_ns`) need no declaration or namespace grant. Shader permissions (stages and
   `loops`) are checked via `permissions.shader` and never refuse a package at load time.
+- in format version `2`, `efemod::validate_systems` checks every `systems` entry against the
+  module: the export exists and is a defined (non-imported) function, its signature is
+  `(f32) -> ()` for `"frame"` or `(i64, f32, i64) -> i64` for `"entity"`, it does not alias
+  another declared system, `init`, or an undeclared conventional `frame`, and its function index
+  does not conflict with a section-13 provide. Legacy format `1` packages keep the existing
+  handling of implicit `frame`.
 
 There is no "built against" key: section 12 of the module already records the index hash and
 namespace versions, and the loader reports incompatibilities from there by name.

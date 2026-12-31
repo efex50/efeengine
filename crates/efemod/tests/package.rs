@@ -277,7 +277,11 @@ fn rejects_wrong_format() {
     assert!(man_err(&t).starts_with("format:"));
     let t = with(|s| s.replace("\"efmod\"", "1"));
     assert!(man_err(&t).starts_with("format:"));
-    let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": 2"));
+    let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": 3"));
+    assert!(man_err(&t).starts_with("format_version:"));
+    let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": 99"));
+    assert!(man_err(&t).starts_with("format_version:"));
+    let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": 0"));
     assert!(man_err(&t).starts_with("format_version:"));
     let t = with(|s| s.replace("\"format_version\": 1", "\"format_version\": \"1\""));
     assert!(man_err(&t).starts_with("format_version:"));
