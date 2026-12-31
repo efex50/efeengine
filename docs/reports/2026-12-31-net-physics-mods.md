@@ -3191,6 +3191,16 @@ In particular, system sides, secure multiplayer, authoritative physics and VM-on
 
 ---
 
+# Owner decisions (2026-12-31)
+
+These override the recommendations below and in section 4.
+
+1. Native mods are allowed through the permission system, in the game's process, on the native platforms. The owner accepts the risk. This includes mods by third parties: OS isolation (D6, D7) is no longer a precondition, only a later option.
+2. How it is opened (derived from decision 1): native code is an own permission. No preset contains it, `trusted()` included; the game adds it in its policy. The approval is bound to the content hash, so a changed library asks again. Neither a server nor the mod itself can grant it. The message to the player says that the mod gets the same access to the computer as the game.
+3. The native libraries and their symbol table (exports with typed signatures, one entry per platform) are stored in the `.efmod`.
+4. Büke can be the glue: a mod's script loads and unloads its own native part by function calls and calls its symbols. Unloading ends the calls and frees the mod's native state; the library image stays mapped until the game exits (S9).
+5. Web: wanted if it proves practical, not promised: the mod ships a `.wasm` which the browser's own engine runs, instead of the translation to EFVM. Fallback stays EFVM.
+
 # 6. Open decisions for the owner
 
 ## 6.1 Product and architecture decisions
