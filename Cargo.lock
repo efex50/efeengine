@@ -1818,6 +1818,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "efeengine-net-physics"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-multiplayer",
+ "efeengine-physics2d",
+ "efeengine-physics3d",
+ "log",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "efeengine-particles"
 version = "0.1.0"
 dependencies = [

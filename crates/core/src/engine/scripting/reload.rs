@@ -225,8 +225,11 @@ impl Scripting {
             if t.deps.iter().all(|d| !affected_names.contains(d)) {
                 let build = std::mem::replace(&mut t.build, Box::new(|_| Err(ModError::Build("already built".into()))));
                 match build(self) {
-                    Ok(b) => {
-                        prepared.insert(t.idx, b);
+                    Ok((b, kept)) => {
+                        if let Err(e) = self.preflight_consent_and_native(&b, None, true) {
+                            return Err((e.to_string(), true));
+                        }
+                        prepared.insert(t.idx, (b, kept));
                     }
                     Err(e) => return Err((e.to_string(), true)),
                 }

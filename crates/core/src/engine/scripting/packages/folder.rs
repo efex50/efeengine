@@ -58,7 +58,6 @@ impl Scripting {
         let limits = BuildLimits::default();
         let lim = LimitedSource::new(files, &limits);
         let prep = prepare_mod(&lim, &limits).map_err(ModError::Build)?;
-        super::refuse_format3(&prep.manifest, prep.native.is_some())?;
         Ok((prep.manifest, Self::folder_hash(files)?))
     }
 
@@ -120,7 +119,11 @@ impl Scripting {
         let src = LimitedSource::new(files, &limits);
         #[allow(unused_mut)]
         let mut prep = prepare_mod(&src, &limits).map_err(ModError::Build)?;
-        super::refuse_format3(&prep.manifest, prep.native.is_some())?;
+        if super::consent::is_native_package(&prep.manifest, prep.native.is_some()) {
+            let required = prep.native.as_ref().is_some_and(|n| n.required);
+            let has_fallback = prep.native.as_ref().is_some_and(|n| n.fallback.is_some());
+            self.check_native_folder_consent(&prep.manifest, &hash, required, has_fallback)?;
+        }
         self.check_game(&prep.manifest)?;
         self.check_deps(&prep.manifest)?;
         let api = self.folder_index(&prep.manifest)?;

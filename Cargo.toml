@@ -45,6 +45,7 @@ members = [
     "crates/efecs/macros",
     "crates/net-protocol",
     "crates/multiplayer",
+    "crates/net-physics",
     "crates/gamewiki",
     "examples/*",
     "xtask",

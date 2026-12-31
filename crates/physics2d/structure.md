@@ -25,7 +25,7 @@ src/
 │                     # Vec2::angle_to bug; handles one-way platforms, slopes, stairs, snap
 ├── character.rs      # CharacterController2D, CharacterCollision2D, CharacterMoveResult2D
 ├── world.rs          # Physics2DConfig (length_unit + gravity), Physics2D resource,
-│                     # step_raw, body/query/character methods, raw Rapier accessors
+│                     # step_raw, insert_static_collider, body/query/character methods, raw Rapier accessors
 ├── sync.rs           # Level-triggered body sync + Velocity bridge (prevents double moves)
 ├── sync_colliders.rs # Level-triggered collider sync + density scaling + stale-manifold fix
 ├── writeback.rs      # Active-island writeback + PreviousTransform capture & interpolation

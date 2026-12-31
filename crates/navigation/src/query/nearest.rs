@@ -274,8 +274,8 @@ pub(crate) fn project_region_unbounded(mesh: &NavMesh, rid: u32, p: QPoint) -> O
 /// Bounded nearest-point query using caller-owned `scratch` and explicit `work` budget.
 ///
 /// Returns `Ok(None)` if no valid region falls within the extent (or if `work` ran out before
-/// finishing — callers that need to resume across frames should use [`NavSearch`](crate::NavSearch)
-/// or check `work.is_exhausted()`).
+/// finishing — callers that need to resume across frames should use [`NearestSearch`] or check
+/// `work.is_exhausted()`).
 pub fn nearest_point(
     mesh: &NavMesh,
     query: &NearestQuery,
@@ -287,4 +287,156 @@ pub fn nearest_point(
     let mut state = NearestState::init(mesh, query.point, query.extent, query.region_hint, &mut scratch.bvh_stack)?;
     let _done = state.step(mesh, filter, &mut scratch.bvh_stack, work)?;
     Ok(state.finish_location(mesh))
+}
+
+/// Zero-allocation bounded nearest-point lookup using a fixed stack buffer (for `&self` callers).
+pub(crate) fn nearest_point_stack(
+    mesh: &NavMesh,
+    query: &NearestQuery,
+    filter: &NavFilter,
+    work: &mut WorkBudget,
+) -> Result<Option<NavLocation>, NavError> {
+    const MAX_STACK: usize = 128;
+    filter.validate()?;
+    query.extent.validate()?;
+    let mode = mesh.mode();
+    let q = mesh.quantizer();
+    let query_q = q.quantize_point(mode, query.point)?;
+    let h_ext = q.quantize_extent_ceil(query.extent.horizontal)?;
+    let up = q.quantize_extent_ceil(query.extent.up)?;
+    let down = q.quantize_extent_ceil(query.extent.down)?;
+
+    if mesh.spatial().is_empty() {
+        return Ok(None);
+    }
+    let nodes = mesh.spatial().nodes();
+    let order = mesh.spatial().region_order();
+    let regions = mesh.regions();
+    let hint = query.region_hint.map(|r| r.0);
+
+    let mut stack = [0u32; MAX_STACK];
+    let mut sp = 1usize;
+    let mut best: Option<(u32, QPoint, u128)> = None;
+
+    while sp > 0 {
+        if !work.consume(1) {
+            break;
+        }
+        sp -= 1;
+        let node = nodes[stack[sp] as usize];
+        if !point_to_aabb_within_extent(mode, query_q, node.bounds, h_ext, up, down) {
+            continue;
+        }
+        if let Some((_, _, best_d2)) = best
+            && point_to_aabb_dist_sq_plane(mode, query_q, node.bounds) > best_d2
+        {
+            continue;
+        }
+        if node.is_leaf() {
+            let start = node.left_or_start as usize;
+            let end = start + node.count as usize;
+            for &rid in &order[start..end] {
+                if !work.consume(1) {
+                    return Ok(finish_best(mesh, best));
+                }
+                let r = &regions[rid as usize];
+                if !filter.allows_area(r.area) {
+                    continue;
+                }
+                if !point_to_aabb_within_extent(mode, query_q, r.bounds, h_ext, up, down) {
+                    continue;
+                }
+                if let Some(proj) = project_region_bounded(mesh, rid, query_q, h_ext, up, down) {
+                    let d2 = dist_sq_qpoint(mode, proj, query_q);
+                    let replace = match best {
+                        None => true,
+                        Some((best_rid, _, best_d2)) => {
+                            if d2 == best_d2 {
+                                let new_h = hint == Some(rid);
+                                let old_h = hint == Some(best_rid);
+                                if new_h == old_h { rid < best_rid } else { new_h }
+                            } else {
+                                d2 < best_d2
+                            }
+                        }
+                    };
+                    if replace {
+                        best = Some((rid, proj, d2));
+                    }
+                }
+            }
+        } else {
+            if sp + 2 > MAX_STACK {
+                return Err(NavError::Limit);
+            }
+            let left = node.left_or_start;
+            stack[sp] = left + 1;
+            stack[sp + 1] = left;
+            sp += 2;
+        }
+    }
+    Ok(finish_best(mesh, best))
+}
+
+fn finish_best(mesh: &NavMesh, best: Option<(u32, QPoint, u128)>) -> Option<NavLocation> {
+    let (rid, pt, d2) = best?;
+    let r = &mesh.regions()[rid as usize];
+    let q = mesh.quantizer();
+    let dist_world = ((d2 as f64).sqrt() / f64::from(q.quanta_per_unit())) as f32;
+    Some(NavLocation {
+        point: q.dequantize_point(mesh.mode(), pt),
+        region: RegionRef::new(mesh.map_id(), r.tile, mesh.revision() as u32, rid),
+        area: r.area,
+        distance: dist_world,
+    })
+}
+
+/// Cooperative, budget-bounded nearest-point search reusing a pooled [`SearchScratch`].
+pub struct NearestSearch {
+    snapshot: crate::graph::mesh::NavSnapshot,
+    filter: NavFilter,
+    state: NearestState,
+    scratch: SearchScratch,
+}
+
+impl NearestSearch {
+    /// Validate inputs and start a cooperative nearest-point search.
+    ///
+    /// Returns `scratch` alongside the error if validation or initialization fails.
+    #[allow(clippy::result_large_err)] // Returning scratch inline avoids heap allocation on error.
+    pub fn try_begin(
+        snapshot: crate::graph::mesh::NavSnapshot,
+        query: NearestQuery,
+        filter: NavFilter,
+        mut scratch: SearchScratch,
+    ) -> Result<Self, (NavError, SearchScratch)> {
+        let mesh = snapshot.mesh();
+        let mode = mesh.mode();
+        if !query.point.matches_mode(mode) {
+            return Err((NavError::WrongDimension, scratch));
+        }
+        if let Err(e) = filter.validate() {
+            return Err((e, scratch));
+        }
+        scratch.clear();
+        let state = match NearestState::init(mesh, query.point, query.extent, query.region_hint, &mut scratch.bvh_stack) {
+            Ok(s) => s,
+            Err(e) => return Err((e, scratch)),
+        };
+        Ok(Self { snapshot, filter, state, scratch })
+    }
+
+    /// Execute up to `work.remaining()` deterministic work units.
+    ///
+    /// Returns `Ok(None)` while pending, or `Ok(Some(location))` when finished.
+    pub fn advance(&mut self, work: &mut WorkBudget) -> Result<Option<Option<NavLocation>>, NavError> {
+        let mesh = self.snapshot.mesh();
+        let done = self.state.step(mesh, &self.filter, &mut self.scratch.bvh_stack, work)?;
+        if done { Ok(Some(self.state.finish_location(mesh))) } else { Ok(None) }
+    }
+
+    /// Reclaim the pooled [`SearchScratch`] without allocation.
+    pub fn cancel(self) -> SearchScratch {
+        self.scratch
+    }
 }
