@@ -362,7 +362,7 @@ impl<I: NetInput> ClientSession<I> {
         self.avatar = snapshot.avatar;
         let own = self.avatar;
         self.mirror.sync_world(&changes, world, types, &replication, |id, schema| {
-            replication.entry(schema).is_some_and(|e| if id == own { e.mode.predicted } else { e.mode.interpolated })
+            replication.entry(schema).is_some_and(|e| e.mode.interpolated || (id == own && e.mode.predicted))
         });
         if let Some(previous) = self.applied {
             let age = seq_diff(header.tick, previous) as u32;
@@ -393,7 +393,7 @@ impl<I: NetInput> ClientSession<I> {
         let next = applied.wrapping_add(rtt + TARGET_MARGIN as u32);
         self.tick = next.wrapping_sub(1);
         self.caught_up = Some((frame, next));
-        self.history.frames.clear();
+        self.history.clear();
         self.sent.clear();
         self.margins.clear();
         self.quiet.clear();
@@ -442,6 +442,7 @@ impl<I: NetInput> ClientSession<I> {
             let shown = frame
                 .filter(|&i| !self.history.frames[i].state.is_empty())
                 .map(|_| read_state(world, types, replication, avatar, |e| self.mirror.id_of(e)));
+            let missing = frame.is_none() && self.history.has_gap_before(at);
             if let Some(i) = frame {
                 let frame = &self.history.frames[i];
                 if !frame.state.is_empty() {
@@ -459,27 +460,40 @@ impl<I: NetInput> ClientSession<I> {
                     }
                 }
             }
-            if let Some(i) = frame {
-                self.history.frames[i].state = server;
-            }
-            for f in self.history.frames.iter_mut().filter(|f| seq_newer(f.tick, at)) {
-                if let Some(simulate) = &self.simulate {
-                    simulate(&mut SimStep { world, resources, entity: avatar, input: &f.input, dt, tick: f.tick, replay: true });
-                    self.stats.replayed_ticks += 1;
+            if missing {
+                // Authoritative tick fell outside retained history: hard reset without replaying
+                // across missing ticks.
+                self.history.reset_for_gap();
+                self.corrections = Corrections::default();
+                self.stats.resyncs += 1;
+            } else {
+                let mut gapped = false;
+                if let Some(i) = frame {
+                    self.history.frames[i].state = server;
+                    gapped = self.history.truncate_at_gap(i);
+                    if gapped {
+                        self.stats.resyncs += 1;
+                    }
                 }
-                f.state = read_state(world, types, replication, avatar, |e| self.mirror.id_of(e));
-                f.resources = save_resources(replication, resources);
-            }
-            if let Some(before) = shown {
-                let after = read_state(world, types, replication, avatar, |e| self.mirror.id_of(e));
-                let transform = types.of::<Transform>().map(|t| t.id());
-                self.corrections.add(replication, &before, &after, transform, self.config.smoothing.snap_distance);
+                for f in self.history.frames.iter_mut().filter(|f| seq_newer(f.tick, at)) {
+                    if let Some(simulate) = &self.simulate {
+                        simulate(&mut SimStep { world, resources, entity: avatar, input: &f.input, dt, tick: f.tick, replay: true });
+                        self.stats.replayed_ticks += 1;
+                    }
+                    f.state = read_state(world, types, replication, avatar, |e| self.mirror.id_of(e));
+                    f.resources = save_resources(replication, resources);
+                }
+                if gapped {
+                    self.corrections = Corrections::default();
+                } else if let Some(before) = shown {
+                    let after = read_state(world, types, replication, avatar, |e| self.mirror.id_of(e));
+                    let transform = types.of::<Transform>().map(|t| t.id());
+                    self.corrections.add(replication, &before, &after, transform, self.config.smoothing.snap_distance);
+                }
             }
         }
         // ticks up to `at` are settled
-        while self.history.frames.front().is_some_and(|f| seq_newer(at, f.tick)) {
-            self.history.frames.pop_front();
-        }
+        self.history.settle_before(at);
     }
 
     /// The value of a predicted component of the avatar as it should be drawn: the simulated
@@ -547,7 +561,7 @@ impl<I: NetInput> ClientSession<I> {
         self.measure_from = Some(self.tick.wrapping_add(2 * by.max(0) as u32 + 1));
         if by.abs() > 16 {
             self.tick = self.tick.wrapping_add_signed(by);
-            self.history.frames.clear();
+            self.history.clear();
             self.sent.clear();
             self.stats.resyncs += 1;
         } else {
