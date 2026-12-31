@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use efeengine_core::prelude::TextureHandle;
 
-use crate::backend::ImageIdExt;
-use efeengine_core::render::{Blend, Draw2D, Filter, Rect, RectI};
+use crate::backend::{ImageIdExt, to_core_nine_slice};
+use efeengine_core::render::{Blend, Draw2D, Filter, Rect, RectI, nine_slice};
 
 use super::bidi::range_rects;
 use super::edit::InputState;
@@ -18,7 +18,7 @@ use super::shapes::{Mesh, check_mark};
 use super::text::{LINE_HEIGHT, TextCell, TextSystem};
 use crate::id::WidgetId;
 use crate::node::{ImageFit, NodeKind};
-use crate::style::{Border, Color, Edges, Style};
+use crate::style::{Border, Color, Edges, NineSliceStyle, Style};
 
 /// Handle radius of a slider, logical px.
 pub const SLIDER_HANDLE: f32 = 8.0;
@@ -114,12 +114,39 @@ impl Painter<'_> {
         }
     }
 
-    /// Background and border of a box.
+    /// Draws `ns` inside physical rectangle `rect` using core's `nine_slice()`. Returns `false`
+    /// if the texture is missing or empty so callers can fall back to `background`.
+    fn draw_nine_slice(&mut self, rect: Rect, ns: NineSliceStyle, op: f32) -> bool {
+        let Some((iw, ih)) = self.images.get(&ns.image.texture()).copied() else { return false };
+        if rect.w <= 0.0 || rect.h <= 0.0 || iw == 0 || ih == 0 {
+            return true;
+        }
+        let slice = to_core_nine_slice(&ns, self.scale);
+        let mut parts = Vec::new();
+        nine_slice([rect.w, rect.h], [iw as f32, ih as f32], &slice, &mut parts);
+        if parts.is_empty() {
+            return true;
+        }
+        self.flush();
+        self.out.set_filter(if ns.pixelated { Filter::Nearest } else { Filter::Linear });
+        let tex = Some(ns.image.texture());
+        let color = [1.0, 1.0, 1.0, op];
+        for part in parts {
+            let dest = Rect::new(rect.x + part.rect.x, rect.y + part.rect.y, part.rect.w, part.rect.h);
+            self.out.quad(tex, dest, part.uv, color);
+        }
+        self.out.set_filter(Filter::Nearest);
+        true
+    }
+
+    /// Background (or 9-slice, when loaded) and border of a box.
     fn boxed(&mut self, r: LRect, st: &Style) {
         let op = st.opacity.unwrap_or(1.0);
         let radius = st.border.map_or(0.0, |b| b.radius) * self.scale;
         let rect = self.ph(r);
-        if let Some(bg) = st.background
+        let drew_nine = st.nine_slice.is_some_and(|ns| self.draw_nine_slice(rect, ns, op));
+        if !drew_nine
+            && let Some(bg) = st.background
             && bg.a > 0.0
         {
             self.mesh.fill(rect, radius, col(bg, op));
@@ -224,7 +251,9 @@ impl Painter<'_> {
                     (border_w, border_c, radius) = (1.0, tc.with_alpha(tc.a * 0.6), 3.0);
                 }
                 let rect = self.ph(bx);
-                if let Some(bg) = st.background
+                let drew_nine = st.nine_slice.is_some_and(|ns| self.draw_nine_slice(rect, ns, op));
+                if !drew_nine
+                    && let Some(bg) = st.background
                     && bg.a > 0.0
                 {
                     self.mesh.fill(rect, radius * self.scale, col(bg, op));
@@ -239,6 +268,9 @@ impl Painter<'_> {
                 self.draw_buffer(n.id, (lx, content.y + (content.h - th) * 0.5), tcol, clip);
             }
             NodeKind::Slider { min, max, value, .. } => {
+                if let Some(ns) = st.nine_slice {
+                    let _ = self.draw_nine_slice(self.ph(r), ns, op);
+                }
                 let accent = col(st.text_color.unwrap_or(Color::WHITE), op);
                 let rail = st.background.map_or([0.23, 0.25, 0.29, op], |c| col(c, op));
                 let (x0, x1, cy) = slider_track(r);
@@ -267,6 +299,9 @@ impl Painter<'_> {
                 self.text_input(n, &base, &st, value, placeholder, *password, content, clip);
             }
             NodeKind::Image { texture, fit } => {
+                if let Some(ns) = st.nine_slice {
+                    let _ = self.draw_nine_slice(self.ph(r), ns, op);
+                }
                 let Some((iw, ih)) = self.images.get(&texture.texture()).copied() else { return };
                 let (dest, uv) = fit_image(*fit, r, (iw as f32, ih as f32));
                 self.flush();
@@ -276,7 +311,12 @@ impl Painter<'_> {
                 self.out.set_filter(Filter::Nearest);
                 self.set_clip(clip);
             }
-            NodeKind::GpuView { .. } => self.gpu_view(n.id, r, op),
+            NodeKind::GpuView { .. } => {
+                if let Some(ns) = st.nine_slice {
+                    let _ = self.draw_nine_slice(self.ph(r), ns, op);
+                }
+                self.gpu_view(n.id, r, op);
+            }
         }
     }
 

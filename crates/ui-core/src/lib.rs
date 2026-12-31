@@ -26,7 +26,7 @@ pub use id::{Owner, WidgetId};
 pub use journal::UiChange;
 pub use node::{Anchor, ClassId, ImageFit, ImageId, KindTag, Layer, Node, NodeKind};
 pub use signal::{PointerEvent, UiSignal, UiSignalKind, UiValue, filter_signals};
-pub use style::{Align, Border, Color, Direction, Edges, FontId, Justify, Size, Style, TextAlign};
+pub use style::{Align, Border, Color, Direction, Edges, FontId, Justify, NineSliceStyle, Size, Style, TextAlign};
 pub use theme::{StateStyles, Theme, WidgetState};
 pub use tree::{FontData, NodeRef, StyleMut, TreeError, UiTree};
 pub use view::El;

@@ -141,7 +141,7 @@ module is logged, and `UiScripts::violations()` keeps the last 64 for tests.
 `text_input(parent, text)`, `image(parent, texture, fit)`, `remove(w)`, `set_key(w, key)`, `find(key)`,
 `set_text`, `get_text(w, buf)`, `set_value`, `value`, `set_checked`, `checked`, `set_visible`, `set_enabled`,
 `set_hover_signals`, `set_class`, `add_class`, `remove_class`, `set_size`, `set_padding`, `set_gap`,
-`set_font_size`, `set_background(w, 0xRRGGBBAA)`, `set_text_color`, `node_count`. Anchors: 0 fill, 1 center,
+`set_font_size`, `set_background(w, 0xRRGGBBAA)`, `set_text_color`, `set_nine_slice(w, texture, left, top, right, bottom, scale, flags)` (flags: 1 repeat, 2 center, 4 pixelated), `node_count`. Anchors: 0 fill, 1 center,
 2 top-left, 3 top, 4 top-right, 5 left, 6 right, 7 bottom-left, 8 bottom, 9 bottom-right. Changes are queued
 and applied at the end of the frame (`PostUpdate`, `LATE + 15`), in module order and call order, so a
 widget created in a frame appears in the same frame's sync. Not offered to scripts: GPU views (they need a

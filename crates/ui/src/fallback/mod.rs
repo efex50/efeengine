@@ -433,6 +433,9 @@ impl UiBackend for FallbackBackend {
     }
 
     fn sync(&mut self, tree: &UiTree, changes: &[UiChange], _theme: &Theme, cx: &mut UiBackendCx) {
+        for h in &cx.removed_images {
+            self.images.remove(h);
+        }
         for (h, img) in &cx.images {
             self.images.insert(*h, img.size());
         }

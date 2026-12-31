@@ -31,6 +31,7 @@ use super::field::Field;
 use super::focusable::Focusable;
 use super::gpuview::ViewProgram;
 use super::keyed::Keyed;
+use super::nine::{NineBox, resolve_handles};
 
 use super::model::{DISABLED, FOCUSED, HOVERED, Model, NORMAL, PRESSED, VLayer, VNode};
 
@@ -237,18 +238,38 @@ fn wrap<'a>(n: &'a VNode, el: Element<'a>) -> Element<'a> {
     if n.blocking || n.hover_signals { mouse_area(el).on_enter(Msg::Enter(n.id)).on_exit(Msg::Exit(n.id))._boxed() } else { el }
 }
 
+fn wrap_nine<'a>(n: &'a VNode, a: &'a Assets, own_fallback: bool, el: Element<'a>) -> Element<'a> {
+    if !n.styles.iter().any(|s| s.nine_slice.is_some()) {
+        return el;
+    }
+    let handles = resolve_handles(a, &n.styles);
+    let focused = a.ring == Some(n.id) || (matches!(n.kind, NodeKind::TextInput { .. }) && a.focus == Some(n.id));
+    NineBox::new(n.id, n.styles, handles, n.enabled, focused, own_fallback, el)._boxed()
+}
+
 fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Element<'a> {
     let st = n.style();
-    let el = match &n.kind {
-        NodeKind::Container => flex_el(n, parent, fill, false, a),
-        NodeKind::Scroll { .. } => flex_el(n, parent, fill, true, a),
+    let has_nine = resolve_handles(a, &n.styles).map(|h| h.is_some());
+    let (el, own_fallback) = match &n.kind {
+        NodeKind::Container => (flex_el(n, parent, fill, false, a), true),
+        NodeKind::Scroll { .. } => (flex_el(n, parent, fill, true, a), true),
         NodeKind::Text { text: t } => {
             let (w, h) = dims(st, parent);
-            text(t.as_str()).size(font_size(st)).color(text_color(st)).font(font(st, a)).width(w).height(h).align_x(text_align(st))._boxed()
+            (
+                text(t.as_str())
+                    .size(font_size(st))
+                    .color(text_color(st))
+                    .font(font(st, a))
+                    .width(w)
+                    .height(h)
+                    .align_x(text_align(st))
+                    ._boxed(),
+                true,
+            )
         }
         NodeKind::Image { texture, fit } => {
             let (w, h) = dims(st, parent);
-            match a.images.get(&texture.texture()) {
+            let el = match a.images.get(&texture.texture()) {
                 Some(handle) => iced_widget::image(handle.clone())
                     .content_fit(match fit {
                         ImageFit::Contain => ContentFit::Contain,
@@ -261,21 +282,22 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     .height(h)
                     ._boxed(),
                 None => space().width(w).height(h)._boxed(),
-            }
+            };
+            (el, true)
         }
         NodeKind::GpuView { painter, pointer } => {
             let (w, h) = dims(st, parent);
             let program =
                 ViewProgram { id: n.id, painter: painter.clone(), pointer: *pointer, opacity: opacity(st), views: a.views.clone() };
-            iced_widget::shader(program).width(w).height(h)._boxed()
+            (iced_widget::shader(program).width(w).height(h)._boxed(), true)
         }
-        NodeKind::Button { label } => button_el(n, parent, label, a),
+        NodeKind::Button { label } => (button_el(n, parent, label, has_nine, a), false),
         NodeKind::Checkbox { label, checked } => {
             let (w, _) = dims(st, parent);
             let id = n.id;
             let styles = n.styles;
             let ring = a.ring == Some(id);
-            checkbox(*checked)
+            let el = checkbox(*checked)
                 .label(label.as_str())
                 .on_toggle_maybe(n.enabled.then_some(move |v| Msg::Toggle(id, v)))
                 .spacing(st.gap.unwrap_or(8.0))
@@ -284,25 +306,31 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                 .width(w)
                 .style(move |_t, status| {
                     use checkbox::Status::*;
-                    let s = &styles[match status {
+                    let idx = match status {
                         Disabled { .. } => DISABLED,
                         _ if ring => FOCUSED,
                         Active { .. } => NORMAL,
                         Hovered { .. } => HOVERED,
-                    }];
+                    };
+                    let s = &styles[idx];
                     let tc = text_color(s);
                     let mut b = border(s);
                     if s.border.is_none_or(|b| b.width <= 0.0) {
                         b = Border { color: IColor { a: tc.a * 0.6, ..tc }, width: 1.0, radius: 3.0.into() };
                     }
                     checkbox::Style {
-                        background: Background::Color(s.background.map_or(IColor::TRANSPARENT, |c| color(c, s.opacity))),
+                        background: Background::Color(if has_nine[idx] {
+                            IColor::TRANSPARENT
+                        } else {
+                            s.background.map_or(IColor::TRANSPARENT, |c| color(c, s.opacity))
+                        }),
                         icon_color: tc,
                         border: b,
                         text_color: Some(tc),
                     }
                 })
-                ._boxed()
+                ._boxed();
+            (el, false)
         }
         NodeKind::Slider { min, max, step, value } => {
             let (w, h) = dims(st, parent);
@@ -316,33 +344,35 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
             }
             let _ = h;
             let enabled = n.enabled;
-            s.style(move |_t, status| {
-                let s = &styles[if !enabled {
-                    DISABLED
-                } else {
-                    match status {
-                        slider::Status::Active => NORMAL,
-                        slider::Status::Hovered => HOVERED,
-                        slider::Status::Dragged => PRESSED,
+            let el = s
+                .style(move |_t, status| {
+                    let s = &styles[if !enabled {
+                        DISABLED
+                    } else {
+                        match status {
+                            slider::Status::Active => NORMAL,
+                            slider::Status::Hovered => HOVERED,
+                            slider::Status::Dragged => PRESSED,
+                        }
+                    }];
+                    let accent = text_color(s);
+                    let rail = color(s.background.unwrap_or(Color::rgb(0.23, 0.25, 0.29)), s.opacity);
+                    slider::Style {
+                        rail: slider::Rail {
+                            backgrounds: (Background::Color(accent), Background::Color(rail)),
+                            width: 4.0,
+                            border: Border { radius: s.border.map_or(2.0, |b| b.radius).into(), ..Border::default() },
+                        },
+                        handle: slider::Handle {
+                            shape: slider::HandleShape::Circle { radius: 8.0 },
+                            background: Background::Color(accent),
+                            border_width: 0.0,
+                            border_color: IColor::TRANSPARENT,
+                        },
                     }
-                }];
-                let accent = text_color(s);
-                let rail = color(s.background.unwrap_or(Color::rgb(0.23, 0.25, 0.29)), s.opacity);
-                slider::Style {
-                    rail: slider::Rail {
-                        backgrounds: (Background::Color(accent), Background::Color(rail)),
-                        width: 4.0,
-                        border: Border { radius: s.border.map_or(2.0, |b| b.radius).into(), ..Border::default() },
-                    },
-                    handle: slider::Handle {
-                        shape: slider::HandleShape::Circle { radius: 8.0 },
-                        background: Background::Color(accent),
-                        border_width: 0.0,
-                        border_color: IColor::TRANSPARENT,
-                    },
-                }
-            })
-            ._boxed()
+                })
+                ._boxed();
+            (el, false)
         }
         NodeKind::TextInput { multiline: true, read_only: true, .. } if a.editors.contains_key(&n.id) => {
             let (w, _) = dims(st, parent);
@@ -362,24 +392,31 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
             if n.enabled {
                 t = t.on_action(move |act| Msg::Edit(id, act));
             }
-            t.style(move |_t, status| {
-                use text_editor::Status::*;
-                let s = &styles[match status {
-                    Active => NORMAL,
-                    Hovered => HOVERED,
-                    Focused { .. } => FOCUSED,
-                    Disabled => DISABLED,
-                }];
-                let tc = text_color(s);
-                text_editor::Style {
-                    background: Background::Color(s.background.map_or(IColor::TRANSPARENT, |c| color(c, s.opacity))),
-                    border: border(s),
-                    placeholder: IColor { a: tc.a * 0.5, ..tc },
-                    value: tc,
-                    selection: selection_color(s),
-                }
-            })
-            ._boxed()
+            let el = t
+                .style(move |_t, status| {
+                    use text_editor::Status::*;
+                    let idx = match status {
+                        Active => NORMAL,
+                        Hovered => HOVERED,
+                        Focused { .. } => FOCUSED,
+                        Disabled => DISABLED,
+                    };
+                    let s = &styles[idx];
+                    let tc = text_color(s);
+                    text_editor::Style {
+                        background: Background::Color(if has_nine[idx] {
+                            IColor::TRANSPARENT
+                        } else {
+                            s.background.map_or(IColor::TRANSPARENT, |c| color(c, s.opacity))
+                        }),
+                        border: if has_nine[idx] { Border::default() } else { border(s) },
+                        placeholder: IColor { a: tc.a * 0.5, ..tc },
+                        value: tc,
+                        selection: selection_color(s),
+                    }
+                })
+                ._boxed();
+            (el, false)
         }
         NodeKind::TextInput { value, placeholder, password, read_only, .. } => {
             let (w, _) = dims(st, parent);
@@ -392,16 +429,21 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
             };
             let mut t = Field::new(placeholder.as_str(), shown, move |status| {
                 use text_input::Status::*;
-                let s = &styles[match status {
+                let idx = match status {
                     Active => NORMAL,
                     Hovered => HOVERED,
                     Focused { .. } => FOCUSED,
                     Disabled => DISABLED,
-                }];
+                };
+                let s = &styles[idx];
                 let tc = text_color(s);
                 text_input::Style {
-                    background: Background::Color(s.background.map_or(IColor::TRANSPARENT, |c| color(c, s.opacity))),
-                    border: border(s),
+                    background: Background::Color(if has_nine[idx] {
+                        IColor::TRANSPARENT
+                    } else {
+                        s.background.map_or(IColor::TRANSPARENT, |c| color(c, s.opacity))
+                    }),
+                    border: if has_nine[idx] { Border::default() } else { border(s) },
                     placeholder: IColor { a: tc.a * 0.5, ..tc },
                     value: tc,
                     selection: selection_color(s),
@@ -422,9 +464,10 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
                     t = t.on_submit(Msg::Submit(id));
                 }
             }
-            t._boxed()
+            (t._boxed(), false)
         }
     };
+    let el = wrap_nine(n, a, own_fallback, el);
     let el = wrap(n, el);
     let takes_press = matches!(
         n.kind,
@@ -442,7 +485,7 @@ fn node_el<'a>(n: &'a VNode, parent: Parent, fill: bool, a: &'a Assets) -> Eleme
     Focusable::new(iced_id(n.id), Msg::Press(n.id), ring, el)._boxed()
 }
 
-fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) -> Element<'a> {
+fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, has_nine: [bool; 5], a: &'a Assets) -> Element<'a> {
     let st = n.style();
     let (w, h) = dims(st, parent);
     let id = n.id;
@@ -468,17 +511,18 @@ fn button_el<'a>(n: &'a VNode, parent: Parent, label: &'a str, a: &'a Assets) ->
         .height(h)
         .on_press_maybe(n.enabled.then_some(Msg::Click(id)))
         .style(move |_t, status| {
-            let s = &styles[match status {
+            let idx = match status {
                 button::Status::Pressed => PRESSED,
                 button::Status::Disabled => DISABLED,
                 _ if ring => FOCUSED,
                 button::Status::Active => NORMAL,
                 button::Status::Hovered => HOVERED,
-            }];
+            };
+            let s = &styles[idx];
             button::Style {
-                background: s.background.map(|c| Background::Color(color(c, s.opacity))),
+                background: if has_nine[idx] { None } else { s.background.map(|c| Background::Color(color(c, s.opacity))) },
                 text_color: text_color(s),
-                border: border(s),
+                border: if has_nine[idx] { Border::default() } else { border(s) },
                 ..Default::default()
             }
         })
@@ -588,5 +632,17 @@ fn flex_el<'a>(n: &'a VNode, parent: Parent, fill: bool, scroll: bool, a: &'a As
         inner
     };
     let st_copy = *st;
-    container(inner).width(w).height(h).padding(padding(st.padding)).style(move |_t| container_style(st_copy))._boxed()
+    let nine_wrapped = n.styles.iter().any(|s| s.nine_slice.is_some());
+    container(inner)
+        .width(w)
+        .height(h)
+        .padding(padding(st.padding))
+        .style(move |_t| {
+            if nine_wrapped {
+                container::Style { text_color: Some(text_color(&st_copy)), ..Default::default() }
+            } else {
+                container_style(st_copy)
+            }
+        })
+        ._boxed()
 }

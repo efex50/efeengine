@@ -55,7 +55,7 @@ pub use painter::{EngineUiExt, UiPainter, UiPainters, ViewTarget};
 pub use plugin::UiPlugin;
 pub use scripting::{UiScripts, Violation};
 pub use signal::{PointerEvent, UiCtxExt, UiSignal, UiSignalKind, UiValue, filter_signals};
-pub use style::{Align, Border, Color, Direction, Edges, FontId, Justify, Size, Style, TextAlign};
+pub use style::{Align, Border, Color, Direction, Edges, FontId, Justify, NineSliceStyle, Size, Style, TextAlign};
 pub use testing::UiTest;
 pub use theme::{StateStyles, Theme, WidgetState};
 pub use tree::{FontData, NodeRef, StyleMut, TreeError, UiTree};

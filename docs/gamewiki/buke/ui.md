@@ -48,6 +48,7 @@ Text, image, slider, checkbox and text input cannot be parents.
 | `set_size(w, width, height)` | logical pixels, negative = automatic |
 | `set_padding`, `set_gap`, `set_font_size` | pixels |
 | `set_text_color(w, rgba)`, `set_background(w, rgba)` | |
+| `set_nine_slice(w, tex, l, t, r, b, scale, flags)` | `l,t,r,b` texture px; `scale` logical px/tex px; flags: 1 repeat, 2 center, 4 pixelated |
 | `set_class`, `add_class`, `remove_class` | names from the game's [theme](../rust/ui/theme.md) |
 | `set_key(w, key)` | then `find(key)` returns it |
 | `set_hover_signals(w, on)` | enables kinds 6 and 7 |

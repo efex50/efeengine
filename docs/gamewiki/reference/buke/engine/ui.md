@@ -50,6 +50,8 @@ Game UI for scripts and mods. Widgets are `i64` handles (positive, valid only fo
   Make `widget` send ui.signal kinds 6 and 7 when the pointer enters and leaves it.
 - `ui.set_key(widget: int, key: str) -> int`
   Give `widget` the key `key` (unique among the module's keys; the tree key of a mod's widget is `mod:<mod>/<key>`), so `find` returns it later. Status 5 for an empty or taken key.
+- `ui.set_nine_slice(widget: int, texture: int, left: float, top: float, right: float, bottom: float, scale: float, flags: int) -> int`
+  Set the 9-slice panel image of `widget` (painted instead of its background, under any border). `texture` is an id the game gave the module (negative clamped to 0, same as `ui.image`); `left`, `top`, `right`, `bottom` are border insets in texture pixels (negative/non-finite become 0); `scale` is logical pixels per texture pixel (<= 0/non-finite becomes 1); `flags` bits: 1 (bit 0) repeat, 2 (bit 1) draw centre, 4 (bit 2) pixelated. Returns a status.
 - `ui.set_padding(widget: int, px: float) -> int`
   Set the padding of `widget` (all sides) in logical pixels.
 - `ui.set_size(widget: int, width: float, height: float) -> int`

@@ -198,6 +198,7 @@ pub struct Style {
     pub min_height: Option<f32>, pub max_height: Option<f32>,
     // look
     pub background: Option<Color>,
+    pub nine_slice: Option<NineSliceStyle>,  // image, insets (texture px), scale, repeat, center, pixelated
     pub border:     Option<Border>,          // width, color, radius (one radius for all corners)
     pub text_color: Option<Color>,
     pub font_size:  Option<f32>,
@@ -232,6 +233,7 @@ pub struct Style {
 | width/height Auto, Fill, Portion | `flex-grow` | `Length::Fit` (Auto), `Length::Fill`, `FillPortion` (a `Fill` inside an auto-sized parent stays `Fit`) | `flex_grow` |
 | min/max | `min-width` ... | `Length::min(v)` / `Length::max(v)` on the width / height (iced main's bounded lengths; spike: works for both axes) | `min_size`, `max_size` |
 | background, border, radius | `background`, `border`, `border-radius` | `container::Style` | quad pipeline |
+| nine_slice | `border-image-source/slice/width/repeat` + `image-rendering` via `--efui-tex-<id>` blob URLs | `NineBox` widget + `NineSlicePrimitive` (core `nine_slice()`) | core `nine_slice()` + `Draw2D::quad` |
 | text color, size, bold, align | `color`, `font-size`, `font-weight`, `text-align` | `text` style | glyphon attrs |
 | opacity | `opacity` | iced and fallback: the whole subtree, the product of the node's and its ancestors' opacities folded into every primitive's alpha (not composited as a group, see below) | multiply alpha |
 
@@ -248,6 +250,7 @@ Checked property by property with an offscreen render of `examples/ui_demo` (`ca
 | `justify` | `justify-content` | `Fill` spacers, only when the container's main size is definite | same result, no free space to share otherwise in CSS either |
 | `min_*` / `max_*` | `min-width` ... | `Length::min` / `max` | same |
 | `background`, `border`, `radius` | CSS | `container::Style`; button, text input, checkbox, slider have their own style closures | a checkbox paints its box, not the whole row; on web the row element has the background |
+| `nine_slice` | `border-image` with a cached PNG object URL per texture version (`--efui-tex-<id>` on `#ui`, revoked on replace/remove/drop); `border-style: solid; border-width: 0px` when `border` is unset; inset `outline` when `border.width > 0` | `NineBox` + `NineSlicePrimitive` calling core `nine_slice()`; draws border in a layer above | fallback calls the same core `nine_slice()` + `Draw2D::quad`. Replaces `background` (falls back to `background`, or nothing, if the texture is missing or removed). Never changes layout; a panel with only a 9-slice takes clicks. Web diffs: CSS `repeat` tiles from the center and clips both ends (ours tiles from top-left and clips the last tile); when opposite `border-image-width` values exceed the box, CSS scales all four proportionally (ours scales each axis independently); `outline` paints over children near the edge (native puts the border between 9-slice and children); `checkbox` paints the whole row on web and iced, the box on fallback |
 | `text_color`, `font_size`, `bold`, `font`, `text_align` | CSS (inherited by children) | per node; the backend copies unset values of `bold`, `font`, `text_color`, `font_size`, `text_align` from the parent's resolved style (per state) | built-in theme sets colour, size and alignment on every node, so in practice only `bold` and `font` inherit |
 | `font` | `font-family: var(--efui-font-N)` | family name read from the font file | web font loading: separate change |
 | `opacity` | whole subtree, composited as a group (CSS `opacity`) | iced and fallback: whole subtree, each primitive blended on its own | where parts of a translucent subtree overlap (a child over its parent's background, a border or text over its box) the one below shows through; CSS shows only the top one. A group blend would need a render-to-texture pass per node, which neither iced nor `Draw2D` offers. Native blending on wgpu is also in linear space, the browser's in sRGB, so faded colours look lighter natively. iced: the ancestors' factor is their resting (or disabled) opacity, not a hover / press one |
@@ -421,6 +424,7 @@ ui.text_input(parent, text) -> i64             ui.image(parent, texture, fit) ->
 ui.set_key / set_text / set_value / set_checked / set_visible / set_enabled / set_hover_signals
 ui.set_class / add_class / remove_class / set_size / set_padding / set_gap / set_font_size
 ui.set_background(w, 0xRRGGBBAA) / set_text_color     ui.get_text(w, buf) / value(w) / checked(w) / node_count()
+ui.set_nine_slice(w, texture, left, top, right, bottom, scale, flags) -> status   ; flags: 1 repeat, 2 center, 4 pixelated
 event ui.signal { widget: i64, kind: u32, value: f32 }   ; struct UiSignal, delivered as a script event
 ```
 
@@ -490,14 +494,19 @@ pub type UiCapture = efeengine_core::input::InputCapture;   // { pointer: bool, 
 - **Text input on native** needs IME composition events. The engine's `InputEventKind` has
   `Text(String)` and `TextEditing { text, cursor, len }` (IME preedit, from SDL3), and
   `cx.commands.set_text_input_area(x, y, w, h, cursor)` places the IME popup next to the field.
-- **Images** reference engine `TextureHandle`s. Web: the backend draws the decoded RGBA into a
-  `<canvas>` (`putImageData`) when the node is created or its kind changes. A texture replaced later
-  in `Textures` refreshes every backend the same way: the plugin remembers the image (`Arc`) each
-  texture had when it was last handed over and, when it differs, adds the new image to
-  `UiBackendCx.images` and a synthesized `UiChange::Kind(node)` for each `Image` node showing it to
-  that `sync`'s changes (the tree's journal is untouched). iced: `image::Handle::from_rgba`
-  (a new handle per replaced image). Fallback:
-  its own GPU texture table fed by the same `TextureChanges` the game renderer gets.
+- **Images** reference engine `TextureHandle`s. Web: `Image` nodes draw decoded RGBA into a
+  `<canvas>` (`putImageData`) when created or changed; `Style::nine_slice` textures are PNG-encoded
+  once per version into a `Blob` object URL exposed as `--efui-tex-<id>` on `#ui` (and revoked when
+  replaced, removed, or when the backend drops). The plugin tracks every texture referenced by
+  `Image` nodes and `Style::nine_slice` (inline and all 5 states of theme kinds and classes),
+  including handles not yet in `Textures` so late loads appear automatically. A texture replaced
+  or loaded later in `Textures` adds the new image to `UiBackendCx.images` and synthesizes
+  `UiChange::Kind(node)` for `Image` nodes, `UiChange::Style(node)` for nodes using it as a
+  9-slice, and `UiChange::Theme` when the theme references it (the tree's journal is untouched).
+  A removed texture is listed in `UiBackendCx.removed_images`: every backend drops its copy and
+  falls back to `background` (or nothing if unset). iced: `image::Handle::from_rgba` (a new handle
+  per replaced image). Fallback: its own GPU texture table fed by the same `TextureChanges` the
+  game renderer gets.
 - **World-space UI** (labels and bars over entities) is out of v1: on the web HTML always draws above
   the canvas, so these would be positioned from the camera each frame or drawn by the game renderer.
 
