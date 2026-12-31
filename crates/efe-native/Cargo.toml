@@ -13,8 +13,8 @@ efe-native-abi = { path = "../efe-native-abi" }
 efe-native-macros = { path = "../efe-native-macros" }
 
 [dev-dependencies]
-# Tests compile and invoke Rust and C/C++ fixture libraries directly via libloading?
-# No: D1 has no loader dependency; tests use a local integration test crate or Rust/C builds.
+# The macros' refusals (`tests/compile_fail`). Libraries are loaded by a small C program, not a crate.
+trybuild = "1"
 
 [lints.clippy]
 disallowed_methods = "allow"

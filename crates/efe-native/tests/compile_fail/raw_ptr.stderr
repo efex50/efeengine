@@ -1,0 +1,5 @@
+error: unsupported exported parameter type (allowed: i32, i64, f32, f64, bool, Entity, &str, &[u8], &mut [u8], &Struct, &mut Struct)
+ --> tests/compile_fail/raw_ptr.rs:2:9
+  |
+2 | fn f(p: *const u8) { let _ = p; }
+  |         ^^^^^^^^^

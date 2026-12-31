@@ -1,0 +1,5 @@
+error: exported functions cannot be `unsafe`
+ --> tests/compile_fail/unsafe_fn.rs:2:1
+  |
+2 | unsafe fn f() {}
+  | ^^^^^^

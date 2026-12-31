@@ -1,0 +1,5 @@
+error: exported function requires a non-blank `doc = "..."` or `///` doc comment
+ --> tests/compile_fail/blank_doc.rs:2:4
+  |
+2 | fn f() {}
+  |    ^

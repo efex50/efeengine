@@ -1,0 +1,5 @@
+error: `&mut str` is not supported; `str` parameters are input-only (`&str`)
+ --> tests/compile_fail/mut_str.rs:2:9
+  |
+2 | fn f(s: &mut str) { let _ = s; }
+  |         ^^^^^^^^
