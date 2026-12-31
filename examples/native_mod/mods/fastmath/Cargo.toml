@@ -1,0 +1,23 @@
+# Standalone Rust cdylib mod (not a member of the root workspace).
+# Build with: cargo build --release --manifest-path examples/native_mod/mods/fastmath/Cargo.toml
+[package]
+name = "fastmath"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+efe-native = { path = "../../../../crates/efe-native" }
+
+# Keep unwinding enabled so Rust panics convert to ABI Status::Panic instead of aborting the host.
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"
+
+[workspace]

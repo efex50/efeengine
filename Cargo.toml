@@ -42,6 +42,7 @@ members = [
     "crates/efe-native-abi",
     "crates/efe-native",
     "crates/efe-native-macros",
+    "crates/efe-native-host",
     "crates/efecs",
     "crates/efecs/macros",
     "crates/net-protocol",

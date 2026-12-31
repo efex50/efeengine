@@ -1,0 +1,39 @@
+[package]
+name = "efe-native-host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Opt-in in-process loader for approved native mods (ABI v1, package D4; absent on wasm32)."
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+efeengine-core = { path = "../core", default-features = false }
+efemod = { path = "../efemod" }
+efe-native-abi = { path = "../efe-native-abi" }
+blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
+# Already present in Cargo.lock (ISC licence, allowed in deny.toml): thin wrapper over
+# dlopen/dlsym (Unix) and LoadLibraryExW/GetProcAddress (Windows) exposing raw OS flags.
+libloading = "0.8.9"
+
+[target.'cfg(unix)'.dependencies]
+# Already present in Cargo.lock (Apache-2.0 WITH LLVM-exception OR MIT): safe wrappers for
+# openat/O_NOFOLLOW/fstat/fchmod/memfd_create/fcntl_add_seals/geteuid.
+rustix = { version = "1.1", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Already present in Cargo.lock (MIT OR Apache-2.0): safe-typed Win32 declarations for
+# CreateFileW/FILE_FLAG_OPEN_REPARSE_POINT, owner-only DACL creation, and LoadLibraryExW flags.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+efeengine-core = { path = "../core", default-features = false, features = ["buke", "efa", "jit"] }
+efemod = { path = "../efemod", features = ["write"] }
+
+[lints]
+workspace = true

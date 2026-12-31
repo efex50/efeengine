@@ -92,7 +92,17 @@ impl<H: 'static> Backend<H> for JitBackend<H> {
         NATIVE_RUNS.fetch_add(1, Ordering::Relaxed);
         let info = cx.infos[outer as usize];
         let size0 = (info.nregs as u64).max(info.np as u64);
-        let mut window = vec![0u64; (info.np.max(info.nr) as usize).max(1)];
+        // Arguments and results. Almost every entry fits the array: a script called each frame
+        // then allocates nothing.
+        let window_len = (info.np.max(info.nr) as usize).max(1);
+        let (mut small, mut large) = ([0u64; 16], Vec::new());
+        let window: &mut [u64] = match small.get_mut(..window_len) {
+            Some(window) => window,
+            None => {
+                large.resize(window_len, 0);
+                &mut large
+            }
+        };
         let here = 0u8;
         let stack_limit = (&here as *const u8 as usize).saturating_sub(code.max_native_stack);
 
