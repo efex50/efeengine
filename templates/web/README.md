@@ -35,7 +35,7 @@ Page shell used by `scripts/web.sh` to publish an example as a wasm web app.
 | `CONFIG` key | default | `<body>` attribute | meaning |
 |---|---|---|---|
 | `clickToStart` | `true` | `data-click-to-start="off"` | wait for a click before `__engine_start`; the click focuses the canvas and grants the user activation audio, pointer lock and fullscreen need |
-| `fullscreenButton` | `true` | `data-fullscreen-button="off"` | fullscreen button (always hidden if the browser has no Fullscreen API) |
+| `fullscreenButton` | `true` | `data-fullscreen-button="off"` | fullscreen button (always hidden if the browser has no Fullscreen API; it and the Install button step aside while a button of the game is under them) |
 | `fullscreenShortcut` | `"Alt+Enter"` | | `""` disables it |
 | `pauseWhenHidden` | `true` | `data-pause-hidden="off"` | send `Message::Stop` / `Message::Start` on `visibilitychange` |
 | `serviceWorker` | `true` | `data-sw="off"` | register `sw.js` (offline, updates, COOP/COEP) |

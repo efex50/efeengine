@@ -201,6 +201,20 @@ export function createPwa({ config, canvas, setStatus }) {
     }
     addEventListener("appinstalled", () => { installPrompt = null; pwaChanged() })
     $("pwa-install")?.addEventListener("click", () => { window.__efePwa.install(); canvas.focus({ preventScroll: true }) })
+    // A game may draw its own buttons in the top right corner. While one of them is under a page
+    // button, the page button steps aside, so the game's button stays visible and clickable.
+    const pageButtons = ["pwa-install", "fs"].map($).filter(Boolean), gameUi = $("ui")
+    function makeRoomForGameUi() {
+        for (const button of pageButtons) {
+            const r = button.getBoundingClientRect()
+            if (!gameUi || !r.width) continue
+            const points = [[r.left, r.top], [r.right - 1, r.top], [r.left, r.bottom - 1], [r.right - 1, r.bottom - 1],
+                [r.left + r.width / 2, r.top + r.height / 2]]
+            const covered = points.some(([x, y]) => document.elementsFromPoint(x, y).some((el) => gameUi.contains(el) && el.matches("button, input, textarea, select")))
+            button.style.visibility = covered ? "hidden" : ""
+        }
+    }
+    if (pageButtons.length) setInterval(makeRoomForGameUi, 400)
     $("pwa-reload")?.addEventListener("click", () => window.__efePwa.applyUpdate())
 
     function watchForUpdates(reg) {
