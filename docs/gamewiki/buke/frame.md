@@ -60,8 +60,15 @@ in every run** unless it seeds with something that changes.
 
 ## math
 
-Only `math.sin(x)`, `math.cos(x)`, `math.atan2(y, x)` (radians). No `sqrt`, `floor` or `pi`:
-use `x ** 0.5`, `int(x)` (cuts towards zero), `abs`, `min`, `max`, and write `3.14159`.
+Scalar `f32` math functions (arguments and results convert through `float`):
+
+- Trigonometry (radians): `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y, x)`
+- Roots, powers, logs: `sqrt(x)`, `abs(x)`, `pow(a, b)`, `exp(x)`, `ln(x)`, `log(x)` (natural log, same as `ln`), `log10(x)`, `hypot(a, b)`
+- Rounding and sign: `floor(x)`, `ceil(x)`, `round(x)` (halfway away from zero), `trunc(x)`, `fract(x)`, `rem_euclid(a, b)`, `sign(x)` (`0.0` for `+0.0`/`-0.0`)
+- Bounds and interpolation: `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)` (returns `x` if `lo > hi` or either bound is NaN, `NaN` if `x` is NaN), `lerp(a, b, t)`, `inverse_lerp(a, b, value)` (`0.0` if `a == b`), `smoothstep(edge0, edge1, x)`
+- Angles and constants: `to_degrees(x)`, `to_radians(x)`, `pi()`, `tau()`
+
+`sqrt`, `abs`, `floor`, `ceil`, `trunc`, `fract`, `sign`, `min`, `max`, `clamp`, `lerp`, `pi` and `tau` compile to VM instructions with no host call.
 `Vec2` has `length()`, `normalized()`, `dot(b)`.
 
 ## log

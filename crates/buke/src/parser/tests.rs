@@ -99,6 +99,32 @@ fn precedence_logic_and_comparison() {
 }
 
 #[test]
+fn precedence_bitwise_avoids_c_trap() {
+    assert_eq!(s("a & b == c"), "(== (& a b) c)");
+    assert_eq!(s("a | b != 0"), "(!= (| a b) 0)");
+    assert_eq!(s("a ^ b == 0"), "(== (^ a b) 0)");
+    assert_eq!(s("a | b ^ c & d"), "(| a (^ b (& c d)))");
+    assert_eq!(s("a & b << 2 + 1"), "(& a (<< b (+ 2 1)))");
+    assert_eq!(s("a >> 1 << 2"), "(<< (>> a 1) 2)");
+    assert_eq!(s("~x & 0xff"), "(& (BitNot x) 255)");
+    assert_eq!(s("~2 ** 2"), "(BitNot (** 2 2))");
+    assert_eq!(s("-~x"), "(Neg (BitNot x))");
+    assert_eq!(s("a & b and c | d"), "(and (& a b) (| c d))");
+    assert_eq!(s("x is Flag & 1"), "(is x (& Flag 1))");
+    for (src, op) in [
+        ("x &= 3", AssignOp::BitAnd),
+        ("x |= 3", AssignOp::BitOr),
+        ("x ^= 3", AssignOp::BitXor),
+        ("x <<= 3", AssignOp::Shl),
+        ("x >>= 3", AssignOp::Shr),
+    ] {
+        let p = parse(src);
+        assert!(p.diagnostics.is_empty(), "{src}: {:?}", p.diagnostics);
+        assert!(matches!(p.program.stmts[0].kind, StmtKind::Assign { op: got, .. } if got == op), "{src}: {:?}", p.program.stmts[0]);
+    }
+}
+
+#[test]
 fn postfix_chains() {
     assert_eq!(s("a.b.c(1, 2)[3]"), "(idx (call (. (. a b) c) 1 2) 3)");
     assert_eq!(s("f()()"), "(call (call f ) )");

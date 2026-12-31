@@ -404,4 +404,99 @@ impl FnGen<'_, '_, '_, '_> {
             Method::Vec2Length | Method::Vec2Normalized | Method::Vec2Dot => internal(sp, "unreachable"),
         }
     }
+
+    // ---- engine.math VM-instruction fast paths ----------------------------------------------
+
+    /// Lowers pure `engine.math` functions that have direct `efevm` instructions, avoiding host
+    /// calls while preserving exact `f32` semantics and NaN/reversed-bounds behavior.
+    pub(super) fn try_gen_engine_math(&mut self, e: &Expr, ns: &str, name: &str, args: &[AstArg]) -> Option<CResult<V>> {
+        if ns != "engine.math" {
+            return None;
+        }
+        let f = self.sh.api.function(ns, name)?;
+        if !matches!(f.results.as_slice(), [r] if r.ty == efevm::ApiType::F32)
+            || f.params.iter().any(|p| p.ty != efevm::ApiType::F32)
+            || f.params.len() != args.len()
+        {
+            return None;
+        }
+        match (name, args.len()) {
+            ("pi" | "tau", 0)
+            | ("sqrt" | "abs" | "floor" | "ceil" | "trunc" | "fract" | "sign", 1)
+            | ("min" | "max", 2)
+            | ("clamp" | "lerp", 3) => {}
+            _ => return None,
+        }
+        Some(self.gen_engine_math_inline(e.span, name, args))
+    }
+
+    fn demote_const_f32(&mut self, v: f32) -> CResult<u16> {
+        let f = self.cf64(f64::from(v))?;
+        self.un(Op::F32DemoteF64, f)
+    }
+
+    #[expect(clippy::indexing_slicing, reason = "arity was verified in try_gen_engine_math")]
+    fn gen_engine_math_inline(&mut self, sp: Span, name: &str, args: &[AstArg]) -> CResult<V> {
+        if matches!(name, "pi" | "tau") {
+            let v = if name == "pi" { std::f32::consts::PI } else { std::f32::consts::TAU };
+            return Ok(V::F(self.cf64(f64::from(v))?));
+        }
+        let d = self.raw()?;
+        let m = self.mark();
+        let mut xs = Vec::with_capacity(args.len());
+        for a in args {
+            let r = self.gen_as(&a.value, &Type::Float)?.reg(sp)?;
+            xs.push(self.un(Op::F32DemoteF64, r)?);
+        }
+        self.loc(sp);
+        let out = match name {
+            "sqrt" => self.un(Op::F32Sqrt, xs[0])?,
+            "abs" => self.un(Op::F32Abs, xs[0])?,
+            "floor" => self.un(Op::F32Floor, xs[0])?,
+            "ceil" => self.un(Op::F32Ceil, xs[0])?,
+            "trunc" => self.un(Op::F32Trunc, xs[0])?,
+            "fract" => {
+                let t = self.un(Op::F32Trunc, xs[0])?;
+                self.bin(Op::F32Sub, xs[0], t)?
+            }
+            "sign" => {
+                let nan_v = self.demote_const_f32(f32::NAN)?;
+                let zero = self.demote_const_f32(0.0)?;
+                let one = self.demote_const_f32(1.0)?;
+                let neg_one = self.demote_const_f32(-1.0)?;
+                let is_nan = self.bin(Op::F32Ne, xs[0], xs[0])?;
+                let pos = self.bin(Op::F32Gt, xs[0], zero)?;
+                let neg = self.bin(Op::F32Lt, xs[0], zero)?;
+                let s1 = self.raw()?;
+                self.b.select(s1, is_nan, nan_v, zero);
+                let s2 = self.raw()?;
+                self.b.select(s2, neg, neg_one, s1);
+                let s3 = self.raw()?;
+                self.b.select(s3, pos, one, s2);
+                s3
+            }
+            "min" => self.bin(Op::F32Min, xs[0], xs[1])?,
+            "max" => self.bin(Op::F32Max, xs[0], xs[1])?,
+            "clamp" => {
+                let (x, lo, hi) = (xs[0], xs[1], xs[2]);
+                // Returns `x` when `lo > hi` or either bound is NaN; `NaN` when `x` is NaN.
+                let ok = self.bin(Op::F32Le, lo, hi)?;
+                let t1 = self.bin(Op::F32Max, x, lo)?;
+                let t2 = self.bin(Op::F32Min, t1, hi)?;
+                let r = self.raw()?;
+                self.b.select(r, ok, t2, x);
+                r
+            }
+            "lerp" => {
+                let (a, b, t) = (xs[0], xs[1], xs[2]);
+                let diff = self.bin(Op::F32Sub, b, a)?;
+                let scaled = self.bin(Op::F32Mul, diff, t)?;
+                self.bin(Op::F32Add, a, scaled)?
+            }
+            _ => return internal(sp, "unexpected inline engine.math function"),
+        };
+        self.b.op2(Op::F64PromoteF32, d, out);
+        self.release(m);
+        Ok(V::F(d))
+    }
 }

@@ -7,7 +7,7 @@
 #
 # Permissions requested in mod.toml:
 #   - engine.shader     (enable / status / draw_sprite)
-#   - engine.math       (sin / cos / atan2)
+#   - engine.math       (sin / cos / atan2 / clamp / lerp)
 #   - ruin_blade.spells (read-only spell snapshot)
 #   - shader.fragment   (untrusted fragment shader, no loops)
 
@@ -80,7 +80,7 @@ const EVENT_HIT := 2
 const TAU := 6.283185307179586
 
 # Park-Miller LCG constants. The intermediate product stays below 2.4e18, well
-# inside signed 64-bit range (Buke traps on integer overflow and has no bitwise ops).
+# inside signed 64-bit range (Buke traps on integer overflow).
 const RNG_MULT := 1103515245
 const RNG_INC := 12345
 const RNG_MOD := 2147483647
@@ -132,9 +132,6 @@ func next_rand(state: int) -> int:
 
 func rand_unit(state: int) -> float:
     return float(state) / RNG_MOD_F
-
-func lerp(a: float, b: float, t: float) -> float:
-    return a + (b - a) * t
 
 # ---- Pool helpers ----
 
@@ -211,13 +208,13 @@ func spawn_trail(spell_id: int, owner: int, px: float, py: float, vx: float, vy:
     rng = next_rand(rng)
     var jitter := rand_unit(rng) * TRAIL_JITTER_MAX
     rng = next_rand(rng)
-    var life := lerp(TRAIL_LIFE_MIN, TRAIL_LIFE_MAX, rand_unit(rng))
+    var life := math.lerp(TRAIL_LIFE_MIN, TRAIL_LIFE_MAX, rand_unit(rng))
     rng = next_rand(rng)
-    var size := lerp(TRAIL_SIZE_MIN, TRAIL_SIZE_MAX, rand_unit(rng))
+    var size := math.lerp(TRAIL_SIZE_MIN, TRAIL_SIZE_MAX, rand_unit(rng))
     rng = next_rand(rng)
     var phase := rand_unit(rng) * TAU
     rng = next_rand(rng)
-    var intensity := TRAIL_INTENSITY * lerp(0.85, 1.15, rand_unit(rng))
+    var intensity := TRAIL_INTENSITY * math.lerp(0.85, 1.15, rand_unit(rng))
 
     var p := alloc_particle()
     p.alive = true
@@ -255,19 +252,19 @@ func spawn_burst(spell_id: int, owner: int, px: float, py: float):
         emit_counter += 1
         var rng := make_seed(spell_id, emit_counter)
         rng = next_rand(rng)
-        var angle := float(k) * step_angle + lerp(-BURST_ANGLE_JITTER, BURST_ANGLE_JITTER, rand_unit(rng))
+        var angle := float(k) * step_angle + math.lerp(-BURST_ANGLE_JITTER, BURST_ANGLE_JITTER, rand_unit(rng))
         rng = next_rand(rng)
-        var speed := lerp(BURST_SPEED_MIN, BURST_SPEED_MAX, rand_unit(rng))
+        var speed := math.lerp(BURST_SPEED_MIN, BURST_SPEED_MAX, rand_unit(rng))
         rng = next_rand(rng)
-        var life := lerp(BURST_LIFE_MIN, BURST_LIFE_MAX, rand_unit(rng))
+        var life := math.lerp(BURST_LIFE_MIN, BURST_LIFE_MAX, rand_unit(rng))
         rng = next_rand(rng)
-        var size := lerp(BURST_SIZE_MIN, BURST_SIZE_MAX, rand_unit(rng))
+        var size := math.lerp(BURST_SIZE_MIN, BURST_SIZE_MAX, rand_unit(rng))
         rng = next_rand(rng)
         var phase := rand_unit(rng) * TAU
         rng = next_rand(rng)
-        var offset := lerp(BURST_OFFSET_MIN, BURST_OFFSET_MAX, rand_unit(rng))
+        var offset := math.lerp(BURST_OFFSET_MIN, BURST_OFFSET_MAX, rand_unit(rng))
         rng = next_rand(rng)
-        var intensity := BURST_INTENSITY * lerp(0.85, 1.20, rand_unit(rng))
+        var intensity := BURST_INTENSITY * math.lerp(0.85, 1.20, rand_unit(rng))
 
         var p := alloc_particle()
         p.alive = true
@@ -361,7 +358,7 @@ func draw_particles():
         var p := pool[i]
         if not p.alive:
             continue
-        var age_norm := min(max(p.age / p.life, 0.0), 1.0)
+        var age_norm := math.clamp(p.age / p.life, 0.0, 1.0)
         # Shrink gently as the spark cools so dying sparks fade away naturally.
         var size_scale := 1.0 - 0.35 * age_norm
         var height := max(0.5, p.size * size_scale)
@@ -418,7 +415,7 @@ func frame(dt: float):
         shader_active = false
         return
 
-    var sim_dt := min(max(dt, 0.0), MAX_DT)
+    var sim_dt := math.clamp(dt, 0.0, MAX_DT)
     # Pause freezes simulation while leaving existing sparks visible.
     if spells.running():
         update_particles(sim_dt)

@@ -272,6 +272,23 @@ impl Checker<'_> {
                 }
                 Type::Bool
             }
+            UnOp::BitNot => {
+                if !matches!(t, Type::Int | Type::Any) {
+                    let msg = if *t == Type::Bool {
+                        "unary `~` is not supported for `bool` (use `not` for booleans)".to_string()
+                    } else {
+                        format!("unary `~` is not supported for `{t}` (only `int`)")
+                    };
+                    self.error(e.span, msg);
+                    return Type::Any;
+                }
+                let folded = match c {
+                    Some(ConstValue::Int(i)) => Some(ConstValue::Int(!i)),
+                    _ => None,
+                };
+                self.set_const(e.id, folded);
+                t.clone()
+            }
             UnOp::Neg | UnOp::Pos => {
                 let ok = matches!(t, Type::Int | Type::Float | Type::Any | Type::Vec2);
                 if !ok {
@@ -373,10 +390,28 @@ impl Checker<'_> {
                 Type::Bool
             }
             BinOp::Is | BinOp::IsNot => Type::Bool,
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => self.bit_type(op, l, r, span),
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
                 self.arith_type(op, l, r, span, rconst)
             }
         }
+    }
+
+    pub(super) fn bit_type(&mut self, op: BinOp, l: &Type, r: &Type, span: Span) -> Type {
+        let ok = |t: &Type| matches!(t, Type::Int | Type::Any);
+        if ok(l) && ok(r) {
+            return if *l == Type::Int && *r == Type::Int { Type::Int } else { Type::Any };
+        }
+        let msg = if *l == Type::Bool || *r == Type::Bool {
+            format!(
+                "bitwise `{}` is not supported between `{l}` and `{r}` (use `and`, `or`, `not` for booleans, or `int(...)`)",
+                op.symbol()
+            )
+        } else {
+            format!("bitwise `{}` is not supported between `{l}` and `{r}` (only `int`)", op.symbol())
+        };
+        self.error(span, msg);
+        Type::Any
     }
 
     #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]

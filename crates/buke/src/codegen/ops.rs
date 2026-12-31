@@ -12,6 +12,11 @@ pub(crate) fn binop_code(op: BinOp) -> Option<i32> {
         BinOp::FloorDiv => abi::BINOP_FLOORDIV,
         BinOp::Mod => abi::BINOP_MOD,
         BinOp::Pow => abi::BINOP_POW,
+        BinOp::BitAnd => abi::BINOP_BIT_AND,
+        BinOp::BitOr => abi::BINOP_BIT_OR,
+        BinOp::BitXor => abi::BINOP_BIT_XOR,
+        BinOp::Shl => abi::BINOP_SHL,
+        BinOp::Shr => abi::BINOP_SHR,
         BinOp::Eq => abi::BINOP_EQ,
         BinOp::Ne => abi::BINOP_NE,
         BinOp::Lt => abi::BINOP_LT,
@@ -650,7 +655,31 @@ impl FnGen<'_, '_, '_, '_> {
         if *t == Type::Int { self.un(Op::F64ConvertI64S, r) } else { Ok(r) }
     }
 
-    /// `l op r` for the arithmetic operators; `res` is the checker's result type.
+    /// Bitwise operators on signed 64-bit ints; shift counts outside `0..64` trap.
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only bitwise operators reach int_bit")]
+    fn int_bit(&mut self, op: BinOp, a: u16, b: u16) -> CResult<V> {
+        match op {
+            BinOp::BitAnd => Ok(V::I(self.bin(Op::I64And, a, b)?)),
+            BinOp::BitOr => Ok(V::I(self.bin(Op::I64Or, a, b)?)),
+            BinOp::BitXor => Ok(V::I(self.bin(Op::I64Xor, a, b)?)),
+            BinOp::Shl | BinOp::Shr => {
+                let code = if op == BinOp::Shl { abi::BINOP_SHL } else { abi::BINOP_SHR };
+                let d = self.raw()?;
+                let m = self.mark();
+                // Unsigned compare catches both negative counts and counts >= 64 in one check.
+                let lim = self.c64(64)?;
+                let bad = self.bin(Op::I64GeU, b, lim)?;
+                let lbl = self.defer(TrapKind::IntBin(code), a, b);
+                self.b.br_if(bad, lbl);
+                self.b.op3(if op == BinOp::Shl { Op::I64Shl } else { Op::I64ShrS }, d, a, b);
+                self.release(m);
+                Ok(V::I(d))
+            }
+            _ => internal(self.span, "unexpected bitwise operator"),
+        }
+    }
+
+    /// `l op r` for the arithmetic and bitwise operators; `res` is the checker's result type.
     #[expect(clippy::wildcard_enum_match_arm, reason = "the other operators share one rule")]
     #[allow(clippy::too_many_arguments)] // both operands travel with their static types
     pub fn arith(&mut self, op: BinOp, l: V, lt: &Type, r: V, rt: &Type, res: &Type, span: Span) -> CResult<V> {
@@ -664,6 +693,7 @@ impl FnGen<'_, '_, '_, '_> {
                 self.loc(span);
                 match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul => self.int_arith(op, a, b),
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => self.int_bit(op, a, b),
                     BinOp::Div => {
                         let d = self.raw()?;
                         let m = self.mark();

@@ -21,7 +21,7 @@ pub(super) fn register_operators<H: BukeHost + 'static>(r: &mut HostRegistry<H>)
     reg(
         r,
         "binop",
-        "`a <op> b` for op 0 add, 1 sub, 2 mul, 3 div (int/int gives a float), 4 floordiv, 5 mod, 6 pow, 7 eq, 8 ne, 9 lt, 10 le, 11 gt, 12 ge, 13 in. Status 0 means the value is the result; other statuses are reserved for user-defined operators. Integer overflow beyond i64 and division by zero trap.",
+        "`a <op> b` for op 0 add, 1 sub, 2 mul, 3 div (int/int gives a float), 4 floordiv, 5 mod, 6 pow, 7 eq, 8 ne, 9 lt, 10 le, 11 gt, 12 ge, 13 in, 14 bitand, 15 bitor, 16 bitxor, 17 shl, 18 shr. Status 0 means the value is the result; other statuses are reserved for user-defined operators. Integer overflow beyond i64, shift counts outside 0..63, and division by zero trap.",
         &[("op", T::I32), ("a", T::I64), ("b", T::I64)],
         &[("status", T::I32), ("value", T::I64)],
         |c, a, res| {
@@ -36,7 +36,7 @@ pub(super) fn register_operators<H: BukeHost + 'static>(r: &mut HostRegistry<H>)
     reg(
         r,
         "unop",
-        "`<op> a` for op 0 neg, 1 not, 2 pos. Status 0 means the value is the result.",
+        "`<op> a` for op 0 neg, 1 not, 2 pos, 3 bitnot. Status 0 means the value is the result.",
         &[("op", T::I32), ("a", T::I64)],
         &[("status", T::I32), ("value", T::I64)],
         |c, a, res| {

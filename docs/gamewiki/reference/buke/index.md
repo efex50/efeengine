@@ -14,7 +14,7 @@ What a script or mod can call when the game installs the audio, UI, video, shade
 | [engine.events](engine/engine.events.md) | `count`, `read`, `send` |
 | [engine.input](engine/engine.input.md) | `key_down`, `key_pressed`, `key_released`, `mouse_down`, `mouse_x`, `mouse_y` |
 | [engine.log](engine/engine.log.md) | `error`, `info`, `warn` |
-| [engine.math](engine/engine.math.md) | `atan2`, `cos`, `sin` |
+| [engine.math](engine/engine.math.md) | `abs`, `acos`, `asin`, `atan`, `atan2`, `ceil`, `clamp`, `cos`, `exp`, `floor`, `fract`, `hypot`, `inverse_lerp`, `lerp`, `ln`, `log`, `log10`, `max`, `min`, `pi`, `pow`, `rem_euclid`, `round`, `sign`, `sin`, `smoothstep`, `sqrt`, `tan`, `tau`, `to_degrees`, `to_radians`, `trunc` |
 | [engine.mods](engine/engine.mods.md) | `asset_len`, `asset_read`, `meta_f64` |
 | [engine.random](engine/engine.random.md) | `f32`, `range`, `seed` |
 | [engine.script](engine/engine.script.md) | `attach` |
