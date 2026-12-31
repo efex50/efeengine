@@ -9,7 +9,7 @@ Contents: `BUKE_VEC3_STRUCT`, `COLLISION_STARTED_STRUCT`, `COLLISION_STOPPED_STR
 constant `efeengine_physics3d::scripting::BUKE_VEC3_STRUCT`
 
 ```rust
-pub const BUKE_VEC3_STRUCT: &str = "BukeVec3";
+pub const BUKE_VEC3_STRUCT: &str = WIRE_VEC3;
 ```
 
 Canonical wire struct name for `Vec3` parameters and results (`f64` x, y, z).

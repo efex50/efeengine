@@ -1,0 +1,2 @@
+// The project file needs a start scene. The arena is built in code (src/client.rs).
+Scene(format: 1, name: "start")

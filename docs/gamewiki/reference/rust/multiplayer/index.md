@@ -15,10 +15,10 @@ Server-authoritative multiplayer for efeengine: state replication with per-clien
 | [replication](replication.md) | `NetId`, `Replicate`, `Replicated`, `Replication` |
 | [rooms](rooms.md) | `RoomClient`, `RoomError`, `RoomEvent`, `RoomId`, `RoomInfo`, `RoomsConfig`, `RoomServer`, `RoomSpec`, `SceneCatalogue` |
 | [server](server.md) | `PeerStats`, `Relevance`, `ServerSession` |
-| [side](side.md) | `Role`, `Side`, `SideSystems` |
+| [side](side.md) | `SideSystems` |
 | [sim](sim.md) | `SimStep` |
 | [smoothing](smoothing.md) | `Smoothing` |
-| [transport](transport.md) | `Channel`, `Conditions`, `PeerId`, `SERVER`, `SERVER`, `SERVER`, `SimNetwork`, `SimTransport`, `TcpClient`, `TcpConfig`, `TcpServer`, `Transport`, `TransportError`, `TransportEvent`, `UdpConfig`, `UdpTransport`, `WebSocketClient`, `WebSocketConfig`, `WebSocketServer` |
+| [transport](transport.md) | `Admission`, `ADMISSION_ID_LEN`, `AdmissionError`, `AdmissionLedger`, `AdmissionPolicy`, `AdmittedWebSocketClient`, `AdmittedWebSocketConfig`, `AdmittedWebSocketServer`, `Channel`, `Conditions`, `current_unix_secs`, `decode_efar`, `DEFAULT_LEDGER_CAPACITY`, `DEFAULT_TOKEN_TTL_SECS`, `EFAD_LEN`, `EFAD_MAGIC`, `EFAD_VERSION`, `EfadClaims`, `EFAR_LEN`, `EFAR_MAGIC`, `EFAR_VERSION`, `EFTK_LEN`, `EFTK_MAGIC`, `EFTK_VERSION`, `encode_efar`, `Framing`, `FramingError`, `issue_admission`, `issue_browser_ticket`, `issue_browser_ticket_into`, `issue_browser_ticket_shared`, `IssuedTicket`, `IssueError`, `ListenerId`, `PeerAuthenticator`, `PeerId`, `PeerIdentities`, `PeerIdentity`, `SERVER`, `SERVER`, `SERVER`, `SharedAdmissionLedger`, `SharedTicketStore`, `SimNetwork`, `SimTransport`, `TcpClient`, `TcpConfig`, `TcpServer`, `TICKET_LEN`, `TicketBytes`, `TicketHash`, `TicketStore`, `Transport`, `TransportError`, `TransportEvent`, `TransportMux`, `UdpConfig`, `UdpTransport`, `validate_origin`, `WebSocketClient`, `WebSocketConfig`, `WebSocketServer`, `WsAdmissionReason` |
 
 Re-exported from other crates:
 
@@ -32,5 +32,8 @@ Re-exported from other crates:
 - `efeengine_multiplayer`: `efeengine_macros::hybrid_system`
 - `efeengine_multiplayer`: `efeengine_macros::register_systems`
 - `efeengine_multiplayer`: `efeengine_macros::server_system`
+- `efeengine_multiplayer`: `side::Role`
 - `efeengine_multiplayer::rooms`: `efe_net_protocol::JoinTarget`
 - `efeengine_multiplayer::rooms`: `efe_net_protocol::RoomReason`
+- `efeengine_multiplayer::side`: `efeengine_core::efemod::systems::Role`
+- `efeengine_multiplayer::side`: `efeengine_core::efemod::systems::Side`

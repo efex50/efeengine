@@ -144,4 +144,4 @@ fn takes_pointer(kind: &NodeKind, style: &Style) -> bool
 ```
 
 `true` for nodes that take pointer events: everything except plain layout boxes and text
-without a background or border (those let clicks through to the game).
+without a background, 9-slice or border (those let clicks through to the game).

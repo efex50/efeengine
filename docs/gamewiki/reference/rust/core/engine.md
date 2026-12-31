@@ -130,7 +130,7 @@ struct `efeengine_core::prelude::Engine`, in the prelude
   not in `UNMANAGED_COMPONENTS`. Empty for a dead entity.
 - `fn add_component_default(&mut self, e: Entity, component: &str) -> Result<(), SceneError>`
   Add the registry component `component` to `e` with default content: `Default` for
-  `Transform`, `Sprite` and `Camera`, zeroed bytes for any other component (a script's or a
+  `Transform`, `Sprite`, `NineSlice2D` and `Camera`, zeroed bytes for any other component (a script's or a
   mod's). Errors (nothing changes): unknown name, not a component, read-only, the entity is
   dead or already has it.
 - `fn remove_component(&mut self, e: Entity, component: &str) -> Result<(), SceneError>`

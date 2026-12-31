@@ -50,9 +50,13 @@ Server resource of `MultiplayerPlugin`.
 - `fn clients(&self) -> impl Iterator<Item = PeerId> + '_`
   Clients that completed the handshake.
 - `fn avatar(&self, peer: PeerId) -> Option<Entity>`
+- `fn peer_identity(&self, peer: PeerId) -> Option<&PeerIdentity>`
+  Verified admission identity of `peer`, if the underlying transport authenticated it.
 - `fn net_id(&self, e: Entity) -> Option<NetId>`
 - `fn replicated(&self) -> impl Iterator<Item = (u64, u64)> + '_`
   `(net id, entity bits)` of every replicated entity.
 - `fn peer_stats(&self, peer: PeerId) -> Option<PeerStats>`
 - `fn disconnect(&mut self, engine: &mut Engine, peer: PeerId)`
   Disconnect a client (kick).
+
+Implements `PeerAuthenticator`.
