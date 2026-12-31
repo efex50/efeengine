@@ -36,6 +36,77 @@ pub struct Program {
     pub events: Vec<RecordInfo>,
     /// `@provide` functions found by [`crate::class::lower`] (mods only).
     pub provides: Vec<ProvideInfo>,
+    /// Systems tagged by `@server_system`, `@client_system` or `@hybrid_system` in declaration
+    /// order (found by [`crate::class::lower`]).
+    pub systems: Vec<SystemInfo>,
+}
+
+/// Which runtime side executes a declared system (mirrors `efemod::systems::Side`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum CompiledSide {
+    /// Runs on server engines and on engines with no role.
+    Server,
+    /// Runs on client engines and on engines with no role.
+    Client,
+    /// Runs on every engine regardless of role.
+    Hybrid,
+}
+
+impl CompiledSide {
+    /// Parses a side decorator name without `@`.
+    pub(crate) fn from_decorator(name: &str) -> Option<Self> {
+        match name {
+            "server_system" => Some(CompiledSide::Server),
+            "client_system" => Some(CompiledSide::Client),
+            "hybrid_system" => Some(CompiledSide::Hybrid),
+            _ => None,
+        }
+    }
+
+    /// Returns the source decorator name without `@`.
+    pub const fn decorator_name(self) -> &'static str {
+        match self {
+            CompiledSide::Server => "server_system",
+            CompiledSide::Client => "client_system",
+            CompiledSide::Hybrid => "hybrid_system",
+        }
+    }
+}
+
+/// The scheduling kind of a declared system (mirrors `efemod::systems::SystemKind`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum CompiledSystemKind {
+    /// A decorated free function exported with signature `(f32) -> ()`.
+    Frame,
+    /// A decorated `@script` class exported with signature `(i64, f32, i64) -> i64`.
+    Entity,
+}
+
+/// A system declared by `@server_system`, `@client_system` or `@hybrid_system`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemInfo {
+    /// Name of the exported wrapper function (same as the source function or `@script` class).
+    pub export: String,
+    pub kind: CompiledSystemKind,
+    pub side: CompiledSide,
+    /// Span of the side decorator.
+    pub decorator_span: Span,
+    /// Span of the function or class name.
+    pub span: Span,
+}
+
+/// The first `return <value>` directly inside `b` (does not descend into nested functions).
+#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
+pub(crate) fn value_return(b: &Block) -> Option<Span> {
+    b.stmts.iter().find_map(|s| match &s.kind {
+        StmtKind::Return(Some(e)) => Some(e.span),
+        StmtKind::If { arms, else_body } => {
+            arms.iter().find_map(|(_, b)| value_return(b)).or_else(|| else_body.as_ref().and_then(value_return))
+        }
+        StmtKind::While { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::ForIn { body, .. } => value_return(body),
+        StmtKind::Match { arms, .. } => arms.iter().find_map(|a| value_return(&a.body)),
+        _ => None,
+    })
 }
 
 /// A type that can cross modules in the signature of a `@provide` function.
@@ -287,7 +358,7 @@ pub struct ImportItem {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FuncDecl {
-    /// `@name` lines above the `func` (`@provide`).
+    /// `@name` lines above the `func` (`@provide`, `@server_system`, `@client_system`, `@hybrid_system`).
     pub decorators: Vec<Decorator>,
     pub name: Ident,
     pub params: Vec<Param>,
@@ -311,7 +382,7 @@ pub struct ClassDecl {
     pub name: Ident,
     /// Optional base class in `class A(B):`.
     pub base: Option<Ident>,
-    /// The decorators in source order (`script`, `component`, `event`, `provide`).
+    /// The decorators in source order (`script`, `component`, `event`, `provide`, `server_system`, `client_system`, `hybrid_system`).
     pub decorators: Vec<Decorator>,
     /// The docstring (a string literal statement first in the body).
     pub doc: Option<String>,

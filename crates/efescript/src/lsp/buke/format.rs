@@ -136,6 +136,15 @@ pub(super) fn describe_decl(q: &Query<'_>, d: &Decl, captured: bool) -> String {
         let _ = ps;
         append_section(&mut md, "Exported `@provide` function (logical signature).");
     }
+    if let Some(side) = d.side {
+        let target = if d.kind == DeclKind::ScriptClass { "`@script` class" } else { "frame system" };
+        let where_runs = match side {
+            buke::CompiledSide::Server => "server engines (and engines with no role)",
+            buke::CompiledSide::Client => "client engines (and engines with no role)",
+            buke::CompiledSide::Hybrid => "every engine regardless of role",
+        };
+        append_section(&mut md, &format!("Declared as `@{}` {target}: runs on {where_runs}.", side.decorator_name()));
+    }
     if d.is_prelude {
         append_section(&mut md, "Standard prelude function (`<prelude>`).");
     }

@@ -305,15 +305,27 @@ impl Checker<'_> {
             self.error(d.name.span, format!("function `{}` may reach its end without returning a `{ret}`", d.name.name));
         }
         if !self.is_session && !self.checking_prelude {
-            match d.name.name.as_str() {
-                "init" if !d.params.is_empty() => self.error(d.name.span, "`init` must take no parameters"),
-                "frame" => {
-                    let ok = d.params.len() == 1 && matches!(params[0].ty, Type::Float | Type::Any);
-                    if !ok {
-                        self.error(d.name.span, "`frame` must take exactly one parameter, `dt: float`");
-                    }
+            let side_dec = d.decorators.iter().find_map(|dec| CompiledSide::from_decorator(&dec.name.name));
+            if d.name.name == "init" {
+                if !d.params.is_empty() {
+                    self.error(d.name.span, "`init` must take no parameters");
                 }
-                _ => {}
+            } else if let Some(side) = side_dec {
+                let dec = side.decorator_name();
+                let ok = d.params.len() == 1 && matches!(params[0].ty, Type::Float | Type::Any);
+                if !ok {
+                    self.error(d.name.span, format!("`@{dec}` function `{}` must take exactly one parameter, `dt: float`", d.name.name));
+                }
+                if let Some(rt) = &d.ret {
+                    self.error(rt.span, format!("`@{dec}` function `{}` must return no value", d.name.name));
+                } else if let Some(sp) = crate::ast::value_return(&d.body) {
+                    self.error(sp, format!("`@{dec}` function `{}` must return no value", d.name.name));
+                }
+            } else if d.name.name == "frame" {
+                let ok = d.params.len() == 1 && matches!(params[0].ty, Type::Float | Type::Any);
+                if !ok {
+                    self.error(d.name.span, "`frame` must take exactly one parameter, `dt: float`");
+                }
             }
         }
         self.frames = saved_frames;

@@ -465,6 +465,24 @@ class Sub(Base):
     let e_struct = src.replace("        var _ = t\n", "        t.\n        var _ = t\n");
     s.change(&e_struct);
     assert_eq!(s.labels(8, 10), ["position", "rotation"]);
+
+    // Decorator completion includes the system-side decorators.
+    let e_dec = "@\n";
+    s.change(e_dec);
+    assert_eq!(s.labels(0, 1), ["client_system", "component", "event", "hybrid_system", "provide", "script", "server_system"]);
+}
+
+#[test]
+fn system_side_hover_shows_decorator() {
+    let mut s = Session::new("system_side_hover", false);
+    let src = "@server_system\nfunc tick(dt: float):\n    pass\n@client_system\n@script\nclass Cam:\n    pass\n";
+    assert_eq!(s.open(src), Vec::<Value>::new());
+    let tick_hover = s.hover(1, 6);
+    assert!(tick_hover.contains("@server_system func tick(dt: float)"), "{tick_hover}");
+    assert!(tick_hover.contains("server engines"), "{tick_hover}");
+    let cam_hover = s.hover(5, 7);
+    assert!(cam_hover.contains("@client_system @script class Cam"), "{cam_hover}");
+    assert!(cam_hover.contains("client engines"), "{cam_hover}");
 }
 
 #[test]

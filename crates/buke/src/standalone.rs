@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use efevm::{Export, ExportKind, FuncType, Function, FunctionBuilder, Names, Op, ValType};
 
 use crate::abi::{self, RootMaps};
+use crate::ast::CompiledSystemKind;
 use crate::check::{Checked, ConstValue, Type};
 use crate::codegen::Shared;
 use crate::diag::{BukeError, Diagnostic, Span, internal_error};
@@ -17,10 +18,23 @@ pub(crate) fn validate(src: &str, ck: &Checked, mod_id: Option<&str>) -> Result<
     if mod_id.is_some() {
         diags.push(Diagnostic::error(Span::default(), "standalone mode cannot be combined with a mod id"));
     }
+    for s in &ck.program.systems {
+        diags.push(Diagnostic::error(
+            s.span,
+            format!(
+                "`@{}` system `{}` is an engine entry point and is not available in standalone mode",
+                s.side.decorator_name(),
+                s.export
+            ),
+        ));
+    }
     for s in &ck.program.scripts {
-        diags.push(Diagnostic::error(s.span, format!("`@script` class `{}` is not available in standalone mode", s.class)));
+        if !ck.program.systems.iter().any(|sys| sys.kind == CompiledSystemKind::Entity && sys.export == s.class) {
+            diags.push(Diagnostic::error(s.span, format!("`@script` class `{}` is not available in standalone mode", s.class)));
+        }
     }
     if let Some(fi) = ck.func_by_name("frame")
+        && !ck.program.systems.iter().any(|sys| sys.kind == CompiledSystemKind::Frame && sys.export == "frame")
         && let Some(f) = ck.funcs.get(fi)
     {
         diags.push(Diagnostic::error(f.span, "`frame` is an engine entry point and is not available in standalone mode"));

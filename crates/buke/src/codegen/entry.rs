@@ -16,7 +16,16 @@ impl FnGen<'_, '_, '_, '_> {
                 (&f.locals, f.params.len(), 0, f.name.clone(), self.sh.types.uniform(f.params.len()))
             }
             Body::Init { .. } => (&ck.top_locals, 0, 0, "$init".into(), self.sh.types.add(FuncType::new([], []))),
-            Body::Frame { .. } => (&[], 0, 0, "$frame".into(), self.sh.types.add(FuncType::new([ValType::F32], []))),
+            Body::Frame { user } => {
+                let name = match ck.funcs.get(user) {
+                    Some(f) if f.name != "frame" => {
+                        self.span = f.span;
+                        format!("{}$frame", f.name)
+                    }
+                    _ => "$frame".into(),
+                };
+                (&[], 0, 0, name, self.sh.types.add(FuncType::new([ValType::F32], [])))
+            }
             Body::Eval => (&ck.top_locals, 0, 0, "$repl_eval".into(), self.sh.types.add(FuncType::new([], [ValType::I64]))),
             Body::Script(k) => {
                 let name = ck.program.scripts.get(k).map(|s| format!("{}$entry", s.class)).unwrap_or_default();
