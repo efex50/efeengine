@@ -295,6 +295,7 @@ impl PostFxShader {
                         [0.0, 0.0, 0.0, 0.0],
                         [0.84, 0.75, 0.58, 0.0085],
                     ],
+                    textures: Vec::new(),
                 };
                 let fx_id = match reg.register("adana1.6", fx_desc) {
                     Ok(i) => {
@@ -315,6 +316,7 @@ impl PostFxShader {
                     fragment: Some("fs_main".into()),
                     compute: None,
                     params: vec![[0.0, 0.0, 0.0, 1.0]],
+                    textures: Vec::new(),
                 };
                 let muz_id = match reg.register("adana1.6", muz_desc) {
                     Ok(i) => {
