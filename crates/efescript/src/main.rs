@@ -86,9 +86,9 @@ const USAGE: &str = r"usage: efescript run   <file.efa|file.efvm|file.buke> [--b
   to the output (<name>.efapi: its namespace, provides, events, structs and [[meta.component]]
   components); merge it with the game's index to check scripts that use the mod.
 
-  inspect prints a package's manifest, dependencies, permissions, provides (with
-  signatures and docs), structs, events, assets with sizes, ignored entries (warnings)
-  and the recorded api section; for a bare .efvm it prints the module's contents.
+  inspect prints a package's manifest, dependencies, permissions, systems (when declared),
+  provides (with signatures and docs), structs, events, assets with sizes, ignored entries
+  (warnings) and the recorded api section; for a bare .efvm it prints the module's contents.
 
   api-export FILE writes the API index of a mod (.efmod) or of a bare module (.efvm,
   which needs --id ID, the namespace it provides under). Without FILE it writes the
@@ -563,6 +563,9 @@ fn inspect_text(file: &str) -> String {
             let _ = writeln!(o, "  game: {}", inline(g));
         }
         let _ = writeln!(o, "  api_version: {}", m.api_version);
+        if m.format_version() > 1 {
+            let _ = writeln!(o, "  format_version: {}", m.format_version());
+        }
         let _ = writeln!(o, "\ndependencies:");
         for d in &m.dependencies {
             let _ = writeln!(o, "  {} {}", inline(&d.id), d.req);
@@ -581,6 +584,12 @@ fn inspect_text(file: &str) -> String {
         if pm.shader.any() {
             let perms: Vec<&str> = pm.shader.enabled().into_iter().map(efemod::ShaderPermission::key).collect();
             let _ = writeln!(o, "  shader {}", perms.join(", "));
+        }
+        if !m.systems.is_empty() {
+            let _ = writeln!(o, "\nsystems:");
+            for s in &m.systems {
+                let _ = writeln!(o, "  {} {} {}", inline(&s.export), s.kind.as_str(), s.side.as_str());
+            }
         }
     } else {
         let _ = writeln!(o, "bare module {}", inline(file));

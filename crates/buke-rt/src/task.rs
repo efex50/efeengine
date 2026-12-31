@@ -93,6 +93,27 @@ impl Wake {
     }
 }
 
+/// Encoded side value for a hybrid or untagged task origin (`efemod::Side::Hybrid`).
+pub const ORIGIN_SIDE_HYBRID: u8 = 0;
+/// Encoded side value for a server-side task origin (`efemod::Side::Server`).
+pub const ORIGIN_SIDE_SERVER: u8 = 1;
+/// Encoded side value for a client-side task origin (`efemod::Side::Client`).
+pub const ORIGIN_SIDE_CLIENT: u8 = 2;
+
+/// System identity and side metadata carried by a task creator and its spawned/waiting tasks.
+///
+/// `buke-rt` stays independent of `efemod`, so `side` stores a caller-defined byte matching
+/// `ORIGIN_SIDE_HYBRID` / `ORIGIN_SIDE_SERVER` / `ORIGIN_SIDE_CLIENT`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct TaskOrigin {
+    /// Module reload generation that created the task.
+    pub module_generation: u64,
+    /// Stable system index inside the module's plan (`0` for untagged / shared `init`).
+    pub system_id: u16,
+    /// Encoded system side (`0` = hybrid by default).
+    pub side: u8,
+}
+
 /// Ownership of a task or queued spawn (§8.3, §8.7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskOwner {
@@ -217,9 +238,13 @@ pub struct TaskState {
     next_sequence: u64,
     tick: u64,
     context: ExecutionContext,
+    context_origin: TaskOrigin,
     /// Saved permission masks pushed by `buke.perm_push` during the active invocation.
     perm_stack: Vec<ExecPerm>,
     active: Option<ActiveTask>,
+    active_origin: Option<TaskOrigin>,
+    /// Recorded non-default origin for waiting, ready, queued or staged tasks, keyed by sequence.
+    task_origins: Vec<(u64, TaskOrigin)>,
     pending_suspend: Option<Suspend>,
 }
 
@@ -241,8 +266,11 @@ impl TaskState {
             next_sequence: 0,
             tick: 0,
             context: ExecutionContext::sync_none(),
+            context_origin: TaskOrigin::default(),
             perm_stack: Vec::new(),
             active: None,
+            active_origin: None,
+            task_origins: Vec::new(),
             pending_suspend: None,
         }
     }
@@ -260,6 +288,42 @@ impl TaskState {
 
     pub fn context(&self) -> &ExecutionContext {
         &self.context
+    }
+
+    /// Returns the origin metadata of the active invocation context.
+    pub fn context_origin(&self) -> TaskOrigin {
+        self.context_origin
+    }
+
+    /// Replaces the origin metadata of the active invocation context, returning the previous one.
+    pub fn replace_origin(&mut self, origin: TaskOrigin) -> TaskOrigin {
+        std::mem::replace(&mut self.context_origin, origin)
+    }
+
+    /// Returns the origin metadata of the currently executing task, if any.
+    pub fn active_origin(&self) -> Option<TaskOrigin> {
+        self.active_origin
+    }
+
+    /// Replaces the origin metadata of the currently executing task, returning the previous one.
+    pub fn replace_active_origin(&mut self, origin: Option<TaskOrigin>) -> Option<TaskOrigin> {
+        std::mem::replace(&mut self.active_origin, origin)
+    }
+
+    /// Returns the recorded origin for task `sequence`, or [`TaskOrigin::default`] if untagged.
+    pub fn origin_for(&self, sequence: u64) -> TaskOrigin {
+        self.task_origins.iter().find_map(|&(seq, origin)| (seq == sequence).then_some(origin)).unwrap_or_default()
+    }
+
+    /// Drops any recorded origin for a task that has terminated (done, trapped, exited or rejected).
+    pub fn finish_origin(&mut self, sequence: u64) {
+        self.remove_origin(sequence);
+    }
+
+    fn remove_origin(&mut self, sequence: u64) {
+        if let Some(pos) = self.task_origins.iter().position(|&(seq, _)| seq == sequence) {
+            self.task_origins.swap_remove(pos);
+        }
     }
 
     pub fn replace_context(&mut self, ctx: ExecutionContext) -> ExecutionContext {
@@ -414,6 +478,10 @@ impl TaskState {
             eligible_frame: self.tick.saturating_add(1),
             deferred: false,
         };
+        let origin = self.active_origin.unwrap_or(self.context_origin);
+        if origin != TaskOrigin::default() {
+            self.task_origins.push((seq, origin));
+        }
         if self.context.pending_script_state {
             self.staging.push(req);
         } else {
@@ -434,7 +502,11 @@ impl TaskState {
 
     /// Discards staged spawns after a failed `@script` entry call.
     pub fn discard_staged(&mut self) {
-        self.staging.clear();
+        for req in self.staging.drain(..) {
+            if let Some(pos) = self.task_origins.iter().position(|&(seq, _)| seq == req.sequence) {
+                self.task_origins.swap_remove(pos);
+            }
+        }
     }
 
     /// Parks a suspended fiber in `waiters`.
@@ -445,14 +517,26 @@ impl TaskState {
     /// Cancels every waiting, ready, queued and staged task whose `owner` fails `keep`.
     /// Removes cancelled fibers from `inst` immediately.
     pub fn retain_owners<H>(&mut self, inst: &mut Instance<H>, mut keep: impl FnMut(&TaskOwner, &TaskState) -> bool) -> usize {
+        self.retain_owners_with_origin(inst, |owner, _origin, tasks| keep(owner, tasks))
+    }
+
+    /// Cancels every waiting, ready, queued and staged task whose `(owner, origin)` fails `keep`.
+    /// Removes cancelled fibers and recorded origins immediately.
+    pub fn retain_owners_with_origin<H>(
+        &mut self,
+        inst: &mut Instance<H>,
+        mut keep: impl FnMut(&TaskOwner, TaskOrigin, &TaskState) -> bool,
+    ) -> usize {
         let mut removed = 0usize;
         let mut kept_waiters = Vec::with_capacity(self.waiters.len());
         let old_waiters = std::mem::take(&mut self.waiters);
         for w in old_waiters {
-            if keep(&w.owner, self) {
+            let origin = self.origin_for(w.sequence);
+            if keep(&w.owner, origin, self) {
                 kept_waiters.push(w);
             } else {
                 inst.remove_fiber(w.fiber);
+                self.remove_origin(w.sequence);
                 removed = removed.saturating_add(1);
             }
         }
@@ -461,16 +545,18 @@ impl TaskState {
         let mut kept_ready = VecDeque::with_capacity(self.ready.len());
         let old_ready = std::mem::take(&mut self.ready);
         for item in old_ready {
-            let ok = match &item {
-                ReadyItem::Fiber(w) => keep(&w.owner, self),
-                ReadyItem::Spawn(s) => keep(&s.owner, self),
+            let (owner, seq) = match &item {
+                ReadyItem::Fiber(w) => (&w.owner, w.sequence),
+                ReadyItem::Spawn(s) => (&s.owner, s.sequence),
             };
-            if ok {
+            let origin = self.origin_for(seq);
+            if keep(owner, origin, self) {
                 kept_ready.push_back(item);
             } else {
                 if let ReadyItem::Fiber(w) = item {
                     inst.remove_fiber(w.fiber);
                 }
+                self.remove_origin(seq);
                 removed = removed.saturating_add(1);
             }
         }
@@ -479,9 +565,11 @@ impl TaskState {
         let mut kept_queued = Vec::with_capacity(self.queued.len());
         let old_queued = std::mem::take(&mut self.queued);
         for s in old_queued {
-            if keep(&s.owner, self) {
+            let origin = self.origin_for(s.sequence);
+            if keep(&s.owner, origin, self) {
                 kept_queued.push(s);
             } else {
+                self.remove_origin(s.sequence);
                 removed = removed.saturating_add(1);
             }
         }
@@ -490,9 +578,11 @@ impl TaskState {
         let mut kept_staging = Vec::with_capacity(self.staging.len());
         let old_staging = std::mem::take(&mut self.staging);
         for s in old_staging {
-            if keep(&s.owner, self) {
+            let origin = self.origin_for(s.sequence);
+            if keep(&s.owner, origin, self) {
                 kept_staging.push(s);
             } else {
+                self.remove_origin(s.sequence);
                 removed = removed.saturating_add(1);
             }
         }
@@ -514,6 +604,7 @@ impl TaskState {
         }
         self.queued.clear();
         self.staging.clear();
+        self.task_origins.clear();
         self.pending_suspend = None;
         self.maybe_clear_entry_names();
     }
@@ -641,14 +732,18 @@ impl TaskState {
         self.next_sequence = 0;
         self.tick = 0;
         self.context = ExecutionContext::sync_none();
+        self.context_origin = TaskOrigin::default();
         self.perm_stack.clear();
         self.active = None;
+        self.active_origin = None;
+        self.task_origins.clear();
         self.pending_suspend = None;
     }
 
     fn maybe_clear_entry_names(&mut self) {
         if !self.has_work() && self.active.is_none() {
             self.entry_names.clear();
+            self.task_origins.clear();
         }
     }
 }

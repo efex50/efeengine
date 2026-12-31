@@ -746,8 +746,8 @@ mod files {
     }
 
     #[test]
-    fn format2_reload_is_refused_and_keeps_old_version() {
-        use efeengine_core::efemod::{Side, SystemDecl, SystemKind};
+    fn format2_reload_replaces_plan_and_keeps_new_systems() {
+        use efeengine_core::efemod::{Role, Side, SystemDecl, SystemKind};
 
         let mut mb = ModuleBuilder::new();
         let mut f = FunctionBuilder::new(1);
@@ -757,6 +757,7 @@ mod files {
         let module = mb.finish().unwrap();
 
         let (mut e, _) = engine();
+        e.insert_resource(Role::Client);
         e.set_mod_policy(|_: &ModRequest<'_>| Ok(grant(&["test"])));
 
         let v1 = pack(&manifest("sided", "1.0.0"), &empty(), &[]);
@@ -773,16 +774,15 @@ mod files {
         e.watch_package(id, &path).unwrap();
         replace(&path, &v2, 1);
         e.run_frames(1, 0.3);
-        let errs = errors(&e);
-        assert!(errs.iter().any(|t| t.contains("[sided] reload failed") && t.contains("explicit system")), "{errs:?}");
-        assert_eq!(e.package(id).unwrap().manifest.version.to_string(), "1.0.0");
-        assert!(e.package(id).unwrap().manifest.systems.is_empty());
+        assert!(errors(&e).is_empty(), "{:?}", errors(&e));
+        assert_eq!(e.package(id).unwrap().manifest.version.to_string(), "2.0.0");
+        assert_eq!(e.package(id).unwrap().manifest.systems, m2.systems);
     }
 }
 
 #[test]
-fn format2_package_with_explicit_systems_is_refused_until_a4() {
-    use efeengine_core::efemod::{Side, SystemDecl, SystemKind};
+fn format2_package_with_explicit_systems_loads_and_passes_check() {
+    use efeengine_core::efemod::{Role, Side, SystemDecl, SystemKind};
 
     let mut mb = ModuleBuilder::new();
     let mut f = FunctionBuilder::new(1);
@@ -796,23 +796,15 @@ fn format2_package_with_explicit_systems_is_refused_until_a4() {
     let pkg = pack(&m, &module, &[]);
 
     let (mut e, _) = engine();
-    // Package policy would otherwise allow everything; refusal must come from the runtime check.
+    e.insert_resource(Role::Server);
     e.set_mod_policy(|_: &ModRequest<'_>| Ok(grant(&["test"])));
 
-    match e.load_package(&pkg) {
-        Err(ModError::Denied { id, reason }) => {
-            assert_eq!(id, "sided");
-            assert!(reason.contains("explicit system") && reason.contains("A4"), "{reason}");
-        }
-        other => panic!("expected format 2 refusal, got {other:?}"),
-    }
-    assert!(e.scripting().module_id("sided").is_none());
+    let checked = e.scripting_mut().check_package(&pkg).unwrap();
+    assert_eq!(checked.systems, m.systems);
 
-    match e.scripting_mut().check_package(&pkg) {
-        Err(ModError::Denied { id, reason }) => {
-            assert_eq!(id, "sided");
-            assert!(reason.contains("explicit system") && reason.contains("A4"), "{reason}");
-        }
-        other => panic!("expected check_package refusal, got {other:?}"),
-    }
+    let id = e.load_package(&pkg).unwrap();
+    assert_eq!(e.scripting().module_id("sided"), Some(id));
+    assert_eq!(e.package(id).unwrap().manifest.systems, m.systems);
+    e.run_frames(1, 0.016);
+    assert!(errors(&e).is_empty(), "{:?}", errors(&e));
 }

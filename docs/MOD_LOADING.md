@@ -147,6 +147,15 @@ without it every load of the folder counts as changed.
 
 A failed item changes nothing: no namespace, no handler commit, no module id.
 
+A mod folder can also declare explicit system sides (`[[system]]` in `mod.toml` for `.efa` and
+`.wasm` mods, or `@server_system` / `@client_system` / `@hybrid_system` decorators in `.buke`
+mods), which produces a format version 2 `.efmod` (`crates/efevm/MOD_PACKAGE.md` sections 3–4).
+Untagged folders continue to produce format version 1 packages unchanged. For `.buke` mods, a
+`[[system]]` entry for the same export as a decorator is rejected even when the values match,
+naming both files. `efescript inspect` prints `format_version: 2` and the `systems:` list for
+format 2 packages. The engine runs the declared systems by role (see below); an engine older
+than format 2 refuses such a package.
+
 ## Dependencies
 
 ```toml
@@ -359,6 +368,32 @@ built by `efemod::api_fragment(&manifest, &module)`.
 
 Mods register at any time, also after the game loop started: the lock of
 [SYSTEMS.md](SYSTEMS.md) is for the game's own registration.
+
+## System sides (package format 2)
+
+A package manifest with explicit `systems` (format version 2, validated against `module.efvm` by
+`efemod::validate_systems`) or a raw EFVM module loaded with `ModOptions::with_systems(...)` builds
+a `SystemPlan` once when the module is validated and instantiated (or reloaded).
+
+- **Role lookup:** `script_system` reads `Option<efemod::Role>` once per scripting phase and copies
+  it into the immutable `FrameView` shared across serial and parallel lanes. No `Role` resource
+  means every system runs (`Server`, `Client`, and `Hybrid`).
+- **Dispatch order per module:** pending role-neutral `init`, budget reset (one shared budget per
+  module), task cancellation and eligible task resumes, untagged conventional `frame(dt)` (if present
+  and `"frame"` is not explicitly declared), explicit frame systems in declaration order, then
+  eligible attached `Script` entries. An explicitly declared `"frame"` runs only at its declared
+  position.
+- **Disabled systems:** never enter the VM, consume no budget, and do not update `Script.state`.
+  Exhausting the shared module budget skips the rest of that module's work for the frame.
+- **Büke tasks and role switches:** tasks inherit their creator's module generation, system id, and
+  side (`init` and untagged entries are `Hybrid`). Tasks of an inactive side or old generation are
+  cancelled before they can resume (including sleeping tasks). On a role transition, `Script.state`
+  resets to `0` for entity entries leaving or re-entering eligibility; shared module globals survive
+  until reload.
+- **Reload:** package reloads (`watch_package`, `reload_mod`, `reload_mods`) validate and swap the
+  new `SystemPlan` with the new instance; if validation or linking fails, the previous instance and
+  plan keep running. Raw watched `.efvm` reloads retain and re-validate the original
+  `ModOptions::systems`.
 
 ## Content hash and `AlreadyLoaded`
 
