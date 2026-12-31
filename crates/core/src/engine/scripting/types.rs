@@ -379,6 +379,10 @@ pub struct PackageInfo {
     pub source: String,
     /// [`ModItem::user_provided`](crate::scripting::ModItem::user_provided) of the source item it was loaded from.
     pub user_provided: bool,
+    /// Directory containing the `.efmod` (or the mod folder itself) for resolving external native libraries.
+    pub(crate) package_dir: Option<std::path::PathBuf>,
+    /// Exact approval record validated when this package loaded, used to restore it if a later swap rolls back.
+    pub(crate) approved_consent: Option<super::packages::BoundConsent>,
     /// What a reload needs to put this version back: the module and the assets a handler
     /// took (the others are in `assets`).
     pub(crate) retained: Package,

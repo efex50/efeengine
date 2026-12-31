@@ -29,7 +29,7 @@ crates/efa
 │   ├── link/            the linker: `mod.rs` (`Unit`, `Decls`, `Resolved`, `SymbolMap`, `Declared`, `StaticValue`, `link`, `LinkOptions`, `struct_consts`), `layout.rs` (phase 1: indices, data, scratch, memory, program-wide checks, `interface`), `tests.rs`
 │   └── mod_folder/      mod folders:
 │       ├── mod.rs       `inside`, `BuildLimits`, `PreparedMod`, `BuiltMod` (with `native: Option<BuiltNative>`), `prepare_mod`, `to_fallback` (`wasm` feature), `finish_mod`, `apply_buke` (`buke` feature: components and systems), `build_mod`, `LimitedSource`, `asm_options`, `mod_index`, `list_assets` (native)
-│       ├── native.rs    `[native]` / `[[native.library]]` parsing (`NativeToml`, `NativeLibraryToml`, `BuiltNative`), descriptor & library validation against `FileSource` (without loading libraries), and `generate_stub` (verified trapping EFVM provider stub with scratch memory when needed)
+│       ├── native.rs    `[native]` / `[[native.library]]` parsing (`NativeToml`, `NativeLibraryToml`, `BuiltNative`), public `validate_paths` and `resolve_native` (descriptor & library validation against `FileSource` without loading libraries), and `generate_stub` (verified trapping EFVM provider stub with scratch memory when needed)
 │       ├── native_tests.rs unit tests for `[native]` parsing, mixed embedded/external builds, stub trapping, `.efa` fallback, and `.buke` glue + `@server_system`
 │       ├── toml_parse.rs `read_mod_toml`, `ModToml`, `BuildToml` (`has_explicit_entry`), `ProvideToml`, `ProvideEventToml`
 │       ├── systems.rs   `[[system]]` parsing in `mod.toml`; `buke`-gated `from_buke_side`, `from_buke_kind`, `from_buke_system`, `merge_buke_systems`

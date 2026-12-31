@@ -10,6 +10,7 @@ use efeengine_platform::time::Instant;
 use renet::{Bytes, RenetServer, ServerEvent};
 use renet_netcode::{NetcodeServerTransport, ServerAuthentication, ServerConfig};
 
+use crate::transport::admission::{AdmissionPolicy, EfadClaims, PeerAuthenticator, PeerIdentity, SharedAdmissionLedger, current_unix_secs};
 use crate::transport::{Channel, Framing, PeerId, Transport, TransportError, TransportEvent};
 
 use super::channels::{CONTROL_CHANNEL, POLL_ORDER, channel_id, connection_config};
@@ -18,6 +19,13 @@ use super::events::{EventQueue, ReasonLog, map_renet_reason};
 
 /// Maximum round-robin passes over connected peers in a single `drain_messages` call.
 const MAX_DRAIN_ROUNDS: usize = 256;
+
+/// Optional `EFAD` admission verifier attached to a [`RenetServerTransport`].
+#[derive(Clone, Debug)]
+pub struct RenetAdmission {
+    pub ledger: SharedAdmissionLedger,
+    pub policy: AdmissionPolicy,
+}
 
 #[derive(Clone, Copy)]
 enum PeerState {
@@ -28,6 +36,7 @@ enum PeerState {
 struct PeerEntry {
     client_id: u64,
     state: PeerState,
+    identity: Option<PeerIdentity>,
 }
 
 /// Server-side `renet` + `renet_netcode` listener implementing [`Transport`].
@@ -38,6 +47,10 @@ pub struct RenetServerTransport {
     protocol_id: u64,
     max_clients: usize,
     limits: RenetLimits,
+    admission: Option<RenetAdmission>,
+    /// Identities of closed peers, kept until their `Disconnected` event has been polled, so that
+    /// events still queued before it never look unauthenticated.
+    leaving: BTreeMap<PeerId, PeerIdentity>,
     peers: BTreeMap<PeerId, PeerEntry>,
     by_client: BTreeMap<u64, PeerId>,
     reasons: ReasonLog,
@@ -62,7 +75,20 @@ impl std::fmt::Debug for RenetServerTransport {
 
 impl RenetServerTransport {
     /// Bind a UDP socket and start accepting authenticated, encrypted `renet_netcode` connections.
+    ///
+    /// Does not enforce `EFAD` admission records or single-use ledger checks; use
+    /// [`bind_with_admission`](Self::bind_with_admission) for public servers.
     pub fn bind(config: RenetServerConfig) -> Result<Self, RenetError> {
+        Self::bind_inner(config, None)
+    }
+
+    /// Bind a UDP socket that validates each client's encrypted `EFAD` user data against `admission`
+    /// before exposing [`TransportEvent::Connected`].
+    pub fn bind_with_admission(config: RenetServerConfig, admission: RenetAdmission) -> Result<Self, RenetError> {
+        Self::bind_inner(config, Some(admission))
+    }
+
+    fn bind_inner(config: RenetServerConfig, admission: Option<RenetAdmission>) -> Result<Self, RenetError> {
         config.validate()?;
         let (socket, bound_addr) = bind_owned_udp(config.bind).map_err(|e| RenetError::Io(e.to_string()))?;
         let public_addresses = if config.public_addresses.is_empty() { vec![bound_addr] } else { config.public_addresses };
@@ -84,6 +110,8 @@ impl RenetServerTransport {
             protocol_id: config.protocol_id,
             max_clients: config.max_clients,
             limits: config.limits,
+            admission,
+            leaving: BTreeMap::new(),
             peers: BTreeMap::new(),
             by_client: BTreeMap::new(),
             reasons: ReasonLog::default(),
@@ -117,43 +145,106 @@ impl RenetServerTransport {
         Ok(PeerId(id))
     }
 
+    fn push_disconnected(&mut self, peer: PeerId, identity: Option<PeerIdentity>) {
+        if let Some(identity) = identity {
+            self.leaving.insert(peer, identity);
+        }
+        self.events.push_control(TransportEvent::Disconnected(peer));
+    }
+
+    fn release_identity(&self, identity: Option<PeerIdentity>) {
+        if let (Some(admission), Some(id)) = (&self.admission, identity) {
+            let now_secs = current_unix_secs().unwrap_or(0);
+            admission.ledger.mark_disconnected(id.admission_id, now_secs);
+        }
+    }
+
+    fn verify_admission(&self, client_id: u64) -> Option<Option<PeerIdentity>> {
+        let Some(admission) = &self.admission else {
+            return Some(None);
+        };
+        let Some(user_data) = self.transport.user_data(client_id) else {
+            log::debug!("renet client rejected: missing EFAD user data");
+            return None;
+        };
+        let claims = match EfadClaims::decode(&user_data) {
+            Ok(c) => c,
+            Err(err) => {
+                log::debug!("renet client rejected: {err}");
+                return None;
+            }
+        };
+        let Ok(now_secs) = current_unix_secs() else {
+            log::debug!("renet client rejected: platform clock unavailable");
+            return None;
+        };
+        match admission.ledger.redeem(&claims, &admission.policy, now_secs) {
+            Ok(identity) => Some(Some(identity)),
+            Err(err) => {
+                log::debug!("renet client rejected: {err}");
+                None
+            }
+        }
+    }
+
     fn drain_server_events(&mut self) -> Result<(), TransportError> {
+        let mut rejected_any = false;
         while let Some(event) = self.server.get_event() {
             match event {
                 ServerEvent::ClientConnected { client_id } => {
+                    let Some(identity) = self.verify_admission(client_id) else {
+                        if let Some(old_peer) = self.by_client.remove(&client_id)
+                            && let Some(old) = self.peers.remove(&old_peer)
+                        {
+                            self.release_identity(old.identity);
+                            if matches!(old.state, PeerState::Connected) {
+                                self.reasons.record(old_peer, RenetDisconnectReason::Transport);
+                                self.push_disconnected(old_peer, old.identity);
+                            }
+                        }
+                        self.server.disconnect(client_id);
+                        rejected_any = true;
+                        continue;
+                    };
                     if let Some(old_peer) = self.by_client.remove(&client_id)
                         && let Some(old) = self.peers.remove(&old_peer)
-                        && matches!(old.state, PeerState::Connected)
                     {
-                        self.reasons.record(old_peer, RenetDisconnectReason::Transport);
-                        self.events.push_control(TransportEvent::Disconnected(old_peer));
+                        self.release_identity(old.identity);
+                        if matches!(old.state, PeerState::Connected) {
+                            self.reasons.record(old_peer, RenetDisconnectReason::Transport);
+                            self.push_disconnected(old_peer, old.identity);
+                        }
                     }
                     let peer = self.alloc_peer()?;
-                    self.peers.insert(peer, PeerEntry { client_id, state: PeerState::Connected });
+                    self.peers.insert(peer, PeerEntry { client_id, state: PeerState::Connected, identity });
                     self.by_client.insert(client_id, peer);
                     self.events.push_control(TransportEvent::Connected(peer));
                 }
                 ServerEvent::ClientDisconnected { client_id, reason } => {
                     let Some(peer) = self.by_client.remove(&client_id) else {
-                        // Already removed on local disconnect; suppress duplicate/local notice.
+                        // Already removed on local disconnect or rejected before Connected; suppress notice.
                         continue;
                     };
                     let Some(entry) = self.peers.remove(&peer) else { continue };
+                    self.release_identity(entry.identity);
                     match entry.state {
                         PeerState::Draining { reason: RenetDisconnectReason::LocalClose, .. } => {
                             self.reasons.record(peer, RenetDisconnectReason::LocalClose);
                         }
                         PeerState::Draining { reason: local_reason, .. } => {
                             self.reasons.record(peer, local_reason);
-                            self.events.push_control(TransportEvent::Disconnected(peer));
+                            self.push_disconnected(peer, entry.identity);
                         }
                         PeerState::Connected => {
                             self.reasons.record(peer, map_renet_reason(reason));
-                            self.events.push_control(TransportEvent::Disconnected(peer));
+                            self.push_disconnected(peer, entry.identity);
                         }
                     }
                 }
             }
+        }
+        if rejected_any {
+            let _ = self.transport.update(Duration::ZERO, &mut self.server);
         }
         Ok(())
     }
@@ -161,9 +252,10 @@ impl RenetServerTransport {
     fn drop_violator(&mut self, peer: PeerId, reason: RenetDisconnectReason) {
         let Some(entry) = self.peers.remove(&peer) else { return };
         self.by_client.remove(&entry.client_id);
+        self.release_identity(entry.identity);
         self.reasons.record(peer, reason);
         self.server.disconnect(entry.client_id);
-        self.events.push_control(TransportEvent::Disconnected(peer));
+        self.push_disconnected(peer, entry.identity);
     }
 
     fn drain_messages(&mut self) {
@@ -227,7 +319,9 @@ impl RenetServerTransport {
             return Ok(());
         }
         for (peer, client_id) in ready {
-            self.peers.remove(&peer);
+            if let Some(entry) = self.peers.remove(&peer) {
+                self.release_identity(entry.identity);
+            }
             self.by_client.remove(&client_id);
             self.server.disconnect(client_id);
         }
@@ -246,6 +340,20 @@ impl RenetServerTransport {
     }
 }
 
+impl Drop for RenetServerTransport {
+    fn drop(&mut self) {
+        for entry in self.peers.values() {
+            self.release_identity(entry.identity);
+        }
+    }
+}
+
+impl PeerAuthenticator for RenetServerTransport {
+    fn identity(&self, peer: PeerId) -> Option<&PeerIdentity> {
+        self.peers.get(&peer).and_then(|entry| entry.identity.as_ref()).or_else(|| self.leaving.get(&peer))
+    }
+}
+
 impl Transport for RenetServerTransport {
     fn poll(&mut self) -> Result<Option<TransportEvent>, TransportError> {
         if !self.explicit_tick && self.events.is_empty() {
@@ -257,7 +365,11 @@ impl Transport for RenetServerTransport {
         if self.events.is_empty() {
             self.drain_messages();
         }
-        Ok(self.events.pop())
+        let event = self.events.pop();
+        if let Some(TransportEvent::Disconnected(peer)) = &event {
+            self.leaving.remove(peer);
+        }
+        Ok(event)
     }
 
     fn send(&mut self, peer: PeerId, channel: Channel, data: Arc<[u8]>) -> Result<(), TransportError> {
@@ -309,5 +421,9 @@ impl Transport for RenetServerTransport {
         self.explicit_tick = true;
         self.last_pump = Instant::now();
         self.step_network(elapsed)
+    }
+
+    fn peer_identity(&self, peer: PeerId) -> Option<PeerIdentity> {
+        self.identity(peer).copied()
     }
 }

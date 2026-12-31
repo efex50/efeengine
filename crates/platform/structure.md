@@ -14,7 +14,7 @@ src/
   time/{mod,native,web}.rs
   thread/{mod,pool,native,web}.rs, pool/tests.rs, worker.js, worker_event.js
   thread/web_single.rs   (wasm without atomics) stands in for web.rs: one thread, every spawn `Unsupported`
-  net/{mod,native,websocket,web}.rs, websocket/tls.rs (native `wss://` via rustls + ring + webpki-roots, feature `websocket-tls`); `bind_owned_udp` (native only) for transports that take `std::net::UdpSocket`
+  net/{mod,native,websocket,web}.rs, websocket/tls.rs (native `wss://` via rustls + ring + webpki-roots, feature `websocket-tls`); `WsConfig::allow_missing_origin` (default `true`; rejects missing and duplicate `Origin` headers when `false`); `bind_owned_udp` (native only) for transports that take `std::net::UdpSocket`
   fs/mod.rs       AssetStore, ByteStream, UserStorage, Mounts, mount
   fs/path.rs      Key
   fs/memory.rs    in-memory stores (fallback and fakes)

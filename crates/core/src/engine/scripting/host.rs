@@ -33,6 +33,7 @@ fn module_may_spawn(module: &Module) -> bool {
                     | "engine.events"
                     | "engine.log"
                     | "engine.mods"
+                    | "engine.native"
             ))
     })
 }
@@ -136,6 +137,8 @@ pub(crate) struct ModuleSlot {
     pub entry_targets: Vec<(String, CallTarget)>,
     /// Precomputed section-13 provide descriptors, sorted by name.
     pub provides: Vec<Arc<super::provides::ProvideMeta>>,
+    /// Approved external native provider state (`None` for script-only mods and game modules).
+    pub external: Option<super::external_provider::ExternalSlot>,
     /// Doc of the namespace the mod's provides live in (only used with section 13).
     pub doc: String,
     /// What a loaded `.efmod` package adds (manifest, grant, assets); `None` for game modules
@@ -250,7 +253,7 @@ impl ModuleSlot {
         #[cfg(feature = "buke")]
         let buke_tasks = super::buke_tasks::SlotTasks::for_module(&module);
         let init_target = super::system_plan::resolve_target(&module, "init", &[], &[]);
-        let provides = super::provides::build_provides(&module);
+        let provides = super::provides::build_provides(&module, None);
         let may_spawn = module_may_spawn(&module);
         let rng = seed_for(&name);
         ModuleSlot {
@@ -277,6 +280,7 @@ impl ModuleSlot {
             system_plan,
             entry_targets: Vec::new(),
             provides,
+            external: None,
             doc,
             package: None,
             #[cfg(feature = "buke")]
@@ -302,12 +306,17 @@ impl ModuleSlot {
         self.may_spawn = module_may_spawn(&self.module);
         self.init_target = super::system_plan::resolve_target(&self.module, "init", &[], &[]);
         self.entry_targets.clear();
-        self.provides = super::provides::build_provides(&self.module);
+        self.provides = super::provides::build_provides(&self.module, self.external.as_ref().map(|e| e.fn_map.as_slice()));
+    }
+
+    pub(super) fn refresh_external_provides(&mut self) {
+        self.provides = super::provides::build_provides(&self.module, self.external.as_ref().map(|e| e.fn_map.as_slice()));
     }
 
     pub(super) fn clear_for_unload(&mut self) {
         self.loaded = false;
         self.instance = None;
+        self.external = None;
         self.package = None;
         self.state_reset_pending = false;
         self.may_spawn = false;

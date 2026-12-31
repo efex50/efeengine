@@ -120,6 +120,7 @@ fn configure(engine: &mut Engine) {
 | `physics2d` | No | No | Yes | 2D physics mutations and queries |
 | `physics3d` | No | No | Yes | 3D physics mutations and queries |
 | `console` | No | No | No | Opt-in only via `.with("console")` (developer console helpers) |
+| `engine.native` | No | No | No | Opt-in only via `.with("engine.native")`; lifecycle/call glue (`load`, `unload`, `loaded`, `call`) for a mod's own already-approved native part (never grants native execution without content-bound approval) |
 | `engine.particles2d`, `engine.text2d` | No | No | No | Opt-in via `.with(...)`; 2D particles and in-world text |
 | `engine.shader`, `buke` | Exempt | Exempt | Exempt | Always importable; shader execution checks `shader.*` at runtime |
 | `shader.vertex` | No | Yes | Yes | Vertex shader stage |

@@ -77,10 +77,11 @@ pub mod mods {
     #[cfg(not(target_family = "wasm"))]
     pub use crate::engine::scripting::DirSource;
     pub use crate::engine::scripting::{
-        ApprovalPolicy, ApprovedDependency, AssetHandler, BoundConsent, CapabilityInfo, ConsentDecision, ConsentError, DefaultPolicy,
-        Grant, LoadError, LoadInput, LoadReport, Loaded, MAX_CONSENT_BYTES, ModBody, ModComponent, ModError, ModItem, ModOptions,
-        ModOverride, ModPolicy, ModRequest, ModSource, NATIVE_PERMISSION, NativeMode, PackageInfo, Preset, PresetPolicy, Reloaded,
-        RiskLevel, SpawnedBy, UnloadReport, approve_mod, capability_catalog, capability_info, load_approved_mod,
+        ApprovalPolicy, ApprovedDependency, ApprovedLibrarySource, ApprovedProviderRequest, AssetHandler, BoundConsent, CapabilityInfo,
+        ConsentDecision, ConsentError, DefaultPolicy, ExternalProvider, ExternalProviderFactory, Grant, LoadError, LoadInput, LoadReport,
+        Loaded, MAX_CONSENT_BYTES, ModBody, ModComponent, ModError, ModItem, ModOptions, ModOverride, ModPolicy, ModRequest, ModSource,
+        NATIVE_PERMISSION, NativeMode, PackageInfo, Preset, PresetPolicy, ProviderError, ProviderStats, Reloaded, RiskLevel, SpawnedBy,
+        UnloadReport, approve_mod, capability_catalog, capability_info, load_approved_mod,
     };
 }
 

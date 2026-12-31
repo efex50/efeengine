@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::admission::{PeerAuthenticator, PeerIdentity};
 use super::{Channel, Framing, PeerId, Transport, TransportError, TransportEvent};
 
 /// Default maximum events drained from one listener per [`Transport::begin_tick`] turn. It only stops
@@ -33,6 +34,7 @@ pub struct TransportMux {
     listeners: Vec<Box<dyn Transport>>,
     to_local: BTreeMap<PeerId, LocalRoute>,
     to_global: BTreeMap<(ListenerId, PeerId), (PeerId, u64)>,
+    identities: BTreeMap<PeerId, PeerIdentity>,
     pending: VecDeque<TransportEvent>,
     next_peer: u64,
     next_generation: u64,
@@ -55,6 +57,7 @@ impl TransportMux {
             listeners: Vec::new(),
             to_local: BTreeMap::new(),
             to_global: BTreeMap::new(),
+            identities: BTreeMap::new(),
             pending: VecDeque::new(),
             next_peer: 1,
             next_generation: 1,
@@ -100,11 +103,16 @@ impl TransportMux {
         match event {
             TransportEvent::Connected(local) => {
                 let (global, generation) = self.alloc_peer()?;
+                let identity = self.listeners[listener.0].peer_identity(local);
                 let previous = self.to_global.insert((listener, local), (global, generation));
                 self.to_local.insert(global, LocalRoute { listener, local, generation });
+                if let Some(identity) = identity {
+                    self.identities.insert(global, identity);
+                }
                 if let Some((old_global, old_gen)) = previous {
                     if self.to_local.get(&old_global).is_some_and(|r| r.generation == old_gen) {
                         self.to_local.remove(&old_global);
+                        self.identities.remove(&old_global);
                     }
                     self.pending.push_back(TransportEvent::Connected(global));
                     return Ok(Some(TransportEvent::Disconnected(old_global)));
@@ -120,6 +128,7 @@ impl TransportMux {
                 };
                 if self.to_local.get(&global).is_some_and(|r| r.generation == generation) {
                     self.to_local.remove(&global);
+                    self.identities.remove(&global);
                 }
                 Ok(Some(TransportEvent::Disconnected(global)))
             }
@@ -128,9 +137,16 @@ impl TransportMux {
 
     fn remove_route(&mut self, peer: PeerId, route: LocalRoute) {
         self.to_local.remove(&peer);
+        self.identities.remove(&peer);
         if self.to_global.get(&(route.listener, route.local)).is_some_and(|&(_, g)| g == route.generation) {
             self.to_global.remove(&(route.listener, route.local));
         }
+    }
+}
+
+impl PeerAuthenticator for TransportMux {
+    fn identity(&self, peer: PeerId) -> Option<&PeerIdentity> {
+        self.identities.get(&peer)
     }
 }
 
@@ -232,6 +248,10 @@ impl Transport for TransportMux {
             }
         }
         first_err.map_or(Ok(()), Err)
+    }
+
+    fn peer_identity(&self, peer: PeerId) -> Option<PeerIdentity> {
+        self.identities.get(&peer).copied()
     }
 }
 

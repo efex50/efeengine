@@ -22,6 +22,9 @@ pub mod buke_rt;
 mod buke_tasks;
 mod cache;
 mod components;
+mod external_provider;
+#[cfg(test)]
+mod external_provider_tests;
 mod host;
 mod load;
 mod mods;
@@ -45,6 +48,10 @@ use hecs::World;
 
 pub use cache::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, STORE_PREFIX as CACHE_STORE_PREFIX, ScriptCache};
 pub use components::{ModComponent, component_name, parse_components};
+pub(crate) use external_provider::normalize_package_dir as normalize_package_dir_pub;
+pub use external_provider::{
+    ApprovedLibrarySource, ApprovedProviderRequest, ExternalProvider, ExternalProviderFactory, ProviderError, ProviderStats,
+};
 pub(crate) use host::ModuleSlot;
 pub use host::ScriptHost;
 #[cfg(not(target_family = "wasm"))]
@@ -136,6 +143,8 @@ pub struct Scripting {
     aot: Vec<&'static efevm_jit::AotModule>,
     history: VecDeque<LogLine>,
     pub(crate) policy: Box<dyn ModPolicy>,
+    pub(crate) external_factory: Option<Arc<dyn ExternalProviderFactory>>,
+    pub(crate) external_count: usize,
     pub(crate) warned: HashSet<String>,
     /// Qualified events scripts may not send (see [`set_host_only_event`](Self::set_host_only_event)).
     host_only_events: Arc<HashSet<String>>,
@@ -198,6 +207,8 @@ impl Scripting {
             aot: Vec::new(),
             history: VecDeque::new(),
             policy: Box::new(DefaultPolicy),
+            external_factory: None,
+            external_count: 0,
             warned: HashSet::new(),
             host_only_events: Arc::new(HashSet::new()),
             cache: ScriptCache::new(cache),
@@ -225,6 +236,37 @@ impl Scripting {
         self.backend = backend;
         self.jit_cfg = jit;
         self.reattach();
+    }
+
+    /// Install the external provider factory used to prepare approved format 3 native mods.
+    ///
+    /// Without a factory, approved format 3 packages are refused with `"this build has no native loader"`.
+    pub fn set_external_provider_factory(&mut self, factory: Box<dyn ExternalProviderFactory>) {
+        self.external_factory = Some(Arc::from(factory));
+    }
+
+    /// Returns whether an [`ExternalProviderFactory`] is installed.
+    pub fn has_external_provider_factory(&self) -> bool {
+        self.external_factory.is_some()
+    }
+
+    /// Returns execution and accounting statistics for loaded module `id`'s external native
+    /// provider, or `None` if it is not a native mod.
+    pub fn external_provider_stats(&self, id: ModuleId) -> Option<ProviderStats> {
+        self.modules.get(id.0 as usize).filter(|m| m.loaded).and_then(|m| m.external.as_ref()).map(|e| e.stats)
+    }
+
+    /// Returns whether loaded module `id` currently has a live external native provider instance.
+    pub fn external_provider_loaded(&self, id: ModuleId) -> bool {
+        self.modules.get(id.0 as usize).filter(|m| m.loaded).and_then(|m| m.external.as_ref()).is_some_and(|e| e.provider.is_some())
+    }
+
+    /// Refuses format 3 packages only when no external provider factory is installed.
+    pub(crate) fn refuse_format3_if_no_loader(&self, manifest: &efemod::Manifest, has_native_payload: bool) -> Result<(), ModError> {
+        if self.external_factory.is_none() {
+            packages::refuse_format3(manifest, has_native_payload)?;
+        }
+        Ok(())
     }
 
     /// The JIT settings in effect (the ones last given to [`Scripting::set_backend`]).

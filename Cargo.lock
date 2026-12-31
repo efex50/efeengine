@@ -3850,6 +3850,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "net_game_issuer"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "efeengine-multiplayer",
+ "efeengine-platform",
+ "serde",
+ "serde_json",
+ "tiny_http",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
