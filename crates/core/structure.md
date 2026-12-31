@@ -109,6 +109,7 @@ crates/core
 │       │   ├── packages.rs         `.efmod` package loading (`ModPolicy` with `drain_warnings`, `DefaultPolicy`, `LoadReport`, `Reloaded`, `UnloadReport`, `watch_package`, `rebuilt`; exact `engine.shader` exemption via `efemod::is_shader_ns`)
 │       │   ├── packages/assets.rs  `route_assets` (reserved names, `AssetHandler::check_package`, per-asset `check`), `commit_assets` (`commit_granted`), `release_assets`, `release_module`, `add_asset_handler`
 │       │   ├── packages/preset.rs  `PresetPolicy`, `Preset` (`Restricted`, `Visual`, `Trusted`; exhaustive `allows_shader`), `ModOverride`: one-line preset policies with `.game`/`.with`/`.without`/`.for_mod`, unknown-name checks, limit overrides, and refusal reporting
+│       │   ├── packages/systems_pack_tests.rs  unit tests verifying `build_folder` system-side parity across EFA/Wasm/Büke, stale cache behavior, and A4 refusal
 │       │   ├── provides.rs         section 13 provide trampolines, precomputed `ProvideMeta`, zero-alloc scalar fast path, pooled `ProvideScratch` and left-to-right 8-aligned copy ABI
 │       │   ├── system.rs           `script_system` (first in `Update`, `init`/`frame`/per-entity `entry`, cached parallel lanes, inline single-thread dispatch, `entry_targets` cache)
 │       │   ├── stamp.rs            what the native hot-reload watchers compare (mtime, length, digest of recent files)
