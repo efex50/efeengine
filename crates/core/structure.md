@@ -45,7 +45,7 @@ crates/core
 │       ├── config.rs     `EngineConfig`, `StartupConfig`, `Threads`, `GpuMode`, `GraphicsMode`, `GraphicsBackend`, `ScriptBackend`, `JitConfig`, `set_startup_config`, `startup_config`, Android `__start_from_android`
 │       ├── capture/      offscreen capture (native): `run`, `screenshot`, `CaptureConfig` (`EFE_CAPTURE*`), input `Script` (incl. relative `look`), video / WAV sinks, `AudioTap` (`docs/CAPTURE.md`)
 │       ├── error.rs      `EngineError` (`Window`, `Graphics`, `Config`, `ThreadPool`), `EngineResult`
-│       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), elapsed, frame counter, fixed-step accumulator & alpha
+│       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), `clear_delta`, elapsed, frame counter, fixed-step accumulator & alpha
 │       ├── resources.rs  `Resources` type map with per-resource change ticks (`Res`, `ResMut` stamps on `DerefMut`)
 │       ├── events.rs     double-buffered `Events<T>` (`send`, `extend_readable`, `update`) and type-erased `EventRegistry`
 │       ├── parallel.rs   `Executor` (pool-backed parallel batch runner), `Access`, `ParCtx` (checked queries, change ticks, `par_for_each`, `res_changed`, `game_input`), `ParCommands`
@@ -131,7 +131,7 @@ crates/core
 │       │   ├── web_impls.rs        DOM `KeyboardEvent` helpers, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`), `embedded`, `call_tolerated`
 │       │   ├── web_input.rs        shared wasm input queue (`Shared`), `Listener` guard, plain-data pointer/wheel/key/composition handlers
 │       │   ├── web_popup.rs        wasm `PopupManager` (`WebTarget::Popup` over `OffscreenCanvas` `postMessage`, activation retry, lifecycle polling, origin/source checks)
-│       │   └── web_popup_proto.rs  pure popup protocol, input-data conversions, origin validation, and activation state machine (unit-tested natively)
+│       │   └── web_popup_proto.rs  pure popup protocol, `canvas_resize_event`, input-data conversions, origin validation, and activation state machine (unit-tested natively)
 │       └── thread_pool.rs          sizing and event-worker adapter over `efeengine_platform::thread`
 └── tests
     ├── api_index.rs                registered host fns/types/events/mods appear in `ApiIndex`

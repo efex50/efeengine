@@ -18,7 +18,7 @@ use super::{
         locked_canvas_window,
     },
     web_popup::PopupManager,
-    web_popup_proto::{PointerPhase, physical_key},
+    web_popup_proto::{PointerPhase, canvas_resize_event, physical_key},
 };
 use crate::{
     debug_warn,
@@ -429,6 +429,9 @@ impl WebWindow {
             height = (w.fallback.1 as f64 * dpr).round() as u32;
         }
         if width == 0 || height == 0 {
+            if let Some((w, h)) = canvas_resize_event(&mut w.last_size, width, height) {
+                self.shared.push_to(id, now_ns(), InputEventKind::Window(WindowEvent::Resized { width: w, height: h }));
+            }
             return;
         }
         if canvas.width() != width {
@@ -437,9 +440,8 @@ impl WebWindow {
         if canvas.height() != height {
             canvas.set_height(height);
         }
-        if w.last_size != (width, height) {
-            w.last_size = (width, height);
-            self.shared.push_to(id, now_ns(), InputEventKind::Window(WindowEvent::Resized { width, height }));
+        if let Some((w, h)) = canvas_resize_event(&mut w.last_size, width, height) {
+            self.shared.push_to(id, now_ns(), InputEventKind::Window(WindowEvent::Resized { width: w, height: h }));
         }
     }
 

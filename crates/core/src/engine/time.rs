@@ -93,6 +93,13 @@ impl Time {
         }
     }
 
+    /// Clear the current frame delta to 0 without changing `elapsed`, `frame`, `accumulator` or
+    /// `last_now`. Used on the frame returning from a pause so systems see delta 0 instead of a
+    /// stale pre-pause delta.
+    pub(crate) fn clear_delta(&mut self) {
+        self.delta = 0.0;
+    }
+
     /// Start a new frame at time `now_secs` (any monotonic origin). First call: delta 0.
     ///
     /// A `now` earlier than the previous one (clock reset) counts as delta 0. Clamps the delta,
@@ -302,5 +309,29 @@ mod tests {
         let s2 = time.advance(f64::INFINITY);
         assert_eq!(s2, 0);
         assert_eq!(time.delta_f64(), 0.0);
+    }
+
+    #[test]
+    fn test_clear_delta_keeps_clock_state() {
+        let mut time = Time::new(1.0 / 60.0);
+        time.advance(0.0);
+        time.advance(0.1);
+        let elapsed = time.elapsed();
+        let frame = time.frame();
+        let alpha = time.alpha();
+        assert!(time.delta_f64() > 0.0);
+
+        time.clear_delta();
+        assert_eq!(time.delta_f64(), 0.0);
+        assert_eq!(time.delta(), 0.0);
+        assert_eq!(time.elapsed(), elapsed);
+        assert_eq!(time.frame(), frame);
+        assert_eq!(time.alpha(), alpha);
+
+        // Next advance still measures from the previous timestamp.
+        time.track(5.0);
+        let steps = time.advance(5.0 + 1.0 / 60.0);
+        assert_eq!(steps, 1);
+        assert!((time.delta_f64() - 1.0 / 60.0).abs() < 1e-9);
     }
 }

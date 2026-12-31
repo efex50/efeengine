@@ -42,7 +42,8 @@ impl Engine {
     }
 
     /// Engine-side handling of control messages (by reference; the message stays readable).
-    pub(super) fn handle_message(&mut self, msg: &Message) {
+    /// Returns `true` when `Message::Stop` paused a running engine.
+    pub(super) fn handle_message(&mut self, msg: &Message) -> bool {
         match msg {
             #[cfg(target_family = "wasm")]
             Message::SetCanvasId(s) => {
@@ -55,6 +56,7 @@ impl Engine {
             Message::Stop => {
                 if self.lifecycle == Lifecycle::Running {
                     self.lifecycle = Lifecycle::Paused;
+                    return true;
                 }
             }
             Message::Start => {
@@ -80,21 +82,25 @@ impl Engine {
                 self.logger.log(log_msg);
             }
         }
+        false
     }
 
     /// Drain this engine's queue (and the global one when not headless), handle the
     /// control messages and make all of them readable this frame as `Events<Message>`.
-    pub(super) fn drain_messages(&mut self) {
+    /// Returns `true` if `Message::Stop` paused a running engine during this drain.
+    pub(super) fn drain_messages(&mut self) -> bool {
         let mut msgs: Vec<Message> = self.msg_rx.drain().collect();
         if !self.config.headless {
             msgs.extend(recv_messages());
         }
+        let mut saw_pause = false;
         for m in &msgs {
-            self.handle_message(m);
+            saw_pause |= self.handle_message(m);
         }
         if !msgs.is_empty() {
             self.events.get_mut::<Message>().extend_readable(msgs);
         }
+        saw_pause
     }
 
     /// Apply what systems queued: world changes (in order), then control requests.

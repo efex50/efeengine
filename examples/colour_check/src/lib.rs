@@ -2,13 +2,21 @@
 //! (the same canvas content natively and on the web). `tests/pixels.rs` reads them on Vulkan and
 //! GL, `tests/web/run.mjs` in Chromium and Firefox.
 //!
-//! The grid is 4x3 cells of 40 px, centred: sprites, `Draw2D`, UI. Half-transparent cells have
-//! black behind them; the last sprite cell shows the clear colour.
+//! With `?scene=xplat` (web) or `COLOUR_CHECK_SCENE=xplat` (native), sets up the deterministic 2D
+//! cross-platform scene (`xplat.rs`), tested by `tests/xplat.rs` and `tests/web/xplat.mjs`.
+//!
+//! The default grid is 4x3 cells of 40 px, centred: sprites, `Draw2D`, UI. Half-transparent cells
+//! have black behind them; the last sprite cell shows the clear colour.
+
+pub mod controls;
+pub mod xplat;
 
 use efeengine_core::prelude::*;
 use efeengine_core::render::{Draw2DOverlay, Image, Overlay2D, Rect};
 use efeengine_ui::fallback::FallbackBackend;
 use efeengine_ui::*;
+
+use controls::{Controls, Scene};
 
 const CELL: f32 = 40.0;
 
@@ -23,8 +31,20 @@ impl Draw2DOverlay for Shapes {
     }
 }
 
-/// Adds the camera, the sprites, the `Draw2D` shapes and the UI.
+/// Sets up the scene selected by host switches (`COLOUR_CHECK_*` env vars or URL query params).
 pub fn setup(engine: &mut Engine) -> Result<(), String> {
+    setup_with(engine, &Controls::from_host())
+}
+
+/// Sets up either the default grey-cell scene or the cross-platform 2D scene.
+pub fn setup_with(engine: &mut Engine, controls: &Controls) -> Result<(), String> {
+    if controls.scene == Scene::Xplat {
+        return xplat::setup(engine, controls);
+    }
+    setup_colours(engine)
+}
+
+fn setup_colours(engine: &mut Engine) -> Result<(), String> {
     engine.world_mut().spawn((Transform::default(), Camera { clear_color: [0.18, 0.18, 0.18, 1.0], ..Camera::new_2d() }));
     let mut solid = |p: [u8; 4]| engine.textures_mut().add(Image::new(1, 1, p.to_vec()).expect("1x1 image"));
     let (white, grey, black) = (solid([255; 4]), solid([128, 128, 128, 255]), solid([0, 0, 0, 255]));
