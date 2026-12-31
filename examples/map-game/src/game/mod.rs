@@ -28,6 +28,7 @@ use crate::world::DEFAULT_MAP_ID;
 pub use save_io::{AUTO_SAVE_SLOT, QUICK_SAVE_SLOT};
 
 const TOAST_SECONDS: f32 = 3.0;
+const AUTOSAVE_SIGN_SECONDS: f32 = 2.6;
 pub(super) const WHEEL_ZOOM_STEP: f32 = 1.15;
 const MAX_DAYS_PER_FRAME: u32 = 2;
 
@@ -60,11 +61,13 @@ pub struct MapGame {
     pub move_mode: bool,
     pub move_ratio_pct: u8,
     pub in_start_screen: bool,
+    pub show_help: bool,
     pub paused: bool,
     pub speed: u8,
     pub debug_cheats: bool,
     pub(super) has_unpaused: bool,
     pub(super) day_accum: f32,
+    pub(super) autosave_sign_left: f32,
     pub(super) map_id: String,
     pub(super) map_display_name: String,
     pub(super) default_player_code: String,
@@ -76,7 +79,7 @@ pub struct MapGame {
     pub(super) phone_ui: bool,
     pub(super) last_panel_w: f32,
     pub(super) toast: Option<(String, f32)>,
-    pub(super) notifications: Vec<(String, f32)>,
+    pub(super) notifications: Vec<hud::ActiveNotification>,
     pub(super) action_error: Option<String>,
     pub(super) labels: Vec<CountryLabel>,
     pub(super) label_entities: Vec<(Entity, Entity)>,
@@ -118,11 +121,13 @@ impl MapGame {
             move_mode: false,
             move_ratio_pct: 100,
             in_start_screen: cfg.start_on_menu,
+            show_help: false,
             paused: true,
             speed: 1,
             debug_cheats: false,
             has_unpaused: false,
             day_accum: 0.0,
+            autosave_sign_left: 0.0,
             map_id: cfg.map_id.to_string(),
             map_display_name: cfg.map_name.to_string(),
             default_player_code: cfg.player_code.to_string(),
@@ -200,6 +205,15 @@ impl MapGame {
         self.hud_dirty = true;
     }
 
+    pub(super) fn focus_player_country(&mut self) {
+        let player = self.sim.player();
+        let map = self.sim.world().map();
+        let owners = self.sim.world().owners();
+        if let Some(bounds) = crate::labels::main_component_bounds(map, owners, player) {
+            self.camera.frame_bounds(bounds, 1.6);
+        }
+    }
+
     pub(super) fn refresh_continue_info(&mut self, resources: &Resources) {
         self.continue_info = save_io::probe_continue_save(resources, self.sim.world().map(), &self.map_id, self.lang);
         self.has_save = self.continue_info.is_some();
@@ -212,9 +226,11 @@ impl MapGame {
         let seed = self.sim.seed().wrapping_add(1);
         self.sim = SimState::with_geo(map, geo, &self.map_id, &self.default_player_code, diff, seed);
         self.in_start_screen = true;
+        self.show_help = false;
         self.paused = true;
         self.has_unpaused = false;
         self.day_accum = 0.0;
+        self.autosave_sign_left = 0.0;
         self.move_mode = false;
         self.notifications.clear();
         self.action_error = None;
@@ -403,6 +419,8 @@ fn setup_mode(engine: &mut Engine, map: Arc<MapData>, start_on_menu: bool, initi
         views.set_enabled(ui::PANEL, false);
         views.set_enabled(ui::OUTCOME, false);
         views.set_enabled(ui::NOTIFICATIONS, false);
+        views.set_enabled(ui::AUTOSAVE_SIGN, false);
+        views.set_enabled(ui::HELP, false);
         views.set_enabled(ui::TOAST, game.toast.is_some());
     }
     engine.insert_resource(game);
@@ -471,6 +489,13 @@ fn game_system(cx: &mut Ctx<'_>) {
             game.hud_dirty = true;
         }
     }
+    if game.autosave_sign_left > 0.0 {
+        game.autosave_sign_left -= dt;
+        if game.autosave_sign_left <= 0.0 {
+            game.autosave_sign_left = 0.0;
+            game.hud_dirty = true;
+        }
+    }
     game.tick_notifications(dt);
 
     if game.in_start_screen && game.continue_info.is_none() {
@@ -500,7 +525,8 @@ fn game_system(cx: &mut Ctx<'_>) {
             game.day_accum = game.day_accum.min(interval);
         }
         if should_autosave && save_io::save_to_slot(cx.resources, &mut game, AUTO_SAVE_SLOT, true) {
-            game.push_notification(game.lang.msg_autosaved().to_string());
+            game.autosave_sign_left = AUTOSAVE_SIGN_SECONDS;
+            game.hud_dirty = true;
         }
     }
 
@@ -519,6 +545,8 @@ fn game_system(cx: &mut Ctx<'_>) {
         let show_panel = !hud.in_start_screen && hud.selected.is_some();
         let show_outcome = hud.outcome.is_some();
         let show_notifs = !hud.in_start_screen && !hud.notifications.is_empty();
+        let show_autosave = hud.show_autosave_sign;
+        let show_help = hud.show_help;
         let show_toast = hud.toast.is_some();
         game.hud_dirty = false;
         if let Some(state) = cx.resources.get_mut::<HudState>() {
@@ -530,6 +558,8 @@ fn game_system(cx: &mut Ctx<'_>) {
             views.set_enabled(ui::PANEL, show_panel);
             views.set_enabled(ui::OUTCOME, show_outcome);
             views.set_enabled(ui::NOTIFICATIONS, show_notifs);
+            views.set_enabled(ui::AUTOSAVE_SIGN, show_autosave);
+            views.set_enabled(ui::HELP, show_help);
             views.set_enabled(ui::TOAST, show_toast);
         }
     }

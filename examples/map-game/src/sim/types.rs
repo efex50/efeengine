@@ -33,7 +33,7 @@ impl Difficulty {
     /// Small AI income multiplier (percent).
     pub fn ai_income_pct(self) -> u64 {
         match self {
-            Self::Easy => 90,
+            Self::Easy => 80,
             Self::Normal => 100,
             Self::Hard => 110,
         }
@@ -42,7 +42,7 @@ impl Difficulty {
     /// Small AI combat strength multiplier (percent).
     pub fn ai_combat_pct(self) -> u64 {
         match self {
-            Self::Easy => 95,
+            Self::Easy => 90,
             Self::Normal => 100,
             Self::Hard => 105,
         }
@@ -51,7 +51,7 @@ impl Difficulty {
     /// Minimum strength ratio (`my * 100 / enemy`) for AI frontline attacks.
     pub fn ai_attack_ratio_pct(self) -> u64 {
         match self {
-            Self::Easy => 155,
+            Self::Easy => 160,
             Self::Normal => 135,
             Self::Hard => 122,
         }
@@ -60,9 +60,25 @@ impl Difficulty {
     /// Multiplier on AI war declaration probability (percent).
     pub fn ai_war_chance_mult_pct(self) -> u32 {
         match self {
-            Self::Easy => 65,
+            Self::Easy => 55,
             Self::Normal => 100,
             Self::Hard => 125,
+        }
+    }
+
+    /// Extra percent multiplier on required strength ratio when AI considers attacking the player.
+    pub fn ai_player_war_extra_ratio(self) -> u64 {
+        match self {
+            Self::Easy => 100,
+            Self::Normal | Self::Hard => 0,
+        }
+    }
+
+    /// Percent chance an AI candidate targeting the human player is allowed through.
+    pub fn ai_player_war_chance_pct(self) -> u32 {
+        match self {
+            Self::Easy => 10,
+            Self::Normal | Self::Hard => 100,
         }
     }
 

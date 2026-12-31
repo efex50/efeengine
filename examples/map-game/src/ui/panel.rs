@@ -178,30 +178,57 @@ pub(super) fn province_panel_view(hud: &HudState) -> El<UiMsg> {
                 );
         }
 
+        if dip.border_recruit_provinces > 0 {
+            dip_col = dip_col.child(
+                button(lang.recruit_on_border(&dip.country_name, dip.border_recruit_provinces))
+                    .key("recruit_border")
+                    .width(Size::Fill)
+                    .height(Size::Px(36.0))
+                    .enabled(dip.max_recruit_for_player >= 1)
+                    .on_click(UiMsg::RecruitAlongBorder),
+            );
+        }
+
         if dip.at_war {
+            let white_color = if dip.accepts_white_peace { Color::hex(0x4ade80) } else { Color::hex(0xf87171) };
+            let annex_color = if dip.occupied_by_player == 0 {
+                Color::rgba(0.68, 0.74, 0.82, 0.72)
+            } else if dip.accepts_annex_peace {
+                Color::hex(0x4ade80)
+            } else {
+                Color::hex(0xf87171)
+            };
             dip_col = dip_col
                 .child(
                     text(lang.war_score_label(dip.war_score)).key("war_score").bold(true).font_size(13.0).text_color(Color::hex(0xfca5a5)),
                 )
                 .child(
-                    row![
-                        button(format!("{} ({})", lang.white_peace(), lang.will_accept(dip.accepts_white_peace)))
-                            .key("white_peace")
-                            .width(Size::Portion(1))
-                            .height(Size::Px(40.0))
-                            .on_click(UiMsg::WhitePeace),
-                        button(format!(
-                            "{} ({})",
-                            lang.annex_occupied_peace(dip.occupied_by_player),
-                            lang.will_accept(dip.accepts_annex_peace)
-                        ))
-                        .key("annex_peace")
-                        .width(Size::Portion(1))
-                        .height(Size::Px(40.0))
-                        .enabled(dip.occupied_by_player > 0)
-                        .on_click(UiMsg::AnnexPeace),
+                    button(lang.attack_along_front(dip.front_attack_ready))
+                        .key("attack_front")
+                        .width(Size::Fill)
+                        .height(Size::Px(36.0))
+                        .enabled(dip.front_attack_ready > 0)
+                        .on_click(UiMsg::AttackAlongFront),
+                )
+                .child(
+                    column![
+                        button(lang.white_peace()).key("white_peace").width(Size::Fill).height(Size::Px(36.0)).on_click(UiMsg::WhitePeace),
+                        text(lang.will_accept(dip.accepts_white_peace)).key("white_peace_status").font_size(11.0).text_color(white_color),
                     ]
-                    .gap(6.0)
+                    .gap(2.0)
+                    .width(Size::Fill),
+                )
+                .child(
+                    column![
+                        button(lang.annex_occupied_peace(dip.occupied_by_player))
+                            .key("annex_peace")
+                            .width(Size::Fill)
+                            .height(Size::Px(36.0))
+                            .enabled(dip.occupied_by_player > 0)
+                            .on_click(UiMsg::AnnexPeace),
+                        text(lang.will_accept(dip.accepts_annex_peace)).key("annex_peace_status").font_size(11.0).text_color(annex_color),
+                    ]
+                    .gap(2.0)
                     .width(Size::Fill),
                 );
         } else {

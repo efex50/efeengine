@@ -5,10 +5,14 @@
 
 pub mod ai;
 pub mod army;
+pub mod auto_defense;
 pub mod combat;
+mod commands;
 pub mod diplomacy;
 pub mod economy;
 pub mod geo;
+#[cfg(test)]
+mod polish_tests;
 pub mod rng;
 pub mod save;
 #[cfg(test)]
@@ -21,9 +25,11 @@ use crate::map::MapData;
 use crate::view::{MapView, NO_COUNTRY};
 use crate::world::WorldState;
 
-pub use ai::Personality;
+pub use ai::{AI_OPENING_QUIET_DAYS, Personality};
 pub use army::ArmyMove;
+pub use auto_defense::{AUTO_DEFENSE_HOLD_DAYS, AUTO_DEFENSE_INTERVAL_DAYS, DEFAULT_AUTO_DEFENSE_RESERVE_PCT};
 pub use combat::{Battle, BattleOutcome};
+pub use commands::FRONT_ATTACK_RATIO_PCT;
 pub use diplomacy::{Diplomacy, PeaceKind, TRUCE_DAYS, WarState};
 pub use economy::{
     CountryEconomy, DailyRates, MANPOWER_SCALE, MONEY_SCALE, RECRUIT_MANPOWER_COST, RECRUIT_MANPOWER_COST_UNITS, RECRUIT_MONEY_COST,
@@ -51,6 +57,9 @@ pub struct SimState {
     observer: bool,
     outcome: GameOutcome,
     victory_dismissed: bool,
+    auto_defense: bool,
+    auto_defense_reserve_pct: u8,
+    player_hold_until: Vec<u32>,
     troops: Vec<u32>,
     integration: Vec<u8>,
     econ: Vec<CountryEconomy>,
@@ -106,6 +115,9 @@ impl SimState {
             observer: false,
             outcome: GameOutcome::Playing,
             victory_dismissed: false,
+            auto_defense: true,
+            auto_defense_reserve_pct: DEFAULT_AUTO_DEFENSE_RESERVE_PCT,
+            player_hold_until: vec![0; np],
             troops,
             integration,
             econ,
@@ -124,6 +136,41 @@ impl SimState {
     /// Enables or disables observer mode (when `true`, AI also plays the player country).
     pub fn set_observer(&mut self, observer: bool) {
         self.observer = observer;
+    }
+
+    pub fn observer(&self) -> bool {
+        self.observer
+    }
+
+    /// Whether automatic defence is enabled for the player country (on by default).
+    pub fn auto_defense(&self) -> bool {
+        self.auto_defense
+    }
+
+    /// Enables or disables automatic defence for the player country.
+    pub fn set_auto_defense(&mut self, enabled: bool) {
+        self.auto_defense = enabled;
+    }
+
+    /// Percentage of the player treasury kept in reserve by automatic defence (`0..=90`).
+    pub fn auto_defense_reserve_pct(&self) -> u8 {
+        self.auto_defense_reserve_pct
+    }
+
+    /// Sets the treasury reserve percentage for automatic defence (clamped to `0..=90`).
+    pub fn set_auto_defense_reserve_pct(&mut self, pct: u8) {
+        self.auto_defense_reserve_pct = pct.min(90);
+    }
+
+    /// Exclusive day until which automatic defence will avoid moving troops in `province`.
+    pub fn player_hold_until(&self, province: u16) -> u32 {
+        self.player_hold_until.get(province as usize).copied().unwrap_or(0)
+    }
+
+    pub(super) fn mark_player_hold(&mut self, province: u16, until_day: u32) {
+        if let Some(slot) = self.player_hold_until.get_mut(province as usize) {
+            *slot = (*slot).max(until_day);
+        }
     }
 
     pub fn world(&self) -> &WorldState {
@@ -170,6 +217,7 @@ impl SimState {
     /// Selects the player country (used on the start screen before unpausing).
     pub fn set_player(&mut self, country: u16) -> Result<(), SimError> {
         self.world.set_player(country).map_err(|_| SimError::InvalidCountry(country))?;
+        self.player_hold_until.fill(0);
         self.recompute_outcome();
         self.refresh_rates();
         Ok(())
@@ -353,323 +401,6 @@ impl SimState {
             economy::compute_all_rates(&self.world, &self.geo, &self.integration, &self.troops, &moving, self.player(), self.difficulty);
     }
 
-    /// Executes one validated command (identical rules for player and AI).
-    pub fn apply_command(&mut self, cmd: SimCommand) -> Result<Vec<SimEvent>, SimError> {
-        let mut events = Vec::new();
-        let nc = self.world.map().countries.len();
-        let np = self.world.map().provinces.len();
-
-        match cmd {
-            SimCommand::Recruit { country, province, amount } => {
-                if country as usize >= nc {
-                    return Err(SimError::InvalidCountry(country));
-                }
-                if province as usize >= np {
-                    return Err(SimError::InvalidProvince(province));
-                }
-                if amount == 0 {
-                    return Err(SimError::ZeroAmount);
-                }
-                if self.world.owner(province) != Some(country) || self.world.occupier(province).is_some() {
-                    return Err(SimError::NotOwnerOrOccupied);
-                }
-                let ce = &mut self.econ[country as usize];
-                let m_cost = u64::from(amount).saturating_mul(RECRUIT_MONEY_COST);
-                let p_cost = u64::from(amount).saturating_mul(RECRUIT_MANPOWER_COST);
-                if ce.money < m_cost {
-                    return Err(SimError::InsufficientFunds);
-                }
-                if ce.manpower < p_cost {
-                    return Err(SimError::InsufficientManpower);
-                }
-                ce.money -= m_cost;
-                ce.manpower -= p_cost;
-                self.troops[province as usize] = self.troops[province as usize].saturating_add(amount);
-            }
-            SimCommand::Move { country, from, to, amount } => {
-                if country as usize >= nc {
-                    return Err(SimError::InvalidCountry(country));
-                }
-                if from as usize >= np {
-                    return Err(SimError::InvalidProvince(from));
-                }
-                if to as usize >= np {
-                    return Err(SimError::InvalidProvince(to));
-                }
-                if amount == 0 {
-                    return Err(SimError::ZeroAmount);
-                }
-                if self.world.controller(from) != Some(country) {
-                    return Err(SimError::NotController);
-                }
-                let have = self.troops[from as usize];
-                if have < amount {
-                    return Err(SimError::InsufficientTroops { have, need: amount });
-                }
-                let Some((days, is_sea)) = self.geo.edge(from, to) else {
-                    return Err(SimError::NotAdjacent);
-                };
-                let Some(dest_ctrl) = self.world.controller(to) else {
-                    return Err(SimError::InvalidProvince(to));
-                };
-                if dest_ctrl != country && !self.diplomacy.is_at_war(country, dest_ctrl) {
-                    return Err(SimError::NotAtWar);
-                }
-                self.troops[from as usize] -= amount;
-                let id = self.next_move_id;
-                self.next_move_id = self.next_move_id.saturating_add(1);
-                self.moves.push(ArmyMove { id, country, from, to, troops: amount, days_left: days, total_days: days, is_sea });
-            }
-            SimCommand::DeclareWar { by, target } => {
-                if by as usize >= nc {
-                    return Err(SimError::InvalidCountry(by));
-                }
-                if target as usize >= nc {
-                    return Err(SimError::InvalidCountry(target));
-                }
-                if by == target {
-                    return Err(SimError::SameCountry);
-                }
-                if self.rates[by as usize].owned_provinces == 0 {
-                    return Err(SimError::CountryDead(by));
-                }
-                if self.rates[target as usize].owned_provinces == 0 {
-                    return Err(SimError::CountryDead(target));
-                }
-                if self.diplomacy.is_at_war(by, target) {
-                    return Err(SimError::AlreadyAtWar);
-                }
-                if self.diplomacy.is_allied(by, target) {
-                    return Err(SimError::Allied);
-                }
-                if let Some(until_day) = self.diplomacy.truce_until(by, target, self.day) {
-                    return Err(SimError::TruceActive { until_day });
-                }
-                self.start_war(by, target, false, &mut events);
-                // Defensive allies / coalition members join the defender if eligible.
-                let allies = self.diplomacy.allies_of(target);
-                for ally in allies {
-                    if ally == by
-                        || self.rates[ally as usize].owned_provinces == 0
-                        || self.diplomacy.is_at_war(by, ally)
-                        || self.diplomacy.truce_until(by, ally, self.day).is_some()
-                    {
-                        continue;
-                    }
-                    self.start_war(ally, by, true, &mut events);
-                }
-            }
-            SimCommand::OfferPeace { by, target, kind } => {
-                if by as usize >= nc {
-                    return Err(SimError::InvalidCountry(by));
-                }
-                if target as usize >= nc {
-                    return Err(SimError::InvalidCountry(target));
-                }
-                if !self.diplomacy.is_at_war(by, target) {
-                    return Err(SimError::NotAtWar);
-                }
-                if kind == PeaceKind::AnnexOccupied && self.world.occupied_of_by(target, by) == 0 {
-                    return Err(SimError::NothingToAnnex);
-                }
-                // AI targets evaluate acceptance transparently; human player targets receive an offer
-                // they must explicitly accept (never auto-signed against the player's will).
-                let armies = self.army_totals();
-                if target == self.player() && !self.observer {
-                    self.pending_peace.retain(|&(c, _, _)| c != by);
-                    self.pending_peace.push((by, kind, self.day.saturating_add(30)));
-                    events.push(SimEvent::PeaceOffered { by, target, kind });
-                    return Ok(events);
-                }
-                if !self.would_accept_peace(by, target, kind, &armies) {
-                    return Err(SimError::PeaceRefused);
-                }
-                self.pending_peace.retain(|&(c, _, _)| c != target);
-                self.execute_peace(by, target, kind, &mut events);
-            }
-        }
-        Ok(events)
-    }
-
-    fn start_war(&mut self, attacker: u16, defender: u16, via_alliance: bool, events: &mut Vec<SimEvent>) {
-        let key = diplomacy::pair_key(attacker, defender);
-        self.diplomacy.wars.insert(
-            key,
-            WarState { attacker, defender, start_day: self.day, casualties_lo: 0, casualties_hi: 0, battles_won_lo: 0, battles_won_hi: 0 },
-        );
-        self.diplomacy.adjust_relation(attacker, defender, -50);
-        if !via_alliance {
-            let ae = &mut self.diplomacy.aggressiveness[attacker as usize];
-            *ae = ae.saturating_add(diplomacy::DECLARE_WAR_AE).min(200);
-        }
-        events.push(SimEvent::WarDeclared { attacker, defender, via_alliance });
-    }
-
-    fn execute_peace(&mut self, by: u16, target: u16, kind: PeaceKind, events: &mut Vec<SimEvent>) {
-        let mut annexed = 0u16;
-        match kind {
-            PeaceKind::WhitePeace => {
-                // Return all mutual occupations to their owners.
-                let np = self.world.map().provinces.len();
-                for i in 0..np {
-                    let p = i as u16;
-                    let own = self.world.owners()[i];
-                    let occ = self.world.occupiers()[i];
-                    if (own == by && occ == target) || (own == target && occ == by) {
-                        let stranded = self.troops[i];
-                        self.troops[i] = 0;
-                        let _ = self.world.liberate(p, own);
-                        army::return_or_refund(
-                            &self.world,
-                            &self.geo,
-                            &mut self.troops,
-                            &mut self.econ[occ as usize].manpower,
-                            occ,
-                            p,
-                            stranded,
-                        );
-                    }
-                }
-            }
-            PeaceKind::AnnexOccupied => {
-                if let Ok(list) = self.world.annex_country(target, by) {
-                    annexed = list.len() as u16;
-                    for &p in &list {
-                        self.integration[p as usize] = economy::ANNEX_INTEGRATION_START;
-                    }
-                    let ae = &mut self.diplomacy.aggressiveness[by as usize];
-                    let gain = annexed.saturating_mul(diplomacy::ANNEX_AE_PER_PROVINCE);
-                    *ae = ae.saturating_add(gain).min(200);
-                }
-                // Liberate any reverse occupation of `by` held by `target`.
-                let np = self.world.map().provinces.len();
-                for i in 0..np {
-                    let p = i as u16;
-                    if self.world.owners()[i] == by && self.world.occupiers()[i] == target {
-                        let stranded = self.troops[i];
-                        self.troops[i] = 0;
-                        let _ = self.world.liberate(p, by);
-                        army::return_or_refund(
-                            &self.world,
-                            &self.geo,
-                            &mut self.troops,
-                            &mut self.econ[target as usize].manpower,
-                            target,
-                            p,
-                            stranded,
-                        );
-                    }
-                }
-            }
-        }
-
-        let key = diplomacy::pair_key(by, target);
-        self.diplomacy.wars.remove(&key);
-        self.diplomacy.truces.insert(key, self.day.saturating_add(TRUCE_DAYS));
-        self.diplomacy.last_war_end_day[by as usize] = Some(self.day);
-        self.diplomacy.last_war_end_day[target as usize] = Some(self.day);
-
-        // Cancel in-flight attacks and active battles between the two now-peaceful countries.
-        let mut kept_moves = Vec::with_capacity(self.moves.len());
-        for m in std::mem::take(&mut self.moves) {
-            let involves_pair = (m.country == by && self.world.controller(m.to) == Some(target))
-                || (m.country == target && self.world.controller(m.to) == Some(by));
-            if involves_pair {
-                army::return_or_refund(
-                    &self.world,
-                    &self.geo,
-                    &mut self.troops,
-                    &mut self.econ[m.country as usize].manpower,
-                    m.country,
-                    m.from,
-                    m.troops,
-                );
-            } else {
-                kept_moves.push(m);
-            }
-        }
-        self.moves = kept_moves;
-
-        let mut kept_battles = Vec::with_capacity(self.battles.len());
-        for b in std::mem::take(&mut self.battles) {
-            if (b.attacker == by && b.defender == target) || (b.attacker == target && b.defender == by) {
-                army::return_or_refund(
-                    &self.world,
-                    &self.geo,
-                    &mut self.troops,
-                    &mut self.econ[b.attacker as usize].manpower,
-                    b.attacker,
-                    b.province,
-                    b.attackers,
-                );
-            } else {
-                kept_battles.push(b);
-            }
-        }
-        self.battles = kept_battles;
-
-        events.push(SimEvent::PeaceSigned { by, target, kind, annexed });
-        self.refresh_rates();
-        self.recompute_outcome();
-    }
-
-    fn check_capitulations(&mut self, candidates: &[u16], events: &mut Vec<SimEvent>) {
-        let mut unique: Vec<u16> = candidates.to_vec();
-        unique.sort_unstable();
-        unique.dedup();
-        for c in unique {
-            if !self.diplomacy.country_all_occupied(&self.world, c) {
-                continue;
-            }
-            let np = self.world.map().provinces.len();
-            let mut annexed_any = false;
-            for i in 0..np {
-                if self.world.owners()[i] == c {
-                    let occ = self.world.occupiers()[i];
-                    if occ != NO_COUNTRY && self.world.annex(i as u16, occ).is_ok() {
-                        self.integration[i] = economy::ANNEX_INTEGRATION_START;
-                        let ae = &mut self.diplomacy.aggressiveness[occ as usize];
-                        *ae = ae.saturating_add(diplomacy::ANNEX_AE_PER_PROVINCE).min(200);
-                        annexed_any = true;
-                    }
-                }
-            }
-            if annexed_any {
-                // Liberate any foreign provinces still occupied by the capitulated country so no
-                // ghost occupations remain after it ceases to exist.
-                for i in 0..np {
-                    if self.world.occupiers()[i] == c {
-                        let owner = self.world.owners()[i];
-                        self.troops[i] = 0;
-                        let _ = self.world.liberate(i as u16, owner);
-                    }
-                }
-                self.diplomacy.purge_dead_country(c, self.day);
-                self.moves.retain(|m| m.country != c);
-                self.battles.retain(|b| b.attacker != c && b.defender != c);
-                self.pending_peace.retain(|&(pc, _, _)| pc != c);
-                self.econ[c as usize] = CountryEconomy::default();
-                events.push(SimEvent::CountryCapitulated { country: c });
-            }
-        }
-        self.refresh_rates();
-        self.recompute_outcome();
-    }
-
-    fn recompute_outcome(&mut self) -> Option<GameOutcome> {
-        let player = self.player();
-        let prev = self.outcome;
-        let next = if self.world.owners().iter().all(|&o| o != player) {
-            GameOutcome::Defeat
-        } else if !self.victory_dismissed && self.country_value_share_pct(player) >= VICTORY_SHARE_PCT {
-            GameOutcome::Victory
-        } else {
-            GameOutcome::Playing
-        };
-        self.outcome = next;
-        (next != prev).then_some(next)
-    }
-
     /// Advances the simulation by exactly one deterministic day tick.
     pub fn step_day(&mut self) -> Vec<SimEvent> {
         let prev_date = self.date();
@@ -680,7 +411,7 @@ impl SimState {
         // 1. Economy tick (income, upkeep, integration, bankruptcy attrition).
         let player = self.world.player();
         let moving = army::moving_troops_per_country(&self.moves, nc);
-        let rates = economy::tick_economy(
+        self.rates = economy::tick_economy(
             self.day,
             &self.world,
             &self.geo,
@@ -691,13 +422,11 @@ impl SimState {
             player,
             self.difficulty,
         );
-        self.rates = rates;
 
         // 2. Advance movement orders.
         let mut cap_check = Vec::new();
         let mut next_moves = Vec::with_capacity(self.moves.len());
-        let pending_moves = std::mem::take(&mut self.moves);
-        for mut m in pending_moves {
+        for mut m in std::mem::take(&mut self.moves) {
             if m.days_left > 1 {
                 m.days_left -= 1;
                 next_moves.push(m);
@@ -785,17 +514,27 @@ impl SimState {
             events.push(SimEvent::CoalitionFormed { a, b });
         }
 
-        // 6. Staggered AI decisions executed through standard `apply_command`.
+        // 6. Player automatic defence (strictly defensive, skips player-held & occupied foreign tiles).
         let armies = self.army_totals();
         let rates_snap = self.rates.clone();
-        let ai_cmds = ai::plan_ai_commands(self, &armies, &rates_snap, self.observer);
-        for cmd in ai_cmds {
-            if let Ok(mut evs) = self.apply_command(cmd) {
+        let def_cmds = auto_defense::plan_auto_defense(self, &armies, &rates_snap);
+        for cmd in def_cmds {
+            if let Ok(mut evs) = self.apply_command_inner(cmd, false) {
                 events.append(&mut evs);
             }
         }
 
-        // 7. Outcome check & monthly autosave signal.
+        // 7. Staggered AI decisions executed through standard `apply_command`.
+        let armies = self.army_totals();
+        let rates_snap = self.rates.clone();
+        let ai_cmds = ai::plan_ai_commands(self, &armies, &rates_snap, self.observer);
+        for cmd in ai_cmds {
+            if let Ok(mut evs) = self.apply_command_inner(cmd, false) {
+                events.append(&mut evs);
+            }
+        }
+
+        // 8. Outcome check & monthly autosave signal.
         if let Some(next) = self.recompute_outcome() {
             events.push(SimEvent::OutcomeChanged(next));
         }
@@ -815,6 +554,8 @@ impl SimState {
         h.write_u64(self.rng.state());
         h.write_u64(self.next_move_id);
         h.write_bool(self.victory_dismissed);
+        h.write_bool(self.auto_defense);
+        h.write_u8(self.auto_defense_reserve_pct);
         for &o in self.world.owners() {
             h.write_u16(o);
         }
@@ -826,6 +567,9 @@ impl SimState {
         }
         for &ig in &self.integration {
             h.write_u8(ig);
+        }
+        for &u in &self.player_hold_until {
+            h.write_u32(u);
         }
         for ce in &self.econ {
             h.write_u64(ce.money);

@@ -229,6 +229,8 @@ fn finish_loaded_map(cx: &mut Ctx<'_>, loader: &mut MapLoader, entry: &MapEntry,
                 views.set_enabled(ui::PANEL, false);
                 views.set_enabled(ui::OUTCOME, false);
                 views.set_enabled(ui::NOTIFICATIONS, false);
+                views.set_enabled(ui::AUTOSAVE_SIGN, false);
+                views.set_enabled(ui::HELP, false);
                 views.set_enabled(ui::TOAST, false);
             }
         }
@@ -283,6 +285,8 @@ fn loader_system(cx: &mut Ctx<'_>) {
                     views.set_enabled(ui::PANEL, false);
                     views.set_enabled(ui::OUTCOME, false);
                     views.set_enabled(ui::NOTIFICATIONS, false);
+                    views.set_enabled(ui::AUTOSAVE_SIGN, false);
+                    views.set_enabled(ui::HELP, false);
                     views.set_enabled(ui::TOAST, false);
                     views.set_enabled(ui::LOADER, true);
                 }

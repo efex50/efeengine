@@ -17,6 +17,14 @@ use super::{Difficulty, SimState};
 /// Current full simulation save version.
 pub const SIM_SAVE_VERSION: u32 = 2;
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_reserve_pct() -> u8 {
+    super::auto_defense::DEFAULT_AUTO_DEFENSE_RESERVE_PCT
+}
+
 /// Serialized per-country state keyed by country code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -67,7 +75,7 @@ pub struct WarSave {
 }
 
 /// Full campaign save stored via `Saves::set_ron` / `Saves::get_ron`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SimSaveData {
     pub version: u32,
@@ -78,6 +86,10 @@ pub struct SimSaveData {
     pub difficulty: Difficulty,
     pub player: Option<String>,
     pub victory_dismissed: bool,
+    #[serde(default = "default_true")]
+    pub auto_defense: bool,
+    #[serde(default = "default_reserve_pct")]
+    pub auto_defense_reserve_pct: u8,
     pub next_move_id: u64,
     /// Provinces whose owner differs from the map's initial owner (`province_id -> country_code`).
     pub owners: BTreeMap<String, String>,
@@ -87,6 +99,9 @@ pub struct SimSaveData {
     pub troops: BTreeMap<String, u32>,
     /// Provinces whose integration is below 100 (`province_id -> 0..=99`).
     pub integration: BTreeMap<String, u8>,
+    /// Provinces protected from auto-defence until the given day (`province_id -> day`).
+    #[serde(default)]
+    pub player_hold_until: BTreeMap<String, u32>,
     /// Per-country reserves and aggressiveness (`country_code -> CountrySave`).
     pub countries: BTreeMap<String, CountrySave>,
     pub moves: Vec<MoveSave>,
@@ -100,6 +115,37 @@ pub struct SimSaveData {
     pub relations: Vec<(String, String, i16)>,
     /// Pending AI peace offers waiting for the player `(from_code, annex_occupied, expires_day)`.
     pub pending_peace: Vec<(String, bool, u32)>,
+}
+
+impl Default for SimSaveData {
+    fn default() -> Self {
+        Self {
+            version: 0,
+            map_id: None,
+            seed: 0,
+            rng_state: 0,
+            day: 0,
+            difficulty: Difficulty::default(),
+            player: None,
+            victory_dismissed: false,
+            auto_defense: true,
+            auto_defense_reserve_pct: default_reserve_pct(),
+            next_move_id: 0,
+            owners: BTreeMap::new(),
+            occupiers: BTreeMap::new(),
+            troops: BTreeMap::new(),
+            integration: BTreeMap::new(),
+            player_hold_until: BTreeMap::new(),
+            countries: BTreeMap::new(),
+            moves: Vec::new(),
+            battles: Vec::new(),
+            wars: Vec::new(),
+            truces: Vec::new(),
+            alliances: Vec::new(),
+            relations: Vec::new(),
+            pending_peace: Vec::new(),
+        }
+    }
 }
 
 /// Summary returned after successfully applying a [`SimSaveData`].
@@ -129,6 +175,7 @@ impl SimState {
         let mut occupiers = BTreeMap::new();
         let mut troops = BTreeMap::new();
         let mut integration = BTreeMap::new();
+        let mut player_hold_until = BTreeMap::new();
 
         for (i, prov) in map.provinces.iter().enumerate() {
             if self.world.owners()[i] != prov.country {
@@ -143,6 +190,9 @@ impl SimState {
             }
             if self.integration[i] < 100 {
                 integration.insert(prov.id.clone(), self.integration[i]);
+            }
+            if self.player_hold_until[i] > self.day {
+                player_hold_until.insert(prov.id.clone(), self.player_hold_until[i]);
             }
         }
 
@@ -221,11 +271,14 @@ impl SimState {
             difficulty: self.difficulty,
             player: map.countries.get(self.player() as usize).map(|c| c.code.clone()),
             victory_dismissed: self.victory_dismissed,
+            auto_defense: self.auto_defense,
+            auto_defense_reserve_pct: self.auto_defense_reserve_pct,
             next_move_id: self.next_move_id,
             owners,
             occupiers,
             troops,
             integration,
+            player_hold_until,
             countries,
             moves,
             battles,
@@ -267,6 +320,8 @@ impl SimState {
         self.day = save.day;
         self.difficulty = save.difficulty;
         self.victory_dismissed = save.victory_dismissed;
+        self.auto_defense = save.auto_defense;
+        self.auto_defense_reserve_pct = save.auto_defense_reserve_pct.min(90);
         self.next_move_id = save.next_move_id.max(1);
         self.personalities = map.countries.iter().map(|c| super::ai::Personality::for_country(self.seed, &c.code)).collect();
 
@@ -287,6 +342,15 @@ impl SimState {
                 self.integration[p as usize] = val.min(100);
             } else {
                 warnings.push(format!("unknown province id '{pid}' in integration"));
+            }
+        }
+
+        self.player_hold_until = vec![0; np];
+        for (pid, &until) in &save.player_hold_until {
+            if let Some(p) = map.province_index(pid) {
+                self.player_hold_until[p as usize] = until;
+            } else {
+                warnings.push(format!("unknown province id '{pid}' in player_hold_until"));
             }
         }
 

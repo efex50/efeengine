@@ -66,9 +66,12 @@ pub(super) fn load_from_slot(resources: &Resources, game: &mut MapGame, slot: &s
                 game.move_mode = false;
                 game.action_error = None;
                 game.day_accum = 0.0;
+                game.autosave_sign_left = 0.0;
                 game.in_start_screen = false;
+                game.show_help = false;
                 game.paused = true;
                 game.flush_world(true);
+                game.focus_player_country();
                 game.troops_dirty = true;
                 game.hud_dirty = true;
                 game.has_save = true;

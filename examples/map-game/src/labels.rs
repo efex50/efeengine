@@ -60,6 +60,46 @@ struct BestComponent {
     fit_height: f32,
 }
 
+/// Computes the bounding box `[min_x, min_y, max_x, max_y]` of `country`'s largest connected
+/// land component (by area), ignoring far islands and detached enclaves.
+pub fn main_component_bounds(map: &MapData, owners: &[u16], country: u16) -> Option<[f32; 4]> {
+    let n = map.provinces.len().min(owners.len());
+    let mut visited = vec![false; n];
+    let mut queue = VecDeque::new();
+    let mut best: Option<(f32, [f32; 4])> = None;
+
+    for start in 0..n {
+        if visited[start] || owners[start] != country {
+            continue;
+        }
+        visited[start] = true;
+        queue.push_back(start);
+        let mut comp_area = 0.0f32;
+        let mut bounds = map.provinces[start].bounds;
+
+        while let Some(u) = queue.pop_front() {
+            let p = &map.provinces[u];
+            comp_area += p.area_km2.max(1e-3);
+            bounds[0] = bounds[0].min(p.bounds[0]);
+            bounds[1] = bounds[1].min(p.bounds[1]);
+            bounds[2] = bounds[2].max(p.bounds[2]);
+            bounds[3] = bounds[3].max(p.bounds[3]);
+            for &nb in &p.neighbours {
+                let ni = nb as usize;
+                if ni < n && !visited[ni] && owners[ni] == country {
+                    visited[ni] = true;
+                    queue.push_back(ni);
+                }
+            }
+        }
+
+        if best.is_none_or(|(a, _)| comp_area > a) {
+            best = Some((comp_area, bounds));
+        }
+    }
+    best.map(|(_, b)| b)
+}
+
 /// Computes one label per country that owns at least one province, localized for `lang` and
 /// sorted by total country area descending so larger countries win collision resolution.
 pub fn compute_country_labels(map: &MapData, owners: &[u16], lang: Lang) -> Vec<CountryLabel> {
@@ -483,5 +523,17 @@ mod tests {
         let en_labels = compute_country_labels(&map, &owners, Lang::En);
         assert!(tr_labels.iter().any(|l| l.name == "Türkiye"));
         assert!(en_labels.iter().any(|l| l.name == "Turkey"));
+    }
+
+    #[test]
+    fn main_component_bounds_ignores_far_island() {
+        let map = demo();
+        let mut owners: Vec<u16> = map.provinces.iter().map(|p| p.country).collect();
+        let base = main_component_bounds(&map, &owners, 0).unwrap();
+        let far = map.province_index("CC-08").unwrap() as usize;
+        owners[far] = 0;
+        let with_island = main_component_bounds(&map, &owners, 0).unwrap();
+        assert_eq!(base, with_island, "detached province must not stretch main land mass bounds");
+        assert!(main_component_bounds(&map, &owners, 99).is_none());
     }
 }

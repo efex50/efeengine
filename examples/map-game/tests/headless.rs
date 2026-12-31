@@ -347,6 +347,129 @@ fn turkish_country_names_switch_labels_hud_and_messages() {
 }
 
 #[test]
+fn polish_ui_auto_defense_bulk_help_hints_and_notifications() {
+    let mut t = start_with_map(demo(), true);
+    let bb = t.resource::<MapGame>().sim.world().map().country_index("BB").unwrap();
+    let aa = t.resource::<MapGame>().sim.world().map().country_index("AA").unwrap();
+    let aa05 = t.resource::<MapGame>().sim.world().map().province_index("AA-05").unwrap();
+    let bb01 = t.resource::<MapGame>().sim.world().map().province_index("BB-01").unwrap();
+    let bb02 = t.resource::<MapGame>().sim.world().map().province_index("BB-02").unwrap();
+
+    // Help window opens from the start screen, shows 7 lines, and closes with button / Escape.
+    t.click("start_screen/help");
+    t.step(2);
+    assert!(t.resource::<MapGame>().show_help);
+    assert!(t.text("help_window/title").contains("Nasıl oynanır"));
+    assert!(!t.text("help_window/h6").is_empty());
+    press_key(&mut t, KeyCode::Escape);
+    assert!(!t.resource::<MapGame>().show_help);
+
+    // Pick BB on the map, zoom in and pan away, then Start glides camera back to BB center.
+    let bb01_start_pos = province_screen_pos(&t, "BB-01");
+    click_screen(&mut t, bb01_start_pos);
+    assert_eq!(t.resource::<MapGame>().sim.player(), bb);
+    {
+        let g = t.resource_mut::<MapGame>();
+        g.camera.zoom_at([640.0, 360.0], 4.0);
+        g.camera.pan_keyboard([-1.0, 0.0], 0.6);
+        g.camera.snap();
+    }
+    let pos_before = t.resource::<MapGame>().camera.position;
+    t.click("start_screen/start");
+    t.step(1);
+    {
+        let g = t.resource::<MapGame>();
+        let d_before = (pos_before[0] - g.camera.target_position[0]).hypot(pos_before[1] - g.camera.target_position[1]);
+        let d_after = (g.camera.position[0] - g.camera.target_position[0]).hypot(g.camera.position[1] - g.camera.target_position[1]);
+        assert!(d_before > 5.0, "expected camera offset before Start: {pos_before:?} -> {:?}", g.camera.target_position);
+        assert!(d_after > 0.5 && d_after < d_before, "camera must glide toward target instead of snapping: {d_before} -> {d_after}");
+    }
+    t.step(90);
+
+    // Paused hint shows initially, hides when province panel is open.
+    assert!(t.text("top_bar/paused_hint").contains("Duraklatıldı"));
+    let bb01_pos = province_screen_pos(&t, "BB-01");
+    click_screen(&mut t, bb01_pos);
+    t.step(2);
+    assert!(t.ui().is_shown(t.id("province_panel")));
+    assert!(!t.resource::<map_game::ui::HudState>().show_paused_hint);
+
+    // Top bar auto-defence toggle flips sim.auto_defense().
+    assert!(t.resource::<MapGame>().sim.auto_defense());
+    t.click("top_bar/auto_defense");
+    t.step(2);
+    assert!(!t.resource::<MapGame>().sim.auto_defense());
+    t.click("top_bar/auto_defense");
+    t.step(2);
+    assert!(t.resource::<MapGame>().sim.auto_defense());
+
+    // Foreign panel shows border recruit button and stacked peace status lines during war.
+    let aa05_pos = province_screen_pos(&t, "AA-05");
+    click_screen(&mut t, aa05_pos);
+    t.step(2);
+    assert!(t.ui().is_shown(t.id("province_panel/recruit_border")));
+    let money_before = t.resource::<MapGame>().sim.money_display(bb);
+    t.click("province_panel/recruit_border");
+    t.step(2);
+    assert!(t.resource::<MapGame>().sim.money_display(bb) < money_before);
+
+    t.click("province_panel/declare_war");
+    t.step(2);
+    assert!(t.resource::<MapGame>().sim.diplomacy().is_at_war(bb, aa));
+    assert!(t.ui().is_shown(t.id("province_panel/white_peace_status")));
+    assert!(t.ui().is_shown(t.id("province_panel/annex_peace_status")));
+    assert!(t.ui().is_shown(t.id("province_panel/attack_front")));
+
+    // Two enemy marches arriving on the same day -> grouped clickable notification + red top bar badge.
+    let aa06 = t.resource::<MapGame>().sim.world().map().province_index("AA-06").unwrap();
+    {
+        let g = t.resource_mut::<MapGame>();
+        g.sim.set_auto_defense(false);
+        // Send two simultaneous marches from AA-05 -> BB-01 and AA-06 -> BB-02 with 0 defenders.
+        let mut s = g.sim.to_save();
+        s.troops.insert("BB-01".into(), 0);
+        s.troops.insert("BB-02".into(), 0);
+        s.troops.insert("AA-05".into(), 10);
+        s.troops.insert("AA-06".into(), 10);
+        g.sim.apply_save(&s).unwrap();
+        g.sim.apply_command(SimCommand::Move { country: aa, from: aa05, to: bb01, amount: 5 }).unwrap();
+        g.sim.apply_command(SimCommand::Move { country: aa, from: aa06, to: bb02, amount: 5 }).unwrap();
+        g.camera.fit_world();
+        g.set_speed(3);
+        g.set_hud_dirty();
+    }
+    let cam_before = t.resource::<MapGame>().camera.target_position;
+    let mut saw_group = false;
+    for _ in 0..80 {
+        t.step(4);
+        if t.ui().is_shown(t.id("notifications")) {
+            let txt = t.text("notifications/n0");
+            if txt.contains("2 il kaybedildi:") {
+                saw_group = true;
+                break;
+            }
+        }
+    }
+    assert!(saw_group, "expected grouped '2 il kaybedildi:' notification");
+    assert!(t.text("top_bar/occupied_lost").contains("2"), "badge: {}", t.text("top_bar/occupied_lost"));
+    t.click("notifications/n0");
+    t.step(2);
+    let cam_after = t.resource::<MapGame>().camera.target_position;
+    assert!(
+        (cam_after[0] - cam_before[0]).abs() > 0.1 || (cam_after[1] - cam_before[1]).abs() > 0.1,
+        "clicking notification must glide camera to the lost province: before={cam_before:?}, after={cam_after:?}"
+    );
+
+    // Help window also opens from top bar "?" button.
+    t.click("top_bar/help");
+    t.step(2);
+    assert!(t.resource::<MapGame>().show_help);
+    t.click("help_window/close");
+    t.step(2);
+    assert!(!t.resource::<MapGame>().show_help);
+}
+
+#[test]
 fn missing_world_map_falls_back_to_demo() {
     let (map, toast) = load_map_from_store(&MemoryAssets::default(), WORLD_MAP_KEY);
     assert_eq!(map.countries.len(), 3);

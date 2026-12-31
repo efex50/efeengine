@@ -17,6 +17,8 @@ fn demo_sim(seed: u64) -> SimState {
 #[test]
 fn war_required_recruit_move_combat_peace_and_truce() {
     let mut sim = demo_sim(7);
+    // Disable automatic defence while scripting explicit manual recruit/attack orders.
+    sim.set_auto_defense(false);
     let aa = sim.world().map().country_index("AA").unwrap();
     let bb = sim.world().map().country_index("BB").unwrap();
     let aa05 = sim.world().map().province_index("AA-05").unwrap();
