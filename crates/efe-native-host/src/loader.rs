@@ -247,6 +247,10 @@ impl NativeHost {
 }
 
 impl ExternalProviderFactory for NativeHost {
+    fn host_target(&self) -> Option<&str> {
+        target::host_target().ok()
+    }
+
     fn prepare(&self, request: &ApprovedProviderRequest<'_>) -> Result<Box<dyn ExternalProvider>, ProviderError> {
         let (host_target, expected_hex) = Self::verify_request_metadata(request)?;
 

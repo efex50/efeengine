@@ -356,7 +356,7 @@ fn custom_policy_closure_cannot_bypass_native_approval_and_hash_changes_invalida
     let err = load_approved_mod(&mut e, &v1, &c1).unwrap_err();
     assert!(reason_of(&err).contains("this build has no native loader") && !reason_of(&err).contains("not approved"), "{err:?}");
 
-    // Optional native with fallback approved as Off also reaches refuse_format3.
+    // Optional native with fallback approved as Off loads as the sandboxed EFVM fallback (no native loader needed).
     let opt = native_pkg("opt", Version::new(1, 0, 0), b"lib-opt", false, true, None, Vec::new());
     let opt_c = approve_mod(
         &inspect_mod(&opt, &ReadLimits::HARD).unwrap(),
@@ -370,8 +370,11 @@ fn custom_policy_closure_cannot_bypass_native_approval_and_hash_changes_invalida
         },
     )
     .unwrap();
-    let err = load_approved_mod(&mut e, &opt, &opt_c).unwrap_err();
-    assert!(reason_of(&err).contains("this build has no native loader"), "{err:?}");
+    let opt_id = load_approved_mod(&mut e, &opt, &opt_c).unwrap();
+    let opt_sel = e.scripting().native_selection(opt_id).expect("native_selection recorded");
+    assert_eq!(opt_sel.backend, super::super::NativeBackend::EfvmFallback);
+    assert_eq!(opt_sel.reason, super::super::NativeSelectionReason::NativeOff);
+    assert!(!e.scripting().external_provider_loaded(opt_id));
 
     // Changed library with tampered package_hash (matching new archive) still fails LibraryHashMismatch!
     let v2_lib = native_pkg("nat", Version::new(1, 0, 0), b"lib-v2", true, false, Some("one"), Vec::new());

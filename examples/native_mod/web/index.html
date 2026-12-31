@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>native_mod EFVM fallback</title>
+</head>
+<body>
+  <main>
+    <h1>native_mod (browser EFVM fallback)</h1>
+    <pre id="out">loading…</pre>
+  </main>
+  <script type="module">
+    import init, { run_fastmath } from "./pkg/native_mod.js";
+
+    const out = document.getElementById("out");
+    try {
+      await init();
+      const resp = await fetch("./fastmath.efmod");
+      if (!resp.ok) {
+        throw new Error(`failed to fetch fastmath.efmod: HTTP ${resp.status}`);
+      }
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      const text = run_fastmath(bytes);
+      out.textContent = text;
+      out.dataset.status = "pass";
+      console.log(text);
+    } catch (err) {
+      const msg = String(err);
+      out.textContent = msg;
+      out.dataset.status = "fail";
+      console.error(msg);
+    }
+  </script>
+</body>
+</html>

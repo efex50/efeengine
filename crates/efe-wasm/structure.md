@@ -41,6 +41,7 @@ crates/efe-wasm/
 
 ## Public API
 - `pub const TRANSLATOR_VERSION: u32 = 1` (included in external cache keys such as `ScriptCache::translate_wasm`).
+- `pub fn has_provide_section(wasm: &[u8]) -> Result<bool, TranslateError>` (checks for an `efe.provide` custom section without full validation or translation; used by format 3 `.wasm` fallback packing).
 - `pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Result<Module, TranslateError>`
 - `TranslateOptions { fallback: Fallback, names: bool, require_efe_api: bool }` (`Default`: empty `Fallback`, `names: true`, `require_efe_api: false`).
 - `Fallback { provides: Vec<FallbackProvide>, events: Vec<FallbackEvent>, scratch: Option<u32> }` with `FallbackProvide { name, export, doc, params, results }` and `FallbackEvent { name, payload, doc }`.

@@ -7,7 +7,9 @@ pub mod native;
 pub mod systems;
 mod toml_parse;
 
-pub use native::{generate_stub, BuiltNative, NativeLibraryToml, NativeToml};
+#[cfg(feature = "wasm")]
+pub use native::wasm_fallback_options;
+pub use native::{augment_api_for_native, generate_stub, BuiltNative, NativeLibraryToml, NativeToml};
 pub use toml_parse::{read_mod_toml, BuildToml, ModToml, ProvideEventToml, ProvideToml};
 
 use std::cell::Cell;
@@ -330,7 +332,11 @@ pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String]
             let compiled = buke::compile_with(&text, &p.entry, api.unwrap_or(&empty), &opts).map_err(|e| e.to_string())?;
             apply_buke(&mut p, &compiled)?;
             if let Some((desc, _)) = &native_resolved {
-                efemod::check_native_against_module(desc, &compiled.module).map_err(|e| e.to_string())?;
+                if p.manifest.native.as_ref().is_some_and(|n| n.has_fallback) {
+                    efemod::check_fallback_matches_descriptor(desc, &compiled.module).map_err(|e| e.to_string())?;
+                } else {
+                    efemod::check_native_against_module(desc, &compiled.module).map_err(|e| e.to_string())?;
+                }
             }
             let module_bytes = compiled.module.encode();
             let digest = *blake3::hash(&module_bytes).as_bytes();
@@ -355,8 +361,15 @@ pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String]
         {
             let wasm = ls.read_bytes(&p.entry).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?;
             let empty = ApiIndex::default();
-            let opts = efe_wasm::TranslateOptions { fallback: to_fallback(&p), ..Default::default() };
-            efe_wasm::translate(&wasm, api.unwrap_or(&empty), &opts).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?
+            let (aug_api, opts) = if let Some((desc, _)) = &native_resolved {
+                let aug = native::augment_api_for_native(api, &p.manifest.id, desc)?;
+                let opts = native::wasm_fallback_options(&p, desc, &wasm)?;
+                (aug, opts)
+            } else {
+                (None, efe_wasm::TranslateOptions { fallback: to_fallback(&p), ..Default::default() })
+            };
+            let use_api = aug_api.as_ref().or(api).unwrap_or(&empty);
+            efe_wasm::translate(&wasm, use_api, &opts).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?
         }
         #[cfg(not(feature = "wasm"))]
         {
@@ -366,7 +379,11 @@ pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String]
         assemble_program(&p.entry, &ls, &asm_options(api, limits)).map_err(|d| d.to_string())?
     };
     if let Some((desc, _)) = &native_resolved {
-        efemod::check_native_against_module(desc, &module).map_err(|e| e.to_string())?;
+        if p.manifest.native.as_ref().is_some_and(|n| n.has_fallback) {
+            efemod::check_fallback_matches_descriptor(desc, &module).map_err(|e| e.to_string())?;
+        } else {
+            efemod::check_native_against_module(desc, &module).map_err(|e| e.to_string())?;
+        }
     }
     let mut built = finish_mod(p, module, &ls, assets, limits)?;
     built.native = native_resolved.map(|(_, bn)| bn);

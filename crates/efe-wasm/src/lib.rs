@@ -98,6 +98,13 @@ fn sig_text(t: &FuncType) -> String {
     t.to_string()
 }
 
+/// Returns whether `wasm` contains an `efe.provide` custom section without running full validation
+/// or translation.
+pub fn has_provide_section(wasm: &[u8]) -> Result<bool, TranslateError> {
+    let p = parse::parse(wasm)?;
+    Ok(!p.provide_sections.is_empty())
+}
+
 /// Translates `wasm` against `index` (the merged API index of the game and the mods it
 /// depends on). The result is verified.
 pub fn translate(wasm: &[u8], index: &ApiIndex, opts: &TranslateOptions) -> Result<Module, TranslateError> {

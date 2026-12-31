@@ -60,8 +60,9 @@ pub use load::{AssetHandler, LoadError, LoadInput, Loaded, ModBody, ModItem, Mod
 pub use mods::ModOptions;
 pub use packages::{
     ApprovalPolicy, ApprovedDependency, BoundConsent, CapabilityInfo, ConsentDecision, ConsentError, DefaultPolicy, LoadReport,
-    MAX_CONSENT_BYTES, ModOverride, ModPolicy, ModRequest, NATIVE_PERMISSION, NativeMode, Preset, PresetPolicy, Reloaded, RiskLevel,
-    UnloadReport, approve_mod, capability_catalog, capability_info, load_approved_mod,
+    MAX_CONSENT_BYTES, ModOverride, ModPolicy, ModRequest, NATIVE_PERMISSION, NativeBackend, NativeMode, NativeSelection,
+    NativeSelectionReason, Preset, PresetPolicy, Reloaded, RiskLevel, UnloadReport, approve_mod, capability_catalog, capability_info,
+    load_approved_mod,
 };
 #[cfg(feature = "buke")]
 pub use repl::{DEFAULT_REPL_BUDGET, LoadBukeError, RESET_COMMAND, RESET_MESSAGE, ReplSession};
@@ -145,6 +146,7 @@ pub struct Scripting {
     pub(crate) policy: Box<dyn ModPolicy>,
     pub(crate) external_factory: Option<Arc<dyn ExternalProviderFactory>>,
     pub(crate) external_count: usize,
+    pub(crate) native_host_mode: Option<NativeMode>,
     pub(crate) warned: HashSet<String>,
     /// Qualified events scripts may not send (see [`set_host_only_event`](Self::set_host_only_event)).
     host_only_events: Arc<HashSet<String>>,
@@ -209,6 +211,7 @@ impl Scripting {
             policy: Box::new(DefaultPolicy),
             external_factory: None,
             external_count: 0,
+            native_host_mode: None,
             warned: HashSet::new(),
             host_only_events: Arc::new(HashSet::new()),
             cache: ScriptCache::new(cache),
@@ -259,6 +262,68 @@ impl Scripting {
     /// Returns whether loaded module `id` currently has a live external native provider instance.
     pub fn external_provider_loaded(&self, id: ModuleId) -> bool {
         self.modules.get(id.0 as usize).filter(|m| m.loaded).and_then(|m| m.external.as_ref()).is_some_and(|e| e.provider.is_some())
+    }
+
+    /// Sets an optional host-level native execution override (`None` follows approval records and
+    /// loader availability; `Some(NativeMode::WasmOnly)` forces EFVM fallback;
+    /// `Some(NativeMode::Off)` disables native code execution).
+    ///
+    /// Changing this does not affect already-loaded modules until they reload.
+    pub fn set_native_host_mode(&mut self, mode: Option<NativeMode>) {
+        self.native_host_mode = mode;
+    }
+
+    /// Returns the host-level native execution override set via [`Self::set_native_host_mode`].
+    pub fn native_host_mode(&self) -> Option<NativeMode> {
+        self.native_host_mode
+    }
+
+    /// Returns which implementation backs loaded format 3 module `id` and why it was selected.
+    pub fn native_selection(&self, id: ModuleId) -> Option<&NativeSelection> {
+        self.modules.get(id.0 as usize).filter(|m| m.loaded).and_then(|m| m.native_selection.as_ref())
+    }
+
+    pub(crate) fn select_native_for(
+        &self,
+        mod_id: &str,
+        nat: &efemod::native::NativeManifest,
+        approval: Option<&BoundConsent>,
+    ) -> Result<NativeSelection, ModError> {
+        let host_target = self.external_factory.as_deref().and_then(ExternalProviderFactory::host_target);
+        packages::select_native_backend(
+            mod_id,
+            nat,
+            approval,
+            cfg!(target_family = "wasm"),
+            self.native_host_mode,
+            self.external_factory.is_some(),
+            host_target,
+        )
+    }
+
+    /// Returns `true` when loaded format 3 module `idx` would select a different native backend or
+    /// approval under the current policy and host mode (used so reloading the same `.efmod` bytes
+    /// switches between native library and EFVM fallback instead of returning `Unchanged`).
+    pub(crate) fn native_selection_differs(&mut self, idx: usize, manifest: &efemod::Manifest) -> bool {
+        let Some(nat) = manifest.native.as_ref() else {
+            return false;
+        };
+        let req = ModRequest { manifest, imports: &[], events: &[], components: &[] };
+        let approval = self.policy.approval(&req);
+        let Ok(next) = self.select_native_for(&manifest.id, nat, approval.as_ref()) else {
+            return true;
+        };
+        let slot = &self.modules[idx];
+        if slot.native_selection.as_ref() != Some(&next) {
+            return true;
+        }
+        if next.backend == NativeBackend::InProcess {
+            let old_c = slot.package.as_ref().and_then(|p| p.approved_consent.as_ref());
+            let new_c = approval.as_ref();
+            return old_c.map(|c| (c.native_mode, c.native_target.as_deref(), c.native_library_hash))
+                != new_c.map(|c| (c.native_mode, c.native_target.as_deref(), c.native_library_hash));
+        }
+        false
     }
 
     /// Refuses format 3 packages only when no external provider factory is installed.

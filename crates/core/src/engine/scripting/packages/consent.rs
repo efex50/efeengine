@@ -29,13 +29,16 @@ pub use codec::MAX_CONSENT_BYTES;
 
 /// How a mod's native library is allowed to execute.
 ///
-/// Only `Off` and `InProcess` exist today; isolated helper and browser-direct Wasm modes are
-/// intentionally omitted until those runtimes are implemented.
+/// Only `Off`, `WasmOnly`, and `InProcess` exist today; isolated helper and browser-direct Wasm
+/// modes are intentionally omitted until those runtimes are implemented.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NativeMode {
     /// Do not load native code (allowed only for script-only mods or optional native mods with a fallback).
     #[default]
     Off,
+    /// Run only the verified EFVM fallback module and never load native code (allowed only for
+    /// optional native mods with a fallback).
+    WasmOnly,
     /// Load native code inside the game's own process.
     /// The mod gets the same access to the computer as the game.
     InProcess,
@@ -46,6 +49,7 @@ impl NativeMode {
     pub const fn as_str(self) -> &'static str {
         match self {
             NativeMode::Off => "off",
+            NativeMode::WasmOnly => "wasm_only",
             NativeMode::InProcess => "in_process",
         }
     }
@@ -344,7 +348,7 @@ pub fn approve_mod(inspection: &ModInspection, decision: ConsentDecision) -> Res
                 let lib_hash = parse_blake3_hex(&plat.hash, &format!("native.platforms[{target}].hash"))?;
                 (Some(target), Some(lib_hash))
             }
-            NativeMode::Off => {
+            NativeMode::Off | NativeMode::WasmOnly => {
                 if decision.native_target.is_some() {
                     return Err(ConsentError::InvalidTarget {
                         mod_id: mod_id.to_string(),
@@ -358,7 +362,7 @@ pub fn approve_mod(inspection: &ModInspection, decision: ConsentDecision) -> Res
             }
         },
         None => {
-            if decision.native_mode == NativeMode::InProcess || decision.native_target.is_some() {
+            if matches!(decision.native_mode, NativeMode::InProcess | NativeMode::WasmOnly) || decision.native_target.is_some() {
                 return Err(ConsentError::NotNative { mod_id: mod_id.to_string() });
             }
             (None, None)
@@ -577,9 +581,12 @@ pub(super) fn validate_consent_for_package(
                     });
                 }
             }
-            NativeMode::Off => {
+            NativeMode::Off | NativeMode::WasmOnly => {
                 if consent.native_target.is_some() || consent.native_library_hash.is_some() {
-                    return Err(ConsentError::Format("native_mode `off` must not carry target or library hash".into()));
+                    return Err(ConsentError::Format(format!(
+                        "native_mode `{}` must not carry target or library hash",
+                        consent.native_mode.as_str()
+                    )));
                 }
                 if nat.required || !nat.has_fallback {
                     return Err(ConsentError::NativeRequired { mod_id: mod_id.clone() });
@@ -673,16 +680,24 @@ impl Scripting {
         if !is_native && consent.is_none() {
             return Ok(None);
         }
-        let Some(consent) = consent else {
+        if let Some(consent) = consent {
+            let package_hash = parse_blake3_hex(&b.hash, "package_hash")
+                .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
+            let loaded = check_loaded_deps.then(|| self.loaded_dep_identities());
+            validate_consent_for_package(pkg, package_hash, &components, self.registry.game(), loaded.as_deref(), &consent)
+                .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
+            if let Some(nat) = pkg.manifest.native.as_ref() {
+                self.select_native_for(&pkg.manifest.id, nat, Some(&consent))?;
+            } else {
+                self.refuse_format3_if_no_loader(&pkg.manifest, pkg.native.is_some())?;
+            }
+            return Ok(Some(consent));
+        }
+        let Some(nat) = pkg.manifest.native.as_ref() else {
             return Err(native_not_approved(&pkg.manifest.id));
         };
-        let package_hash = parse_blake3_hex(&b.hash, "package_hash")
-            .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
-        let loaded = check_loaded_deps.then(|| self.loaded_dep_identities());
-        validate_consent_for_package(pkg, package_hash, &components, self.registry.game(), loaded.as_deref(), &consent)
-            .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
-        self.refuse_format3_if_no_loader(&pkg.manifest, pkg.native.is_some())?;
-        Ok(Some(consent))
+        self.select_native_for(&pkg.manifest.id, nat, None)?;
+        Ok(None)
     }
 
     /// Pre-compile gate for native mod folders (`mod.toml` with `[native]` or `permissions.native`).
@@ -731,7 +746,7 @@ impl Scripting {
                 .to_string(),
             ));
         }
-        if consent.native_mode == NativeMode::Off && (native_required || !has_fallback) {
+        if matches!(consent.native_mode, NativeMode::Off | NativeMode::WasmOnly) && (native_required || !has_fallback) {
             return Err(deny(ConsentError::NativeRequired { mod_id: manifest.id.clone() }.to_string()));
         }
         Ok(())

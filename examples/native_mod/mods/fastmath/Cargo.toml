@@ -1,5 +1,8 @@
-# Standalone Rust cdylib mod (not a member of the root workspace).
-# Build with: cargo build --release --manifest-path examples/native_mod/mods/fastmath/Cargo.toml
+# Standalone Rust mod (not a member of the root workspace).
+# Native library:
+#   cargo build --release --manifest-path examples/native_mod/mods/fastmath/Cargo.toml
+# Portable EFVM fallback (RUSTFLAGS overrides the workspace's --shared-memory flags):
+#   RUSTFLAGS="-C panic=abort -C link-arg=--export=efe_scratch" cargo build --release --target wasm32-unknown-unknown --manifest-path examples/native_mod/mods/fastmath/Cargo.toml
 [package]
 name = "fastmath"
 version = "1.0.0"
@@ -10,10 +13,11 @@ publish = false
 path = "src/lib.rs"
 crate-type = ["cdylib"]
 
-[dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 efe-native = { path = "../../../../crates/efe-native" }
 
-# Keep unwinding enabled so Rust panics convert to ABI Status::Panic instead of aborting the host.
+# Keep unwinding enabled on native targets so Rust panics convert to ABI Status::Panic instead of
+# aborting the host. The wasm32 fallback is `no_std` with `panic = "abort"`.
 [profile.dev]
 panic = "unwind"
 
