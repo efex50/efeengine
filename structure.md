@@ -37,6 +37,7 @@ efeengine/
 │   ├── render3d/               efeengine-render3d: opt-in 3D renderer plugin (GLB models, materials, lights)
 │   ├── physics2d/              efeengine-physics2d: opt-in 2D physics plugin (Rapier 0.36.1, headless, wasm32)
 │   ├── physics3d/              efeengine-physics3d: opt-in 3D physics plugin (Rapier 0.36.1, headless, wasm32)
+│   ├── navigation/             efeengine-navigation: headless quantized navigation graph, weighted A* and funnel smoothing (WP0/WP1/WP4)
 │   ├── editor/                 efeengine-editor (`efe-editor`): standalone native iced editor application
 │   ├── editor-link/            efeengine-editor-link: IPC/socket bridge between a running game and efe-editor
 │   ├── project/                efeengine-project: `.efproj` XML project format, validation and scaffolding
@@ -87,6 +88,7 @@ efeengine/
 | `efeengine-render3d` | `crates/render3d` | lib | Opt-in 3D renderer plugin: GLB import (validated, steppable, on workers where there are any), materials, directional and point lights, frustum culling, a forward `Renderer3D` on wgpu. No 3D in SDL mode. | [crates/render3d/structure.md](crates/render3d/structure.md) |
 | `efeengine-physics2d` | `crates/physics2d` | lib | Opt-in 2D physics plugin on Rapier `0.36.1` in world units (`length_unit`, 32 per metre): bodies, colliders, one-way platforms, `CharacterController2D`, queries, events, the Büke namespace `physics2d`; optional `debug-draw` and `enhanced-determinism`; works on `wasm32`. | [docs/gamewiki/rust/physics2d.md](docs/gamewiki/rust/physics2d.md) |
 | `efeengine-physics3d` | `crates/physics3d` | lib | Opt-in 3D physics plugin on Rapier `0.36.1`: rigid bodies, colliders (incl. compound children), `CharacterController3D` (move-and-slide, stairs, crouch headroom), ray/shape/point queries, collision/sensor events, optional `enhanced-determinism` and headless `debug-draw`; works without `client` and on `wasm32`. | [crates/physics3d/structure.md](crates/physics3d/structure.md) |
+| `efeengine-navigation` | `crates/navigation` | lib | Shared headless navigation library (WP0/WP1/WP4): quantized integer geometry, authored waypoint graphs, convex polygon meshes and platformer intervals, flat BVH `nearest_point`, incremental weighted A* with area costs and capabilities, partial paths, and funnel smoothing; works on `wasm32`. | [crates/navigation/structure.md](crates/navigation/structure.md) |
 | `efeengine-editor` | `crates/editor` | lib + bin (`efe-editor`) | Standalone native `iced` editor application: project/scene management, build runner, and live connection to a running game over `efeengine-editor-link`. | [crates/editor/structure.md](crates/editor/structure.md) |
 | `efeengine-editor-link` | `crates/editor-link` | lib | IPC/socket protocol bridge embedded in a game to expose scene inspection, editing, and gizmos to `efe-editor` (no-op on `wasm32`). | [crates/editor-link/structure.md](crates/editor-link/structure.md) |
 | `efeengine-project` | `crates/project` | lib | `.efproj` XML project manifest reader/writer, validator, and new-project scaffolder. | [crates/project/structure.md](crates/project/structure.md) |
@@ -158,6 +160,7 @@ examples/* ──┬─► efeengine-core ──► efeengine-macros
              ├─► efeengine-render3d ──► efeengine-core, efeengine-platform, gltf
              ├─► efeengine-physics2d ──► efeengine-core (no default features), rapier2d
              ├─► efeengine-physics3d ──► efeengine-core (no default features), rapier3d
+             ├─► efeengine-navigation ──► efeengine-core (no default features), thiserror
              ├─► efeengine-audio ──► efeengine-core (no default features), sdl3 (feature `sdl`), wasm-bindgen / web-sys (feature `web`, wasm)
              ├─► efeengine-video ──► efeengine-core (no default features), efeengine-audio
              └─► efeengine-editor-link ──► efeengine-core

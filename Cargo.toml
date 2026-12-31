@@ -15,6 +15,7 @@ members = [
     "crates/render3d",
     "crates/physics2d",
     "crates/physics3d",
+    "crates/navigation",
     "crates/shaders",
     "crates/sprite-shaders",
     "crates/shader-build",
