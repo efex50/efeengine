@@ -6,7 +6,7 @@
 # soft additive glow quad per live particle using the per-instance `data0` vector.
 #
 # Permissions requested in mod.toml:
-#   - engine.shader     (enable / status / draw_sprite)
+#   - engine.shader     (enable / status / draw_sprite_ex)
 #   - engine.math       (sin / cos / atan2 / clamp / lerp)
 #   - ruin_blade.spells (read-only spell snapshot)
 #   - shader.fragment   (untrusted fragment shader, no loops)
@@ -17,6 +17,9 @@ from ruin_blade import spells
 # ---- Tunables (adjust here to restyle the effect) ----
 
 const SHADER_NAME := "spark"
+# Below Ruin Blade's LAYER_TILE (-10) and above LAYER_BG (-30): stone walls, props,
+# coins, enemies, the player and bolts cover sparks, and wall impacts clip behind rock.
+const SPARK_LAYER := -11
 
 # Pool and frame timing.
 const POOL_SIZE := 256
@@ -367,12 +370,15 @@ func draw_particles():
         if p.vx != 0.0 or p.vy != 0.0:
             angle = math.atan2(p.vy, p.vx)
 
-        var st := shader.draw_sprite(
+        var st := shader.draw_sprite_ex(
             SHADER_NAME,
-            p.x, p.y, width, height, angle,
-            p.r, p.g, p.b, 1.0,
-            age_norm, p.seed, p.burst, p.intensity,
-            0.0, 0.0, 0.0, 0.0
+            SPARK_LAYER,
+            Vec2(p.x, p.y),
+            Vec2(width, height),
+            angle,
+            Vec4(p.r, p.g, p.b, 1.0),
+            Vec4(age_norm, p.seed, p.burst, p.intensity),
+            Vec4(0.0, 0.0, 0.0, 0.0)
         )
         if st == STATUS_LIMIT:
             # Quota reached for this frame; keep remaining particles alive for the next frame.

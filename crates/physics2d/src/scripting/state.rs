@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use efeengine_core::ecs::entity_from_bits;
-use efeengine_core::efevm::{Caller, GuestSlice, Trap};
+use efeengine_core::efevm::{Caller, Trap};
 use efeengine_core::hecs::Entity;
 use efeengine_core::math::Vec2;
-use efeengine_core::scripting::{LogLevel, ScriptHost};
+use efeengine_core::scripting::{LogLevel, ScriptHost, WIRE_VEC2, read_wire_vec2, write_wire_vec2};
 
 use crate::character::CharacterController2D;
 use crate::components::{ColliderShape2D, CollisionGroups2D, RigidBodyType2D};
@@ -19,7 +19,7 @@ pub const NS: &str = "physics2d";
 /// Owner recorded in the API index.
 pub const OWNER: &str = "efeengine-physics2d";
 /// Canonical wire struct name for `Vec2` parameters and results (`f64` x, y).
-pub const BUKE_VEC2_STRUCT: &str = "BukeVec2";
+pub const BUKE_VEC2_STRUCT: &str = WIRE_VEC2;
 /// Result struct returned by `cast_ray`, `cast_ray_groups`, and `cast_ball`.
 pub const RAY_HIT_STRUCT: &str = "RayHit2D";
 /// Trailing parameter name recognized by Büke's copy ABI as a hidden struct return value.
@@ -49,7 +49,6 @@ pub(crate) const MAX_QUEUED_OPS: usize = 65_536;
 pub const MAX_OVERLAP_RESULTS: usize = 1024;
 const MAX_VIOLATIONS: usize = 64;
 pub(crate) const MIN_DIR_LEN_SQ: f32 = 1e-12;
-pub(crate) const BUKE_VEC2_SIZE: u64 = 16;
 
 /// A violation a module caused, recorded for diagnostics and tests.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -345,29 +344,12 @@ pub(crate) fn alive_entity(c: &mut Caller<'_, ScriptHost>, bits: u64) -> Option<
 
 /// Reads a canonical `BukeVec2` (`f64 x, y`) from guest memory.
 pub(crate) fn read_buke_vec2(c: &Caller<'_, ScriptHost>, ptr: u64) -> Result<Option<Vec2>, Trap> {
-    let bytes = c.read_bytes(GuestSlice::new(ptr, BUKE_VEC2_SIZE))?;
-    if bytes.len() != BUKE_VEC2_SIZE as usize {
-        return Err(Trap::OutOfBounds);
-    }
-    let read_f64 = |off: usize| -> f64 {
-        let mut arr = [0u8; 8];
-        arr.copy_from_slice(&bytes[off..off + 8]);
-        f64::from_le_bytes(arr)
-    };
-    let (x, y) = (read_f64(0), read_f64(8));
-    if !x.is_finite() || !y.is_finite() {
-        return Ok(None);
-    }
-    let v = Vec2::new(x as f32, y as f32);
-    Ok(v.is_finite().then_some(v))
+    read_wire_vec2(c, ptr).map(|v| v.map(Vec2::from_array))
 }
 
 /// Writes a `Vec2` as a canonical `BukeVec2` (`f64 x, y`) to guest memory.
 pub(crate) fn write_buke_vec2(c: &mut Caller<'_, ScriptHost>, ptr: u64, v: Vec2) -> Result<(), Trap> {
-    let mut buf = [0u8; BUKE_VEC2_SIZE as usize];
-    buf[0..8].copy_from_slice(&f64::from(v.x).to_le_bytes());
-    buf[8..16].copy_from_slice(&f64::from(v.y).to_le_bytes());
-    c.write_bytes(ptr, &buf)
+    write_wire_vec2(c, ptr, v.to_array())
 }
 
 pub(crate) fn valid_dir(v: Vec2) -> Option<Vec2> {

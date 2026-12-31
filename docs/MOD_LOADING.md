@@ -255,7 +255,7 @@ tracked = true   # optional, default true: change ticks on
 ## Shaders
 
 When `efeengine-render3d` is built with the `shader-mods` feature (which implies `shader-registry`),
-`Render3DPlugin` installs a `shaders/` `AssetHandler` and registers the `engine.shader` v1 script
+`Render3DPlugin` installs a `shaders/` `AssetHandler` and registers the `engine.shader` v2 script
 namespace. A 2D game gets the same bridge from `SpriteShaderPlugin` (`efeengine-sprite-shaders`,
 without the 3D renderer); both plugins may be installed and share one registry (`efeengine-shaders`).
 A shader of a kind that no installed renderer draws loads, and `enable` returns `Unsupported`.
@@ -278,7 +278,7 @@ params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 s
 ```
 
 - **`kind = "sprite"`** is a fragment shader for quads of the 2D world, drawn by the script with
-  `draw_sprite`. It takes `blend = "alpha"` (default) or `"additive"` and no `order`. The input is
+  `draw_sprite` or `draw_sprite_ex`. It takes `blend = "alpha"` (default) or `"additive"` and no `order`. The input is
   `efe::sprite` (`SpriteIn`: `uv`, `world`, `color`, `data0`, `data1`; `params`), the vertex stage is
   the engine's. No textures, no `view` binding. Limits: 4 active shaders and 512 quads per frame for
   each mod, 32 and 4,096 for all. See [RENDERING.md](RENDERING.md#shaders-in-2d-spriteshaderplugin).
@@ -302,13 +302,14 @@ params = [[1.0, 0.0, 0.0, 1.0]] # optional defaults; length sets writable vec4 s
   timeout); on GL / WebGL2 (GLSL backend), Naga 30 injects no loop bound at all; on the WebGPU
   backend, raw WGSL is passed straight to the browser without applying `ShaderRuntimeChecks`.
   Grant `shader.loops` only to mods you trust.
-- **Script API (`engine.shader`, version 1).** All calls are scoped to the calling mod; anything
+- **Script API (`engine.shader`, version 2).** All calls are scoped to the calling mod; anything
   else returns `Unknown` (3) and ordinary failures never trap:
   `enable(name) -> i32`, `disable(name) -> i32`,
   `set4(name, slot: i32, x: f32, y: f32, z: f32, w: f32) -> i32`,
   `status(name) -> i32`, `material_id(name) -> i64` (positive `MaterialHandle.id` or negative status),
-  `draw_sprite(name, x, y, width, height, radians, r, g, b, a, d0x, d0y, d0z, d0w, d1x, d1y, d1z, d1w) -> i32`
-  (queues one sprite quad during the open submission window; all numeric parameters are `f32`).
+  `draw_sprite(name, layer: i32, pos: Vec2, size: Vec2, color: Vec4) -> i32`,
+  `draw_sprite_ex(name, layer: i32, pos: Vec2, size: Vec2, radians: f32, color: Vec4, data0: Vec4, data1: Vec4) -> i32`
+  (queues one sprite quad on `layer` during the open submission window; vectors use the canonical `BukeVec2`/`BukeVec4` wire layout, non-finite values return `BadArgument`).
 - **Status codes.** `0` Ready, `1` Pending, `2` Disabled, `3` Unknown, `4` Denied, `5` Unsupported,
   `6` BadArgument, `7` Limit, `8` Pipeline, `9` DeviceLost. Compute shaders validate and register
   but return `Denied` or `Unsupported` on activation.
