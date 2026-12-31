@@ -4,6 +4,7 @@
 //! BEFORE either register-measurement pass runs, so the probe and real runs emit identical IDs.
 
 use super::Body;
+use crate::ast::CompiledSystemKind;
 use crate::check::{Checked, ClosureId, ParamInfo};
 use crate::metadata::{ClassId, ClassKind, ContextKind, TargetId};
 use std::collections::HashMap;
@@ -53,6 +54,8 @@ pub(crate) struct LinkPlan {
     pub bodies: Vec<Body>,
     pub init_pos: Option<u32>,
     pub frame_pos: Option<u32>,
+    /// Exported `(name, pos)` wrappers for decorated non-`frame` frame systems, in declaration order.
+    pub system_frame_pos: Vec<(String, u32)>,
     pub eval_pos: Option<u32>,
     pub task_pos: Option<u32>,
     pub script_pos: Vec<u32>,
@@ -98,6 +101,15 @@ impl LinkPlan {
         if let Some(u) = user_frame {
             plan.frame_pos = Some(crate::num::u32_of(plan.bodies.len()));
             plan.bodies.push(Body::Frame { user: u });
+        }
+        for sys in &ck.program.systems {
+            if sys.kind == CompiledSystemKind::Frame
+                && sys.export != "frame"
+                && let Some(u) = ck.func_by_name(&sys.export)
+            {
+                plan.system_frame_pos.push((sys.export.clone(), crate::num::u32_of(plan.bodies.len())));
+                plan.bodies.push(Body::Frame { user: u });
+            }
         }
         for k in 0..ck.program.scripts.len() {
             plan.script_pos.push(crate::num::u32_of(plan.bodies.len()));
@@ -174,6 +186,7 @@ impl LinkPlan {
             bodies: Vec::new(),
             init_pos: None,
             frame_pos: None,
+            system_frame_pos: Vec::new(),
             eval_pos: None,
             task_pos: None,
             script_pos: Vec::new(),

@@ -15,7 +15,7 @@ mod query;
 #[cfg(test)]
 mod tests;
 
-use crate::ast::{AbiTy, ExprId};
+use crate::ast::{AbiTy, CompiledSide, ExprId};
 use crate::check::{AwaitKind, Builtin, ClosureId, ConstValue, Method, Type, TypeTestTarget};
 use crate::class;
 use crate::diag::{Diagnostic, Span};
@@ -189,6 +189,8 @@ pub struct Decl {
     /// Known callable signature when this binding is a callable or initialized from one.
     pub signature: Option<CallableSig>,
     pub provide_sig: Option<ProvideSig>,
+    /// System side decorator (`@server_system`, `@client_system`, `@hybrid_system`), if present.
+    pub side: Option<CompiledSide>,
     pub const_value: Option<ConstValue>,
     pub doc: String,
     pub import_path: Option<String>,

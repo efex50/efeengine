@@ -22,6 +22,8 @@ efa = { path = "../efa", features = ["wasm", "buke"] }
 efemod = { path = "../efemod", features = ["write"] }
 buke = { path = "../buke" }
 buke-rt = { path = "../buke-rt" }
+efe-native-abi = { path = "../efe-native-abi" }
+blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
 toml = "1"
 lsp-server = "0.10"
 lsp-types = "0.97"

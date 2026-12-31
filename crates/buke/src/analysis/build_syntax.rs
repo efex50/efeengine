@@ -2,7 +2,7 @@
 //! fallback index construction (used when parsing or class lowering reports errors).
 
 use super::*;
-use crate::ast::{Block, ClassDecl, Expr, ExprKind, FuncDecl, Ident, Program, Stmt, StmtKind, TypeExpr, TypeKind};
+use crate::ast::{Block, ClassDecl, CompiledSide, Expr, ExprKind, FuncDecl, Ident, Program, Stmt, StmtKind, TypeExpr, TypeKind};
 use crate::check::Type;
 use crate::diag::Span;
 use crate::parser;
@@ -188,6 +188,7 @@ pub(super) fn blank_decl(name: String, kind: DeclKind, span: Span, full_span: Sp
         written_ty: None,
         signature: None,
         provide_sig: None,
+        side: None,
         const_value: None,
         doc: String::new(),
         import_path: None,
@@ -476,6 +477,8 @@ impl SyntaxWalker<'_> {
         d.class = self.class_id;
         d.func_owner = self.func_owner;
         d.signature = Some(sig_from_ast(self.src, &f.params, f.ret.as_ref(), is_method));
+        d.side =
+            if top_level && !is_method { f.decorators.iter().find_map(|dec| CompiledSide::from_decorator(&dec.name.name)) } else { None };
         d.doc = docstring_of(&f.body);
         d.ty = Type::Callable;
         let detail = self.index.format_decl_header(&d);
@@ -538,6 +541,7 @@ impl SyntaxWalker<'_> {
         };
         let mut d = blank_decl(c.name.name.clone(), kind, c.name.span, c.span);
         d.ast_id = Some(c.name.id);
+        d.side = if is_script { c.decorators.iter().find_map(|dec| CompiledSide::from_decorator(&dec.name.name)) } else { None };
         d.doc = c.doc.clone().unwrap_or_default();
         let detail = self.index.format_decl_header(&d);
         let did = self.add_decl(d, true);

@@ -33,10 +33,13 @@ const KEYWORDS: &[&str] = &[
 ];
 const TYPES: &[&str] = &["Any", "Callable", "Dict", "Entity", "List", "Vec2", "Vec3", "Vec4", "bool", "bytes", "float", "int", "str"];
 const DECORATORS: &[(&str, &str)] = &[
+    ("client_system", "Runs a free `func` or `@script` class on clients (and engines with no role)."),
     ("component", "A struct stored on entities (mods only)."),
     ("event", "An event this mod sends (mods only)."),
+    ("hybrid_system", "Runs a free `func` or `@script` class on every engine regardless of role."),
     ("provide", "A function other modules can import (mods only)."),
     ("script", "A class attached to entities with `script.attach`."),
+    ("server_system", "Runs a free `func` or `@script` class on servers (and engines with no role)."),
 ];
 
 struct Items {

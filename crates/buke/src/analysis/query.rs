@@ -540,11 +540,16 @@ impl SemanticIndex {
         }
         match d.kind {
             DeclKind::Func | DeclKind::LocalFunc | DeclKind::Method | DeclKind::PreludeFunc => {
+                let side = if d.kind == DeclKind::Func {
+                    d.side.map_or_else(String::new, |s| format!("@{} ", s.decorator_name()))
+                } else {
+                    String::new()
+                };
                 if let Some(sig) = &d.signature {
                     let r = if sig.ret_text.is_empty() { String::new() } else { format!(" -> {}", sig.ret_text) };
-                    return format!("func {}({}){r}", d.name, sig.param_labels_no_default().join(", "));
+                    return format!("{side}func {}({}){r}", d.name, sig.param_labels_no_default().join(", "));
                 }
-                format!("func {}()", d.name)
+                format!("{side}func {}()", d.name)
             }
             DeclKind::Lambda => {
                 if let Some(sig) = &d.signature {
@@ -554,7 +559,14 @@ impl SemanticIndex {
                 "fn()".into()
             }
             DeclKind::Class | DeclKind::ScriptClass => {
-                let prefix = if d.kind == DeclKind::ScriptClass { "@script class " } else { "class " };
+                let prefix = if d.kind == DeclKind::ScriptClass {
+                    match d.side {
+                        Some(s) => format!("@{} @script class ", s.decorator_name()),
+                        None => "@script class ".to_string(),
+                    }
+                } else {
+                    "class ".to_string()
+                };
                 let base = d
                     .class
                     .and_then(|cid| self.class(cid))

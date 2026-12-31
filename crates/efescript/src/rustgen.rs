@@ -39,7 +39,7 @@ const PRIMS: &[&str] =
     &["bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64"];
 
 /// The Rust spelling of an index name, `r#`-escaped when it is a keyword.
-fn ident(name: &str, what: &str) -> Result<String, RustgenError> {
+pub(crate) fn ident(name: &str, what: &str) -> Result<String, RustgenError> {
     if name == "_" || NO_RAW.contains(&name) {
         return err(format!("{what} `{name}` cannot be used as a Rust name (not even as `r#{name}`); rename it in the index"));
     }
@@ -50,7 +50,7 @@ fn ident(name: &str, what: &str) -> Result<String, RustgenError> {
     }
 }
 
-fn type_ident(name: &str, what: &str) -> Result<String, RustgenError> {
+pub(crate) fn type_ident(name: &str, what: &str) -> Result<String, RustgenError> {
     if name.starts_with("mod:") {
         return err(format!("{what} `{name}` is a mod-defined component and has no Rust name"));
     }
@@ -100,7 +100,7 @@ fn supers(n: usize) -> String {
 
 /// `///` lines for an index doc: leading blanks trimmed (so a doc never becomes an indented
 /// code block) and code fences escaped (so it never becomes a doctest).
-fn doc(out: &mut String, indent: &str, text: &str) {
+pub(crate) fn doc(out: &mut String, indent: &str, text: &str) {
     for line in escape::lines(text) {
         let line = line.trim().replace("```", "\\`\\`\\`").replace("~~~", "\\~\\~\\~");
         let _ = writeln!(out, "{}", format!("{indent}/// {line}").trim_end());
@@ -493,7 +493,7 @@ fn scalar_rust(t: &ApiType) -> &'static str {
     }
 }
 
-fn prim_rust(p: Prim) -> String {
+pub(crate) fn prim_rust(p: Prim) -> String {
     match p {
         Prim::Entity => "::efe_guest::Entity".into(),
         p @ (Prim::U8
