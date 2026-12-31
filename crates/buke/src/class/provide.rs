@@ -2,7 +2,7 @@
 
 use super::{MAX_PROVIDE_PARAMS, ProvideInfo};
 use crate::ast::*;
-use crate::diag::{Diagnostic, Span};
+use crate::diag::Diagnostic;
 
 /// Maps a source type annotation to a cross-module ABI type.
 ///
@@ -69,20 +69,6 @@ fn type_text(t: &TypeKind) -> String {
         TypeKind::Bytes => "bytes".into(),
         TypeKind::Entity => "Entity".into(),
     }
-}
-
-/// The first `return <value>` of `b`.
-#[expect(clippy::wildcard_enum_match_arm, reason = "the other node kinds share one rule")]
-fn value_return(b: &Block) -> Option<Span> {
-    b.stmts.iter().find_map(|s| match &s.kind {
-        StmtKind::Return(Some(e)) => Some(e.span),
-        StmtKind::If { arms, else_body } => {
-            arms.iter().find_map(|(_, b)| value_return(b)).or_else(|| else_body.as_ref().and_then(value_return))
-        }
-        StmtKind::While { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::ForIn { body, .. } => value_return(body),
-        StmtKind::Match { arms, .. } => arms.iter().find_map(|a| value_return(&a.body)),
-        _ => None,
-    })
 }
 
 /// Validates the signature of a `@provide` function, rewrites its types for the checker and

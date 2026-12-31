@@ -20,7 +20,15 @@ impl Parser {
                 _ => self.stmt_into(&mut stmts),
             }
         }
-        Program { stmts, node_count: self.next_id, scripts: Vec::new(), components: Vec::new(), events: Vec::new(), provides: Vec::new() }
+        Program {
+            stmts,
+            node_count: self.next_id,
+            scripts: Vec::new(),
+            components: Vec::new(),
+            events: Vec::new(),
+            provides: Vec::new(),
+            systems: Vec::new(),
+        }
     }
 
     pub(super) fn stmt_into(&mut self, out: &mut Vec<Stmt>) {
