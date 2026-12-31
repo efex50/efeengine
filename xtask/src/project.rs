@@ -11,8 +11,10 @@ pub const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
 #[derive(Debug, Clone)]
 pub struct Example {
-    /// Directory name under examples/.
+    /// Directory name under examples/, or of the game's own folder (docs/STANDALONE.md).
     pub dir: String,
+    /// The folder of the package.
+    pub path: PathBuf,
     /// Cargo package name.
     pub package: String,
     /// Has a `[[bin]] name = "native"` target.
@@ -41,11 +43,13 @@ impl Project {
             .into_iter()
             .filter_map(|p| {
                 let dir = p.manifest_path.parent()?;
-                if dir.parent()? != examples_dir.as_path() {
+                // The root package of a workspace is a standalone game; the engine has none.
+                if dir.parent()? != examples_dir.as_path() && dir != root.as_path() {
                     return None;
                 }
                 Some(Example {
                     dir: dir.file_name()?.to_string(),
+                    path: dir.to_path_buf().into_std_path_buf(),
                     package: p.name.to_string(),
                     native_bin: p.targets.iter().any(|t| (p.name == t.name || t.name == "native") && t.kind.contains(&TargetKind::Bin)),
                 })

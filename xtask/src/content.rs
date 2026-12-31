@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::project::{Example, Project};
-use crate::util::{dry_run, root, step, warn};
+use crate::util::{dry_run, step, warn};
 
 const CONTENT_DIRS: [&str; 3] = ["assets", "scenes", "prefabs"];
 
@@ -132,7 +132,7 @@ fn assemble_scripts(
 
 /// The whole content step for `ex`. Call it after the API index export.
 pub fn package(project: &Project, ex: &Example, out: &Path) -> Result<()> {
-    let example = root().join("examples").join(&ex.dir);
+    let example = &ex.path;
     let scripts = example.join("scripts");
     if dry_run() {
         println!("[dry-run] copy examples/{}/{{assets,scenes,prefabs}} into {}", ex.dir, out.display());
@@ -141,7 +141,7 @@ pub fn package(project: &Project, ex: &Example, out: &Path) -> Result<()> {
         }
         return Ok(());
     }
-    copy_content(&example, out)?;
+    copy_content(example, out)?;
     let index = crate::mods::game_index_path(project, ex);
     assemble_scripts(&scripts, out, index.is_file().then_some(index.as_path()), &|index, name| crate::mods::fragments_for(ex, index, name))
 }

@@ -585,7 +585,7 @@ fn editor_session(project: &Project, ex: &Example, release: bool, scripts: Optio
 
 /// True when the example's sources start the editor link (`EditorLink::from_env`).
 fn links_editor(ex: &Example) -> bool {
-    let src = root().join("examples").join(&ex.dir).join("src");
+    let src = ex.path.join("src");
     std::fs::read_dir(src)
         .map(|rd| rd.flatten().any(|e| std::fs::read_to_string(e.path()).map(|t| t.contains("EditorLink")).unwrap_or(false)))
         .unwrap_or(false)
@@ -615,7 +615,7 @@ fn list() -> Result<()> {
         println!("no examples found");
     }
     for e in &project.examples {
-        let scripts = std::fs::read_dir(root().join("examples").join(&e.dir).join("scripts"))
+        let scripts = std::fs::read_dir(e.path.join("scripts"))
             .map(|d| d.filter_map(|f| f.ok()).filter(|f| f.path().extension().is_some_and(|x| x == "efa")).count())
             .unwrap_or(0);
         println!("{} (package {}, native bin: {}, scripts: {scripts})", e.dir, e.package, if e.native_bin { "yes" } else { "no" });

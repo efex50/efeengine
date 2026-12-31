@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::project::{Example, Project, WASM_TARGET};
 use crate::toolchain;
-use crate::util::{cargo_nightly, color, dry_run, root, run, show, step};
+use crate::util::{cargo_nightly, color, dry_run, engine_root, root, run, show, step};
 
 /// The flags of the single-threaded variant. `CARGO_ENCODED_RUSTFLAGS` replaces all of
 /// `.cargo/config.toml`'s flags: its shared-memory linker arguments must not apply.
@@ -86,13 +86,13 @@ pub fn build(project: &Project, ex: &Example, release: bool, variants: &[Variant
         crate::mods::pack_into(project, ex, &crate::mods::game_index_path(project, ex), &out.join("mods"))?;
         return Ok(out);
     }
-    copy_template(&root().join("templates/web"), &out, &crate_name, &ex.dir)?;
+    copy_template(&engine_root().join("templates/web"), &out, &crate_name, &ex.dir)?;
     crate::api::copy_into_dist(project, ex, &out);
     crate::content::package(project, ex, &out)?;
     // After the content, so that files in examples/<ex>/web/ win.
-    copy_overrides(&root().join("examples").join(&ex.dir).join("web"), &out)?;
+    copy_overrides(&ex.path.join("web"), &out)?;
     crate::mods::pack_into(project, ex, &crate::mods::game_index_path(project, ex), &out.join("mods"))?;
-    crate::branding::apply(&root().join("examples").join(&ex.dir), &out, &ex.dir)?;
+    crate::branding::apply(&ex.path, &out, &ex.dir)?;
     crate::branding::handle_mod_files(&out)?;
     // Last: it hashes everything emitted above.
     crate::pwa::finalize(&out)?;
@@ -219,7 +219,7 @@ mod tests {
         let out = std::env::temp_dir().join(format!("xtask-web-tpl-{}", std::process::id()));
         let _ = fs::remove_dir_all(&out);
         fs::create_dir_all(&out).unwrap();
-        let tpl = root().join("templates/web");
+        let tpl = engine_root().join("templates/web");
         copy_template(&tpl, &out, "my_game", "my-game").unwrap();
         let manifest = fs::read_to_string(out.join("manifest.webmanifest")).unwrap();
         assert!(manifest.contains("\"name\": \"my-game\""), "{manifest}");

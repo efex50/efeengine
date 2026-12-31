@@ -131,7 +131,7 @@ pub fn api_export(project: &Project, ex: &Example, output: Option<PathBuf>, rele
 /// into `<profile dir>/scripts/`. Returns that directory when there are scripts. A missing index
 /// is a warning: the game does not need it to run.
 pub fn after_native_build(project: &Project, ex: &Example, release: bool) -> Result<Option<PathBuf>> {
-    let sources = script_sources(&root().join("examples").join(&ex.dir).join("scripts"))?;
+    let sources = script_sources(&ex.path.join("scripts"))?;
     let efapi = profile_dir(project, release).join(format!("{}.efapi", ex.dir));
     step(format!("writing {}", efapi.display()));
     if let Err(e) = run_export(&native_bin(project, ex, release), &efapi) {
@@ -167,7 +167,7 @@ pub fn after_native_build(project: &Project, ex: &Example, release: bool) -> Res
 /// listing the diagnostics of every script that does not assemble, and with a clear error when a
 /// needed mod folder cannot be found or built.
 pub fn check_scripts(project: &Project, ex: &Example) -> Result<()> {
-    let sources = script_sources(&root().join("examples").join(&ex.dir).join("scripts"))?;
+    let sources = script_sources(&ex.path.join("scripts"))?;
     if sources.is_empty() {
         println!("{}: no scripts to check", ex.dir);
         return Ok(());

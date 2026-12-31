@@ -18,8 +18,17 @@ pub fn dry_run() -> bool {
     DRY_RUN.load(Ordering::Relaxed)
 }
 
-/// Repository root (the workspace this xtask lives in).
+/// The workspace to build: `EFE_PROJECT` (a game that lives outside the engine repository, see
+/// docs/STANDALONE.md), else the engine repository.
 pub fn root() -> PathBuf {
+    match std::env::var_os("EFE_PROJECT") {
+        Some(dir) if !dir.is_empty() => std::path::absolute(&dir).unwrap_or_else(|_| dir.into()),
+        _ => engine_root(),
+    }
+}
+
+/// The engine repository (the workspace this xtask lives in), with `templates/`.
+pub fn engine_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask lives inside the workspace").to_path_buf()
 }
 

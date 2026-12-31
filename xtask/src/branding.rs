@@ -275,7 +275,7 @@ mod tests {
             if let Some(p) = efproj {
                 fs::write(dir.join("g.efproj"), p).unwrap();
             }
-            let tpl = crate::util::root().join("templates/web");
+            let tpl = crate::util::engine_root().join("templates/web");
             let html = fs::read_to_string(tpl.join("index.html")).unwrap().replace("{{TITLE}}", "coin_dash");
             fs::write(dir.join("dist/index.html"), html).unwrap();
             // A wide source: the left half opaque green, the right half transparent.

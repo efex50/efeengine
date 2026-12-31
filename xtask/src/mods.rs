@@ -21,7 +21,7 @@ use crate::util::{dry_run, root, step, warn};
 
 /// `examples/<example>/mods`.
 fn mods_dir(ex: &Example) -> PathBuf {
-    root().join("examples").join(&ex.dir).join("mods")
+    ex.path.join("mods")
 }
 
 /// Where `api` writes the game's index: `target/efapi/<example>.efapi`.

@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn the_shipped_template_has_the_placeholder_once() {
-        let sw = fs::read_to_string(crate::util::root().join("templates/web/sw.js")).unwrap();
+        let sw = fs::read_to_string(crate::util::engine_root().join("templates/web/sw.js")).unwrap();
         assert_eq!(sw.matches(PLACEHOLDER).count(), 1);
     }
 
