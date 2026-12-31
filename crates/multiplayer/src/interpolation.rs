@@ -97,11 +97,12 @@ pub(crate) struct Interpolation {
 
 impl Interpolation {
     /// Keep the interpolated values of the mirror as they were at server tick `tick`.
+    /// Components on the client's own `avatar` are included when interpolated and not predicted.
     pub fn push(&mut self, tick: u32, mirror: &Mirror, replication: &Replication, avatar: u64) {
         let mut sample = Sample::new();
-        for (&id, components) in mirror.entities.iter().filter(|&(&id, _)| id != avatar) {
+        for (&id, components) in &mirror.entities {
             for (&schema, wire) in components {
-                if replication.entry(schema).is_some_and(|e| e.mode.interpolated) {
+                if replication.entry(schema).is_some_and(|e| e.mode.interpolated && !(id == avatar && e.mode.predicted)) {
                     sample.insert((id, schema), wire.clone());
                 }
             }
@@ -149,7 +150,8 @@ impl Interpolation {
                 Some((&to, b)) => {
                     let span = f64::from(to) - f64::from(*at);
                     let t = if span > 0.0 { ((play - f64::from(*at)) / span).clamp(0.0, 1.0) } else { 1.0 };
-                    entry.schema.lerp(a, b, t as f32)
+                    let t = if t.is_finite() { t as f32 } else { 1.0 };
+                    entry.interpolate(a, b, t)
                 }
                 None => a.clone(),
             };

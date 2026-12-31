@@ -1,6 +1,6 @@
 # Multiplayer
 
-`efeengine-multiplayer` is server-authoritative: clients send only input, the server simulates and sends component state back. The client predicts its own avatar and interpolates everyone else.
+`efeengine-multiplayer` is server-authoritative: clients send only input, the server simulates and sends component state back. The client predicts its own avatar for `PREDICTED` components, receives authoritative updates directly (`LATEST`) or smoothly interpolated (`INTERPOLATED`) for unpredicted components on its own avatar, and interpolates everyone else.
 
 A server and a client over the built-in simulated network:
 
@@ -89,8 +89,10 @@ These methods are the trait `NetAppExt` on `Engine`; call them before the first 
 |---|---|
 | `LATEST` | the newest value |
 | `PREDICTED` | own avatar: simulated locally, corrected from the server |
-| `.interpolated()` | other entities: slightly in the past, blended |
+| `.interpolated()` | other entities, and own avatar when not predicted: slightly in the past, blended |
 | `.smoothed()` | predicted, and corrections fade out (`Config::smoothing`: `half_life`, `snap_distance`) |
+
+Call `Replication::set_interpolator::<T>(fn(T, T, f32) -> T)` after `replicate::<T>` to override the default float blend for `T` (for example shortest-path angles/quaternions or snapping when a discontinuity counter changes). It is local to the client and does not change `schema_hash`.
 
 ## Input and simulation
 
