@@ -105,14 +105,18 @@ fn a_queue_that_drains_only_partly_is_counted_by_what_was_written() {
     client.send(chunk).expect("there is room again");
 }
 
-/// The status line the server answers a handshake carrying `origin` with.
-fn handshake(listener: &mut WsListener, origin: &str) -> String {
+/// The status line the server answers a handshake carrying `origins` headers with.
+fn handshake_with_origins(listener: &mut WsListener, origins: &[&str]) -> String {
     let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     // Sent in two parts: the server has to resume the handshake.
     stream.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n").unwrap();
     std::thread::sleep(Duration::from_millis(20));
     let _ = listener.accept();
-    write!(stream, "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: {origin}\r\n\r\n").unwrap();
+    write!(stream, "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n").unwrap();
+    for origin in origins {
+        write!(stream, "Origin: {origin}\r\n").unwrap();
+    }
+    write!(stream, "\r\n").unwrap();
     stream.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
     let mut reply = [0; 12];
     until(|| {
@@ -123,11 +127,28 @@ fn handshake(listener: &mut WsListener, origin: &str) -> String {
     String::from_utf8_lossy(&reply).into_owned()
 }
 
+fn handshake(listener: &mut WsListener, origin: &str) -> String {
+    handshake_with_origins(listener, &[origin])
+}
+
 #[test]
 fn origins_are_checked() {
     let (mut listener, _) = server(WsConfig { allowed_origins: Some(vec!["https://game.example".into()]), ..WsConfig::default() });
     assert_eq!(handshake(&mut listener, "https://game.example"), "HTTP/1.1 101");
     assert_eq!(handshake(&mut listener, "https://evil.example"), "HTTP/1.1 403");
+    assert_eq!(handshake_with_origins(&mut listener, &[]), "HTTP/1.1 101");
+    assert_eq!(handshake_with_origins(&mut listener, &["https://game.example", "https://evil.example"]), "HTTP/1.1 403");
+
+    let (mut strict, _) =
+        server(WsConfig { allowed_origins: Some(vec!["https://game.example".into()]), allow_missing_origin: false, ..WsConfig::default() });
+    assert_eq!(handshake(&mut strict, "https://game.example"), "HTTP/1.1 101");
+    assert_eq!(handshake(&mut strict, "https://evil.example"), "HTTP/1.1 403");
+    assert_eq!(handshake_with_origins(&mut strict, &[]), "HTTP/1.1 403");
+    assert_eq!(handshake_with_origins(&mut strict, &["https://game.example", "https://game.example"]), "HTTP/1.1 403");
+
+    let (mut deny_all, _) = server(WsConfig { allowed_origins: Some(vec![]), allow_missing_origin: false, ..WsConfig::default() });
+    assert_eq!(handshake(&mut deny_all, "https://game.example"), "HTTP/1.1 403");
+    assert_eq!(handshake_with_origins(&mut deny_all, &[]), "HTTP/1.1 403");
 }
 
 #[test]

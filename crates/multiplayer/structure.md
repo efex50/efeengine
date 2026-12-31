@@ -13,10 +13,12 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 | `src/input.rs`, `src/sim.rs`, `src/history.rs`, `src/interpolation.rs` | inputs, shared step, prediction history, remote interpolation (below) |
 | `src/link.rs` | per-peer sequence, `Framing` enforcement, fragmentation, separate ordinary/large-slot outbox, stale state replacement, explicit `LinkError`, rate limit |
 | `src/rooms/` | `RoomServer` / `RoomClient`: independent worlds behind one transport (below) |
-| `src/transport/` | `Transport` trait (`framing`, `begin_tick`), `framing.rs` (`Framing::LinkFragments` / `Framing::Whole`, `without_overhead`, `FramingError`), `mux.rs` (`TransportMux`, `ListenerId`), and `SimulatedTransport` |
-| `src/transport/renet/` | feature `renet` (native only): encrypted authenticated UDP (`RenetServerTransport`, `RenetClientTransport`, `ServerKey`, `ConnectTokenBytes`, `local_connect_token`) |
+| `src/transport/` | `Transport` trait (`framing`, `begin_tick`, `peer_identity`), `framing.rs` (`Framing::LinkFragments` / `Framing::Whole`, `without_overhead`, `FramingError`), `mux.rs` (`TransportMux`, `ListenerId`), and `SimulatedTransport` |
+| `src/transport/admission.rs` | transport-neutral admission: `EFAD` encode/strict decode, `EFTK`/`EFAR` messages, `AdmissionLedger`, `SharedAdmissionLedger`, `AdmissionPolicy`, `PeerIdentity`, `PeerAuthenticator`, `PeerIdentities`, `TicketBytes`, `WsAdmissionReason`, origin and URL secret checks |
+| `src/transport/admission/{store,issuer,ws}.rs` | native `TicketStore` / `SharedTicketStore` (domain-separated `blake3` `TicketHash`, constant-time equality); native `issue_admission` / `issue_browser_ticket*`; feature `websocket`: `AdmittedWebSocketClient` (native + browser) and `AdmittedWebSocketServer` (native, wraps `WsListener`) |
+| `src/transport/renet/` | feature `renet` (native only): encrypted authenticated UDP (`RenetServerTransport`, `bind_with_admission`, `RenetAdmission`, `RenetClientTransport`, `ServerKey`, `ConnectTokenBytes`, `local_connect_token`), `issuer.rs` (`IssuerConfig`, `IssuedToken`, `issue_connect_token`) |
 | `src/transport/tcp.rs` | native `TcpServer` / `TcpClient`: `u32` length + channel byte frames, bounded queues (state dropped, full control queue disconnects), connection, accept-rate and first-frame limits (`TcpConfig`) |
-| `src/transport/websocket.rs` | feature `websocket` (enables `websocket-tls`): `WebSocketServer` (native, `ws://`), `WebSocketClient` (native and browser, `ws://` and `wss://`) |
+| `src/transport/websocket.rs` | feature `websocket` (enables `websocket-tls`): `WebSocketServer` (native, `ws://`, `allow_missing_origin` defaults to `true`), `WebSocketClient` (native and browser, `ws://` and `wss://`) |
 | `examples/websocket_*`, `tests/web/`, `tests/websocket_tls.rs` | browser test (wasm client against a native server) and native `wss://` TLS tests |
 | `src/transport/udp/` | `UdpTransport` (native): `mod` connections and handshake, `admission` cookie and per-address shares, `wire` datagram format, `reliable` ordered stream |
 | `src/side.rs` | re-exports `Role` and `Side` from `efeengine_core::efemod::systems`, plus `SideSystems` and what the system macros call (macros: `crates/core/macros/src/side.rs`) |
@@ -114,7 +116,10 @@ the extracted `udp_proxy.rs`), TCP, WebSocket (`--features websocket`) and encry
 token, tampered datagrams, redaction and mixed `TransportMux`). `tests/udp.rs` keeps UDP-only
 cookie, amplification and 1,200-byte datagram assertions. `tests/rooms_mux.rs` covers mixed framing
 through rooms and `TransportMux`, single-counted `ROOM_ENVELOPE_LEN`, and room backlog/inbox byte
-bounds.
+bounds. `tests/admission.rs` covers `EFAD` and `EFTK`/`EFAR` over real sockets (valid, expired,
+replayed, concurrent, forged, wrong room, wrong and missing origin, unadmitted flood/timeout/rate
+limits, ledger full, shared cross-transport ledger, `TransportMux` + `RoomServer` isolation, and
+secret redaction).
 
 `examples/net_game` uses TCP, UDP and WebSocket; its server listens on several at once through
 `transport::mux::TransportMux`, and its client also runs in the browser.
@@ -252,4 +257,10 @@ client uses `RoomClient::install` instead of `MultiplayerPlugin::client`, then `
   `begin_tick` is forwarded once per update (including while `RoomClient` waits in the lobby).
 - `TransportMux` allocates monotonic checked global `PeerId`s with generations, drops stale events
   from locally closed peers, polls listeners round-robin (with optional per-tick limit via
-  `set_poll_limit`), delegates `framing(peer)`, and flushes every listener including idle ones.
+  `set_poll_limit`), delegates `framing(peer)` and `peer_identity(peer)`, and flushes every
+  listener including idle ones.
+- Admission is optional (`RoomsConfig::require_admission` defaults to `false`). When enabled,
+  peers without a verified `PeerIdentity` are refused with `RoomReason::Unauthorized`, and peers
+  carrying `authorized_room: Some(id)` cannot join or create any other room. `Pipe` carries each
+  peer's `PeerIdentity` into the room engine's `PeerIdentities` resource before `Connected` reaches
+  `ServerSession` and `on_join`.

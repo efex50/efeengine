@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::transport::admission::PeerIdentity;
 use crate::transport::{Channel, Framing, PeerId, Transport, TransportError, TransportEvent};
 
 #[derive(Default)]
@@ -20,6 +21,8 @@ pub(super) struct PipeState {
     pub blocked: BTreeSet<PeerId>,
     /// Per-peer effective framing (already reduced by `ROOM_ENVELOPE_LEN` once).
     pub framings: BTreeMap<PeerId, Framing>,
+    /// Verified admission identities for peers currently in or entering this room.
+    pub identities: BTreeMap<PeerId, PeerIdentity>,
     /// Fallback when a peer has no specific entry.
     pub max_packet: usize,
     /// The peer of the `Disconnected` event handed out last.
@@ -66,7 +69,10 @@ impl Transport for Pipe {
             }
         }
         s.leaving = match event {
-            Some(TransportEvent::Disconnected(id)) => Some(id),
+            Some(TransportEvent::Disconnected(id)) => {
+                s.identities.remove(&id);
+                Some(id)
+            }
             _ => None,
         };
         Ok(event)
@@ -102,5 +108,9 @@ impl Transport for Pipe {
     fn framing(&self, peer: PeerId) -> Framing {
         let s = self.lock();
         s.framings.get(&peer).copied().unwrap_or(Framing::LinkFragments { max_packet: s.max_packet })
+    }
+
+    fn peer_identity(&self, peer: PeerId) -> Option<PeerIdentity> {
+        self.lock().identities.get(&peer).copied()
     }
 }

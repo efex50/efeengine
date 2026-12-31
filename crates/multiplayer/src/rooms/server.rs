@@ -17,6 +17,7 @@ use super::{RoomId, RoomInfo, SceneCatalogue};
 use crate::input::NetInput;
 use crate::plugin::{Config, MultiplayerPlugin};
 use crate::server::ServerSession;
+use crate::transport::admission::{PeerAuthenticator, PeerIdentity};
 use crate::transport::{Channel, PeerId, Transport, TransportError, TransportEvent};
 
 /// Bad or excess packets outside a room session within [`STRIKE_WINDOW`] after which a peer is
@@ -46,6 +47,9 @@ pub struct RoomsConfig {
     pub empty_timeout: Duration,
     /// A peer that stays outside every room this long is disconnected.
     pub lobby_timeout: Duration,
+    /// When `true`, peers without a verified admission identity are refused with
+    /// [`RoomReason::Unauthorized`]. Defaults to `false` so LAN rooms keep working.
+    pub require_admission: bool,
     /// Source of the per-room seeds. Give each server run another one.
     pub seed: u64,
 }
@@ -62,6 +66,7 @@ impl Default for RoomsConfig {
             max_total_creates: 32,
             empty_timeout: Duration::from_secs(30),
             lobby_timeout: Duration::from_secs(60),
+            require_admission: false,
             seed: 0,
         }
     }
@@ -98,6 +103,7 @@ struct Room {
 struct Peer {
     /// Room and membership epoch.
     room: Option<(RoomId, u32)>,
+    identity: Option<PeerIdentity>,
     backlog: VecDeque<(Channel, Arc<[u8]>)>,
     backlog_bytes: usize,
     lobby_since: Duration,
@@ -158,6 +164,11 @@ impl<I: NetInput> RoomServer<I> {
 
     pub fn room_of(&self, peer: PeerId) -> Option<RoomId> {
         self.peers.get(&peer).and_then(|p| p.room).map(|(id, _)| id)
+    }
+
+    /// Verified admission identity of `peer`, if the underlying transport authenticated it.
+    pub fn peer_identity(&self, peer: PeerId) -> Option<&PeerIdentity> {
+        self.peers.get(&peer).and_then(|p| p.identity.as_ref())
     }
 
     /// Connected peers, in rooms or not.
@@ -325,6 +336,12 @@ impl<I: NetInput> RoomServer<I> {
         loop {
             match self.transport.poll() {
                 Ok(Some(TransportEvent::Connected(peer))) => {
+                    let identity = self.transport.peer_identity(peer);
+                    if self.config.require_admission && identity.is_none() {
+                        self.send_lobby(peer, &Message::RoomRefused { reason: RoomReason::Unauthorized });
+                        let _ = self.transport.disconnect(peer);
+                        continue;
+                    }
                     if self.peers.len() >= self.config.max_peers {
                         self.send_lobby(peer, &Message::RoomRefused { reason: RoomReason::Full });
                         let _ = self.transport.disconnect(peer);
@@ -333,6 +350,7 @@ impl<I: NetInput> RoomServer<I> {
                     let tokens = f64::from(self.config.session.limits.max_messages_per_second);
                     let new = Peer {
                         room: None,
+                        identity,
                         backlog: VecDeque::new(),
                         backlog_bytes: 0,
                         lobby_since: self.now,
@@ -421,6 +439,9 @@ impl<I: NetInput> RoomServer<I> {
         {
             let mut pipe = r.pipe.lock();
             pipe.framings.insert(peer, framing);
+            if let Some(identity) = p.identity {
+                pipe.identities.insert(peer, identity);
+            }
             pipe.inbox.push_back(TransportEvent::Connected(peer));
         }
         let message = Message::RoomJoined { epoch, room, kind: r.info.kind.clone(), scene: r.info.scene.clone() };
@@ -432,8 +453,28 @@ impl<I: NetInput> RoomServer<I> {
         if game != self.config.session.game {
             return Err(RoomReason::Game);
         }
+        let authorized_room = self.peers.get(&peer).and_then(|p| p.identity).and_then(|id| id.authorized_room);
         let current = self.room_of(peer);
         let max = self.config.max_players;
+        if let Some(allowed) = authorized_room {
+            let matches_allowed = |id: RoomId, kind: Option<&str>| {
+                self.rooms
+                    .get(&id)
+                    .is_some_and(|r| kind.is_none_or(|k| r.info.kind == k) && r.members.len() < max && Some(r.info.id) != current)
+            };
+            return match target {
+                JoinTarget::Id(id) if id == allowed => {
+                    let room = self.rooms.get(&id).ok_or(RoomReason::UnknownRoom)?;
+                    match () {
+                        () if current == Some(id) => Err(RoomReason::AlreadyThere),
+                        () if room.members.len() >= max => Err(RoomReason::Full),
+                        () => Ok(id),
+                    }
+                }
+                JoinTarget::Any { kind } | JoinTarget::AnyOrCreate { kind, .. } if matches_allowed(allowed, Some(&kind)) => Ok(allowed),
+                _ => Err(RoomReason::Unauthorized),
+            };
+        }
         let any = |kind: &str| {
             self.rooms.values().find(|r| r.info.kind == kind && r.members.len() < max && Some(r.info.id) != current).map(|r| r.info.id)
         };
@@ -585,4 +626,10 @@ fn mix(seed: u64, id: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+impl<I: NetInput> PeerAuthenticator for RoomServer<I> {
+    fn identity(&self, peer: PeerId) -> Option<&PeerIdentity> {
+        self.peer_identity(peer)
+    }
 }
