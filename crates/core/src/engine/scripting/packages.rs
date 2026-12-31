@@ -265,17 +265,6 @@ impl Scripting {
         components: &[ModComponent],
         user_provided: bool,
     ) -> Result<Negotiated, ModError> {
-        // Package A4 will pass `manifest.systems` into `ModOptions` and the scheduler.
-        // Until then, refuse packages with explicit systems so they never run as if untagged.
-        if !manifest.systems.is_empty() {
-            return Err(ModError::Denied {
-                id: manifest.id.clone(),
-                reason: format!(
-                    "package declares {} explicit system(s), which this runtime does not support yet (requires package A4)",
-                    manifest.systems.len()
-                ),
-            });
-        }
         let imports = imports_of(module);
         let events: Vec<String> =
             module.data().event_namespaces().into_iter().filter(|ns| *ns != manifest.id).map(str::to_string).collect();
@@ -409,6 +398,7 @@ impl Scripting {
             memory_pages: grant.memory_pages,
             doc: Some(manifest.namespace_doc()),
             jit: grant.jit,
+            systems: manifest.systems.clone(),
         };
         let id = match self.load_mod_decoded(module, opts) {
             Ok(id) => id,
@@ -473,6 +463,7 @@ impl Scripting {
             });
         }
         let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components, user_provided)?;
+        let system_plan = super::system_plan::SystemPlan::build(&module, &manifest.systems)?;
         let routes = self.route_assets(&manifest, &assets)?;
         let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
         let doc = manifest.namespace_doc();
@@ -488,9 +479,9 @@ impl Scripting {
             std::mem::replace(&mut slot.jit, grant.jit),
         );
         #[cfg(feature = "buke")]
-        let reload = self.reload_module_buke(idx, module, version, buke_meta);
+        let reload = self.reload_module_buke(idx, module, version, buke_meta, Some(system_plan));
         #[cfg(not(feature = "buke"))]
-        let reload = self.reload_module(idx, module, version);
+        let reload = self.reload_module_with_plan(idx, module, version, Some(system_plan));
         match reload {
             Ok(()) => {
                 let slot = &mut self.modules[idx];

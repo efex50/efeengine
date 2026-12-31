@@ -344,6 +344,32 @@ built by `efemod::api_fragment(&manifest, &module)`.
 Mods register at any time, also after the game loop started: the lock of
 [SYSTEMS.md](SYSTEMS.md) is for the game's own registration.
 
+## System sides (package format 2)
+
+A package manifest with explicit `systems` (format version 2, validated against `module.efvm` by
+`efemod::validate_systems`) or a raw EFVM module loaded with `ModOptions::with_systems(...)` builds
+a `SystemPlan` once when the module is validated and instantiated (or reloaded).
+
+- **Role lookup:** `script_system` reads `Option<efemod::Role>` once per scripting phase and copies
+  it into the immutable `FrameView` shared across serial and parallel lanes. No `Role` resource
+  means every system runs (`Server`, `Client`, and `Hybrid`).
+- **Dispatch order per module:** pending role-neutral `init`, budget reset (one shared budget per
+  module), task cancellation and eligible task resumes, untagged conventional `frame(dt)` (if present
+  and `"frame"` is not explicitly declared), explicit frame systems in declaration order, then
+  eligible attached `Script` entries. An explicitly declared `"frame"` runs only at its declared
+  position.
+- **Disabled systems:** never enter the VM, consume no budget, and do not update `Script.state`.
+  Exhausting the shared module budget skips the rest of that module's work for the frame.
+- **Büke tasks and role switches:** tasks inherit their creator's module generation, system id, and
+  side (`init` and untagged entries are `Hybrid`). Tasks of an inactive side or old generation are
+  cancelled before they can resume (including sleeping tasks). On a role transition, `Script.state`
+  resets to `0` for entity entries leaving or re-entering eligibility; shared module globals survive
+  until reload.
+- **Reload:** package reloads (`watch_package`, `reload_mod`, `reload_mods`) validate and swap the
+  new `SystemPlan` with the new instance; if validation or linking fails, the previous instance and
+  plan keep running. Raw watched `.efvm` reloads retain and re-validate the original
+  `ModOptions::systems`.
+
 ## Content hash and `AlreadyLoaded`
 
 Loading a mod records `PackageInfo.hash` (blake3, 64 hex characters) and `PackageInfo.source`

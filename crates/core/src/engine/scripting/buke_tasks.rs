@@ -6,8 +6,10 @@
 //! and stages spawns emitted during `@script` entry calls.
 
 use buke_rt::{
-    ActiveTask, BukeHeap, BukeHost, ExecutionContext, Suspend, TaskLimits, TaskOwner, TaskState, WaitingFiber, Wake, gc_at_yield,
+    ActiveTask, BukeHeap, BukeHost, ExecutionContext, ORIGIN_SIDE_CLIENT, ORIGIN_SIDE_HYBRID, ORIGIN_SIDE_SERVER, Suspend, TaskLimits,
+    TaskOrigin, TaskOwner, TaskState, WaitingFiber, Wake, gc_at_yield,
 };
+use efemod::{Role, Side};
 use efevm::{Exit, FiberId, Instance, Module, Trap};
 use hecs::{Entity, World};
 
@@ -15,6 +17,27 @@ use super::buke_rt::{NS, script_state_roots};
 use super::host::{CallResults, RunError, ScriptHost, format_trap};
 use super::types::{LogLevel, ModuleId, Script};
 use crate::engine::types::{entity_from_bits, entity_to_bits};
+
+/// Encodes [`Side`] into the engine-independent byte stored in [`TaskOrigin`].
+pub(crate) const fn side_to_u8(side: Side) -> u8 {
+    match side {
+        Side::Hybrid => ORIGIN_SIDE_HYBRID,
+        Side::Server => ORIGIN_SIDE_SERVER,
+        Side::Client => ORIGIN_SIDE_CLIENT,
+    }
+}
+
+const fn side_from_u8(v: u8) -> Side {
+    match v {
+        ORIGIN_SIDE_SERVER => Side::Server,
+        ORIGIN_SIDE_CLIENT => Side::Client,
+        _ => Side::Hybrid,
+    }
+}
+
+const fn origin_is_eligible(origin: TaskOrigin, generation: u64, role: Option<Role>) -> bool {
+    origin.module_generation == generation && side_from_u8(origin.side).runs_on(role)
+}
 
 /// Outcome of driving one fiber through [`drive_host_buke`], using inline [`CallResults`] so
 /// steady-state calls returning up to 8 values never allocate.
@@ -207,13 +230,13 @@ impl ScriptHost {
         }
     }
 
-    /// Runs steps 1-3 of §8.5 for module `id`: cancel invalid script-owned tasks, snapshot ready
-    /// tasks and eligible queued spawns (kept rooted inside `TaskState`), and resume them in
-    /// creation-sequence order using the module's shared `remaining` budget.
+    /// Runs steps 1-3 of §8.5 for module `id`: cancel invalid, old-generation or disabled-side
+    /// tasks, snapshot ready tasks and eligible queued spawns (kept rooted inside `TaskState`),
+    /// and resume them in creation-sequence order using the module's shared `remaining` budget.
     ///
     /// Returns `true` when the module's budget was exhausted (or a task triggered `std.exit`), so
-    /// `frame(dt)` and entity script jobs are skipped for the rest of this frame.
-    pub(crate) fn run_module_tasks(&mut self, id: ModuleId) -> bool {
+    /// frame systems and entity script jobs are skipped for the rest of this frame.
+    pub(crate) fn run_module_tasks(&mut self, id: ModuleId, role: Option<Role>) -> bool {
         let Some(local) = self.local_index(id) else {
             return false;
         };
@@ -230,9 +253,12 @@ impl ScriptHost {
         let Some(mut inst) = slot.instance.take() else {
             return false;
         };
+        let generation = slot.generation;
         let frame = self.frame.clone();
         let now = frame.time.elapsed();
-        slot.buke_tasks.tasks.retain_owners(&mut inst, |owner, tasks| owner_is_valid(owner, id, tasks, &frame.world));
+        slot.buke_tasks.tasks.retain_owners_with_origin(&mut inst, |owner, origin, tasks| {
+            origin_is_eligible(origin, generation, role) && owner_is_valid(owner, id, tasks, &frame.world)
+        });
         if !slot.buke_tasks.tasks.has_work() {
             slot.instance = Some(inst);
             return false;
@@ -243,7 +269,7 @@ impl ScriptHost {
         let mut exhausted = false;
 
         while resumed < max_resumes {
-            let (budget, item, dispatcher) = {
+            let (budget, item, origin, dispatcher) = {
                 let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                 if slot.remaining == 0 {
                     exhausted = true;
@@ -252,14 +278,20 @@ impl ScriptHost {
                 let Some(item) = slot.buke_tasks.tasks.pop_ready() else {
                     break;
                 };
+                let seq = match &item {
+                    buke_rt::ReadyItem::Fiber(w) => w.sequence,
+                    buke_rt::ReadyItem::Spawn(s) => s.sequence,
+                };
+                let origin = slot.buke_tasks.tasks.origin_for(seq);
                 let dispatcher = slot.buke_meta.as_ref().and_then(|m| m.task_dispatcher);
-                (slot.remaining, item, dispatcher)
+                (slot.remaining, item, origin, dispatcher)
             };
 
             let (fiber, owner, seq) = match item {
                 buke_rt::ReadyItem::Fiber(w) => (w.fiber, w.owner, w.sequence),
                 buke_rt::ReadyItem::Spawn(s) => {
                     let Some(disp) = dispatcher else {
+                        self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.finish_origin(s.sequence);
                         resumed = resumed.saturating_add(1);
                         self.report_task(id, RunError::Trap("buke: missing $task dispatcher in runtime metadata".into()));
                         continue;
@@ -267,6 +299,7 @@ impl ScriptHost {
                     match inst.spawn_func(disp, &[s.callable, s.argv]) {
                         Ok(f) => (f, s.owner, s.sequence),
                         Err(e) => {
+                            self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.finish_origin(s.sequence);
                             resumed = resumed.saturating_add(1);
                             self.report_task(id, RunError::Spawn(e));
                             continue;
@@ -274,11 +307,13 @@ impl ScriptHost {
                     }
                 }
             };
-            let (prev_ctx, prev_active) = {
+            let (prev_ctx, prev_origin, prev_active, prev_active_origin) = {
                 let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                 let prev_ctx = slot.buke_tasks.tasks.replace_context(ExecutionContext::task(owner.clone()));
+                let prev_origin = slot.buke_tasks.tasks.replace_origin(origin);
                 let prev_active = slot.buke_tasks.tasks.replace_active(Some(ActiveTask { owner, sequence: seq, is_task: true }));
-                (prev_ctx, prev_active)
+                let prev_active_origin = slot.buke_tasks.tasks.replace_active_origin(Some(origin));
+                (prev_ctx, prev_origin, prev_active, prev_active_origin)
             };
             let prev_cur = self.current.replace(id);
             let (outcome, spent) = drive_host_buke(&mut inst, fiber, self, budget);
@@ -286,13 +321,17 @@ impl ScriptHost {
             self.current = prev_cur;
             {
                 let slot = self.slots[local].as_mut().expect("slot stays in the lane");
+                slot.buke_tasks.tasks.replace_active_origin(prev_active_origin);
                 slot.buke_tasks.tasks.replace_active(prev_active);
+                slot.buke_tasks.tasks.replace_origin(prev_origin);
                 slot.buke_tasks.tasks.restore_context(prev_ctx);
                 slot.remaining = slot.remaining.saturating_sub(spent);
             }
             resumed = resumed.saturating_add(1);
             match outcome {
-                DriveOutcomeBuf::Done(_) => {}
+                DriveOutcomeBuf::Done(_) => {
+                    self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.finish_origin(seq);
+                }
                 DriveOutcomeBuf::Waiting(w) => {
                     self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.push_waiter(w);
                 }
@@ -306,18 +345,23 @@ impl ScriptHost {
                     break;
                 }
                 DriveOutcomeBuf::OutOfBudget => {
-                    self.slots[local].as_mut().expect("slot stays in the lane").remaining = 0;
+                    let slot = self.slots[local].as_mut().expect("slot stays in the lane");
+                    slot.buke_tasks.tasks.finish_origin(seq);
+                    slot.remaining = 0;
                     exhausted = true;
                     self.report_task(id, RunError::OutOfBudget);
                     break;
                 }
                 DriveOutcomeBuf::UnrecognizedYield => {
+                    self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.finish_origin(seq);
                     self.report_task(id, RunError::Yielded);
                 }
                 DriveOutcomeBuf::Trap(t, trace) => {
+                    self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.finish_origin(seq);
                     self.report_task(id, RunError::Trap(format_trap(inst.module(), &t, &trace)));
                 }
                 DriveOutcomeBuf::TaskLimit(msg) => {
+                    self.slots[local].as_mut().expect("slot stays in the lane").buke_tasks.tasks.finish_origin(seq);
                     self.report_task(id, RunError::Trap(format!("buke: {msg}")));
                 }
             }
@@ -334,7 +378,9 @@ impl ScriptHost {
     }
 
     /// Runs a pre-resolved `@script` entry function, staging any tasks it spawns so they bind to
-    /// the returned `Script.state` on success and are discarded on failure (§8.7).
+    /// the returned `Script.state` on success and are discarded on failure (§8.7), carrying the
+    /// entry's system origin so spawned tasks inherit its side.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_script_entry(
         &mut self,
         id: ModuleId,
@@ -343,6 +389,9 @@ impl ScriptHost {
         func: u32,
         dt: f32,
         state: i64,
+        generation: u64,
+        system_id: u16,
+        side: Side,
     ) -> Result<CallResults, RunError> {
         let args = [entity_to_bits(entity), dt.to_bits() as u64, state as u64];
         let local = self.local_index(id);
@@ -356,7 +405,8 @@ impl ScriptHost {
             slot.buke_tasks.tasks.intern_entry(entry).map_err(|t| RunError::Trap(t.to_string()))?
         };
         let ctx = ExecutionContext::script_entry(entity_to_bits(entity), sym, state as u64);
-        let result = self.run_func_with_ctx(id, func, &args, Some(ctx));
+        let origin = TaskOrigin { module_generation: generation, system_id, side: side_to_u8(side) };
+        let result = self.run_func_with_ctx(id, func, &args, Some((ctx, origin)));
         let slot = self.slots[local].as_mut().expect("slot stays in the lane");
         match &result {
             // an entry without a result leaves `Script.state` as it was
