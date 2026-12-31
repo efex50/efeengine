@@ -580,7 +580,7 @@ fn try_step_up_fallback(
         return None;
     }
     let probe_y = (probe_origin - up * ray_hit.time_of_impact).dot(up);
-    let max_slope_delta = probe_shift * controller.max_slope_climb_angle.tan() + 0.03;
+    let max_slope_delta = probe_shift * libm::tanf(controller.max_slope_climb_angle) + 0.03;
     if probe_y <= start_feet_y + 1e-4 || probe_y > start_feet_y + max_height + 1e-4 || (probe_y - lip_y).abs() > max_slope_delta {
         return None;
     }

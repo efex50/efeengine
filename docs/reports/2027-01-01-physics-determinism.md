@@ -335,3 +335,20 @@ target/release/physics-bench compare <ref.json> <cand.json> --out <diff.json>
    - `crates/physics2d/src/sync.rs:398,502`: root 2D bodies currently round-trip `Transform.rotation` through `Affine2` (`glam 0.34.3` `f32::sin_cos`) and `affine_to_pose_scale` (`f32::atan2` at `crates/physics2d/src/convert.rs:124`), causing `dynamic_pile_2d` and `impulse_explosion_2d` to diverge at tick 1 across OS libm even with `enhanced-determinism` enabled. Passing `(t.position, t.rotation)` directly for root bodies avoids that round-trip.
    - `crates/net-physics/src/motor/dim3.rs:375`: calls host `yaw.sin_cos()`, so cross-platform `predicted_character_3d` bit-equality also needs deterministic trig outside Rapier (and deterministic caller inputs).
    - Measure Windows, macOS, Linux ARM64, and real browsers (plus `C6` snapshot restore) before turning `enhanced-determinism` on globally.
+
+---
+
+## After the fixes (same day)
+
+Our own code no longer calls the platform's `sin`, `cos`, `tan`, `acos` or `atan2` on the way into the simulation: `physics2d`, `physics3d` and `net-physics` use `libm` always, not only with the feature. On this machine glibc and `libm` differ in the last bit for 47 of 1,999 angles with `sin`/`cos`, and for 323 of 1,999 points with `atan2`. A 2D body or collider without a parent keeps the angle the game wrote instead of taking it through a matrix.
+
+| Native x86-64 release against wasm32 (Node.js, no `simd128`), 10,000 ticks, every tick compared | Before | After |
+|---|---:|---:|
+| `enhanced-determinism` | 15/19 | **19/19** |
+| default | 3/19 | 5/19 |
+
+In the default configuration positions and velocities of all ten 2D fixtures agree at every checkpoint; seven of them still differ only in the angle Rapier computes itself. The 3D differences come from SIMD in `glam` 0.33 and need the feature.
+
+**A bug this uncovered:** `StaticCollision2d::content_hash`, which `geometry_digest_2d` puts into the handshake, contained angles from the platform's `atan2`. A browser could be refused by a native server because of the same turned wall. The digest now has the same value on both (test `digest_of_turned_walls_is_the_same_on_every_platform`). In 3D the rotation is the game's own quaternion, often made with the platform's sine: the digest rounds it to steps of 2^-14, which hides last-bit differences except in the rare case that a value lies exactly between two steps.
+
+Left as they are: `Transform::affine` and `GlobalTransform` of the engine core (drawing), `slerp` and the smoothing of remote bodies (drawing), and the change detection of attached 2D colliders. Angles that a game computes itself with `f32::sin` can still differ; use `libm` there if two platforms must agree. Windows, macOS, ARM and real browsers are still not measured, and the times were not measured again in a quiet machine.

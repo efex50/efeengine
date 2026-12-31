@@ -1852,6 +1852,7 @@ dependencies = [
  "efeengine-multiplayer",
  "efeengine-physics2d",
  "efeengine-physics3d",
+ "libm",
  "log",
  "thiserror 2.0.21",
 ]
@@ -1869,6 +1870,7 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-physics3d",
+ "libm",
  "rapier2d",
  "thiserror 2.0.21",
 ]
@@ -1878,6 +1880,7 @@ name = "efeengine-physics3d"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "libm",
  "rapier3d",
  "thiserror 2.0.21",
 ]
@@ -4491,6 +4494,7 @@ dependencies = [
  "efeengine-physics2d",
  "efeengine-physics3d",
  "efeengine-platform",
+ "libm",
  "serde",
  "serde_json",
  "wasm-bindgen",

@@ -124,6 +124,19 @@ fn motor3d_layout_input_validation_yaw_interpolation_and_static_world_hash() {
     assert_ne!(geometry_digest_3d(&w1, &m1), geometry_digest_3d(&w1, &m3));
 }
 
+/// `Quat::from_rotation_y` gives other last bits in a browser than on a native server.
+#[test]
+fn digest_ignores_the_last_bits_of_a_rotation() {
+    let digest = |rotation| {
+        let wall = StaticCollider3d::new(1, Vec3::ZERO, Collider3D::cuboid(1.0, 1.0, 1.0)).with_rotation(rotation);
+        StaticCollision3d::new(Physics3DConfig::default(), 0, [wall]).unwrap().content_hash()
+    };
+    let q = Quat::from_rotation_y(0.7);
+    let other = Quat::from_xyzw(q.x, f32::from_bits(q.y.to_bits() + 1), q.z, f32::from_bits(q.w.to_bits() - 1));
+    assert_eq!(digest(q), digest(other));
+    assert_ne!(digest(q), digest(Quat::from_rotation_y(0.701)));
+}
+
 #[test]
 fn same_inputs_give_bit_exact_results_and_yaw_controls_direction() {
     let (world_a, cfg) = sample_arena(0, false);

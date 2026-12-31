@@ -93,7 +93,10 @@ impl CharacterMotor3d {
     /// Current facing rotation around `+Y` as a unit quaternion.
     #[inline]
     pub fn rotation_quat(&self) -> Quat {
-        Quat::from_rotation_y(canon_angle(self.yaw))
+        {
+            let (sin, cos) = libm::sincosf(canon_angle(self.yaw) * 0.5);
+            Quat::from_xyzw(0.0, sin, 0.0, cos)
+        }
     }
 
     /// Whether the character is currently grounded.
@@ -372,7 +375,7 @@ pub fn predict_character_3d(
     if wish_len > 1.0 {
         wish_local /= wish_len;
     }
-    let (sy, cy) = yaw.sin_cos();
+    let (sy, cy) = libm::sincosf(yaw);
     let forward = Vec3::new(-sy, 0.0, -cy);
     let right = Vec3::new(cy, 0.0, -sy);
     let wish_world = right * wish_local.x + forward * wish_local.y;

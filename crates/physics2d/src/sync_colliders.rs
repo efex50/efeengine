@@ -192,6 +192,7 @@ pub(crate) fn reconcile_root_collider(
         match affine_to_pose_scale(local_aff) {
             Ok((pos, angle, world_scale)) => {
                 physics.warnings.clear(e, WarnKind::ColliderPose);
+                let angle = maybe_t.map_or(angle, |t| t.rotation);
                 (pose_to_rapier(pos, angle), affine_bits(local_aff), world_scale)
             }
             Err(err) => {

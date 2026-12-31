@@ -9,8 +9,8 @@
 
 use efeengine_core::ecs::entity_to_bits;
 use efeengine_core::hecs::{Entity, World};
-use efeengine_core::math::{Affine2, Vec2};
-use efeengine_core::prelude::{GlobalTransform, Parent, Transform};
+use efeengine_core::math::{Affine2, Mat2, Vec2};
+use efeengine_core::prelude::{Parent, Transform};
 use efeengine_multiplayer::NetId;
 use efeengine_multiplayer::protocol::fnv1a64;
 use efeengine_physics2d::{
@@ -183,16 +183,11 @@ impl StaticCollision2d {
     }
 }
 
+/// World pose of a static collider. The digest of the geometry decides whether a client may join,
+/// so a native server and a browser must get the same bits: `libm` instead of the platform's
+/// functions (`Transform::affine` and `GlobalTransform` use those), and no way through a matrix
+/// for an entity without a parent.
 fn resolve_world_pose_2d(world: &World, entity: Entity) -> (Vec2, f32, Vec2) {
-    if world.get::<&Parent>(entity).is_ok()
-        && let Ok(g) = world.get::<&GlobalTransform>(entity)
-    {
-        let aff = g.affine();
-        let sx = aff.matrix2.x_axis.length();
-        let sy = aff.matrix2.y_axis.length();
-        let rot = aff.matrix2.x_axis.y.atan2(aff.matrix2.x_axis.x);
-        return (aff.translation, rot, Vec2::new(sx, sy));
-    }
     let mut chain = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut cur = Some(entity);
@@ -204,17 +199,19 @@ fn resolve_world_pose_2d(world: &World, entity: Entity) -> (Vec2, f32, Vec2) {
         chain.push(*t);
         cur = world.get::<&Parent>(e).ok().and_then(|p| p.entity());
     }
-    if chain.is_empty() {
-        return (Vec2::ZERO, 0.0, Vec2::ONE);
+    match chain[..] {
+        [] => return (Vec2::ZERO, 0.0, Vec2::ONE),
+        [t] => return (t.position, t.rotation, t.scale),
+        _ => {}
     }
     let mut aff = Affine2::IDENTITY;
     for t in chain.into_iter().rev() {
-        aff *= t.affine();
+        let (sin, cos) = libm::sincosf(t.rotation);
+        let axes = Mat2::from_cols(Vec2::new(cos, sin) * t.scale.x, Vec2::new(-sin, cos) * t.scale.y);
+        aff *= Affine2::from_mat2_translation(axes, t.position);
     }
-    let sx = aff.matrix2.x_axis.length();
-    let sy = aff.matrix2.y_axis.length();
-    let rot = aff.matrix2.x_axis.y.atan2(aff.matrix2.x_axis.x);
-    (aff.translation, rot, Vec2::new(sx, sy))
+    let (x, y) = (aff.matrix2.x_axis, aff.matrix2.y_axis);
+    (aff.translation, libm::atan2f(x.y, x.x), Vec2::new(x.length(), y.length()))
 }
 
 fn canonical_collider_key(col: &Collider2D, pos: Vec2, rot: f32, scale: Vec2) -> [u8; 32] {

@@ -1,8 +1,12 @@
 //! Single border module converting between engine math (`glam` 0.34) and Rapier math
 //! (`rapier2d::glamx` / `glam` 0.33). No `glamx` types cross the crate's public API outside
 //! the documented raw Rapier accessors.
+//!
+//! Angles go through `libm`, not through `f32::sin` and the like: those call the platform's own
+//! functions, whose last bits differ, and then the same scene runs differently on a native server
+//! and in a browser.
 
-use efeengine_core::math::{Affine2, Vec2};
+use efeengine_core::math::{Affine2, Mat2, Vec2};
 use efeengine_core::prelude::Transform;
 use rapier2d::math as rmath;
 
@@ -30,13 +34,14 @@ pub(crate) fn vec2_from_rapier(v: rmath::Vector) -> Vec2 {
 /// Convert an engine angle in radians (CCW) into a Rapier `Rotation` (`glamx::Rot2`).
 #[inline]
 pub(crate) fn rot_to_rapier(angle: f32) -> rmath::Rotation {
-    rmath::Rotation::from_angle(angle)
+    let (sin, cos) = libm::sincosf(angle);
+    rmath::Rotation::from_cos_sin_unchecked(cos, sin)
 }
 
 /// Convert a Rapier `Rotation` (`glamx::Rot2`) into an angle in radians (CCW).
 #[inline]
 pub(crate) fn rot_from_rapier(rot: rmath::Rotation) -> f32 {
-    rot.angle()
+    libm::atan2f(rot.im, rot.re)
 }
 
 /// Convert an engine `(position, angle)` pair into a Rapier `Pose`.
@@ -100,7 +105,9 @@ pub(crate) fn transform_to_local_affine(t: &Transform) -> Result<(Affine2, Vec2)
     if !scale.is_finite() || scale.x <= 0.0 || scale.y <= 0.0 {
         return Err(Physics2DError::InvalidScale { scale: scale.to_array() });
     }
-    Ok((Affine2::from_scale_angle_translation(scale, angle, pos), scale))
+    let (sin, cos) = libm::sincosf(angle);
+    let axes = Mat2::from_cols(Vec2::new(cos, sin) * scale.x, Vec2::new(-sin, cos) * scale.y);
+    Ok((Affine2::from_mat2_translation(axes, pos), scale))
 }
 
 /// Extract `(position, angle_rad, positive_scale)` from a 2D affine transform.
@@ -121,7 +128,7 @@ pub(crate) fn affine_to_pose_scale(a: Affine2) -> Result<(Vec2, f32, Vec2), Phys
         return Err(Physics2DError::InvalidParentTransform);
     }
     let ux = m.x_axis / sx;
-    let angle = ux.y.atan2(ux.x);
+    let angle = libm::atan2f(ux.y, ux.x);
     if !angle.is_finite() {
         return Err(Physics2DError::InvalidParentTransform);
     }
@@ -166,4 +173,23 @@ pub(crate) fn transform_pose_bits(t: &Transform) -> ([u32; 2], u32) {
 /// Bitwise representation of a `Transform`'s scale.
 pub(crate) fn transform_scale_bits(t: &Transform) -> [u32; 2] {
     [t.scale.x.to_bits(), t.scale.y.to_bits()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bit patterns of `libm`. The functions of the platform may give others, which would make the
+    /// same scene run differently on a native server and in a browser.
+    #[test]
+    fn angles_have_the_same_bits_everywhere() {
+        let angles: [(f32, u32, u32); 2] = [(0.229_400_01, 0x3f79_4b27, 0x3e68_d9c9), (5.2142, 0x3ef6_477b, 0xbf60_7041)];
+        for (angle, cos, sin) in angles {
+            let rot = rot_to_rapier(angle);
+            assert_eq!((rot.re.to_bits(), rot.im.to_bits()), (cos, sin), "rotation {angle}");
+            let t = Transform { position: Vec2::ZERO, rotation: angle, scale: Vec2::ONE };
+            let x = transform_to_local_affine(&t).unwrap().0.matrix2.x_axis;
+            assert_eq!((x.x.to_bits(), x.y.to_bits()), (cos, sin), "affine {angle}");
+        }
+    }
 }

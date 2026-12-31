@@ -28,6 +28,7 @@ efeengine-net-physics = { path = "../../crates/net-physics", features = ["dim2",
 efeengine-physics2d = { path = "../../crates/physics2d" }
 efeengine-physics3d = { path = "../../crates/physics3d" }
 efeengine-platform = { path = "../../crates/platform" }
+libm = "0.2.16"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 

@@ -15,6 +15,8 @@ debug-draw = ["rapier2d/debug-render"]
 [dependencies]
 efeengine-core = { path = "../core", default-features = false }
 rapier2d = { version = "0.36.1", default-features = false, features = ["dim2", "f32", "std"] }
+# The same angles on every platform: the sin/cos/atan2 of std differ between systems.
+libm = "0.2.16"
 thiserror = "2.0.21"
 
 [dev-dependencies]

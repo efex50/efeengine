@@ -175,7 +175,7 @@ impl PhysicsHooks for OneWayHooks<'_> {
         let Some(rigid) = context.rigid_mut() else {
             return;
         };
-        let cang = ONE_WAY_ALLOWED_ANGLE.cos();
+        let cang = libm::cosf(ONE_WAY_ALLOWED_ANGLE);
         let all_non_penetrating = rigid.solver_contacts.iter().all(|c| c.dist > 0.0);
         let mut s1 = *rigid.user_data & 0b11;
         let mut s2 = (*rigid.user_data >> 2) & 0b11;
