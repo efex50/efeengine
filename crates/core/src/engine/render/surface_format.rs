@@ -58,6 +58,13 @@ pub(crate) fn view_formats_supported(adapter: &wgpu::Adapter) -> bool {
     adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS)
 }
 
+/// Whether `view` is a non-sRGB normalised format that has an sRGB twin (such as `Rgba8Unorm` or
+/// `Bgra8Unorm`) and therefore needs the [`super::srgb_blit::SrgbBlit`] bridge. Linear float
+/// surfaces such as `Rgba16Float` return `false`.
+pub(crate) fn needs_srgb_bridge(view: TextureFormat) -> bool {
+    !view.is_srgb() && view.add_srgb_suffix() != view
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +115,14 @@ mod tests {
         assert_eq!(extra_formats(&[Rgba8UnormSrgb, Rgba8Unorm], Bgra8UnormSrgb, true), formats(Rgba8Unorm, Rgba8UnormSrgb));
         assert_eq!(extra_formats(&[Rgba8UnormSrgb], Bgra8UnormSrgb, true), formats(Rgba8UnormSrgb, Rgba8UnormSrgb));
         assert_eq!(extra_formats(&[], Bgra8UnormSrgb, true), None);
+    }
+
+    #[test]
+    fn needs_srgb_bridge_only_for_non_srgb_formats_with_srgb_twin() {
+        assert!(needs_srgb_bridge(Rgba8Unorm));
+        assert!(needs_srgb_bridge(Bgra8Unorm));
+        assert!(!needs_srgb_bridge(Rgba8UnormSrgb));
+        assert!(!needs_srgb_bridge(Bgra8UnormSrgb));
+        assert!(!needs_srgb_bridge(Rgba16Float));
     }
 }
