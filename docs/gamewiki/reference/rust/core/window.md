@@ -69,6 +69,8 @@ bookkeeping of which windows exist. Methods that take a `WindowId` use the main 
 - `fn raw_handles(&self, window: WindowId) -> Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)>`
   The raw window and display handles of a window (native, not headless).
 - `fn is_headless(&self) -> bool`
+- `fn defers_created(&self, window: WindowId) -> bool`
+  Whether the backend emits `WindowEvent::Created` itself instead of `open_window`.
 - `fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<(), EngineError>`
   Open a secondary window under `id` (the engine hands the ids out).
 - `fn close_window(&mut self, id: WindowId) -> bool`
@@ -130,6 +132,8 @@ backends that cannot tell (they never receive one from `GameWindowManager`).
 
 **Provided**
 
+- `fn defers_created(&self, _window: WindowId) -> bool`
+  Whether the backend emits `WindowEvent::Created` itself (async popups) instead of `open_window`.
 - `fn create_window(&mut self, _window: WindowId, _desc: &WindowDesc) -> Result<(), EngineError>`
   Open another window. Its first `poll_events` emits `Resized` + `ScaleFactorChanged` for it.
 - `fn close_window(&mut self, _window: WindowId)`
@@ -209,7 +213,7 @@ Where a secondary window lives on the web (ignored natively). See `docs/MULTI_WI
 - `Body`: A new canvas appended to `<body>` (a fixed `size` CSS box).
 - `Element(String)`: A new canvas created inside the first element matching this CSS selector. The canvas fills the element (`width: 100%; height: 100%`), the window's size follows the element's CSS size times `devicePixelRatio` (`ResizeObserver`), `size` is only the fallback while the element has no layout.
 - `Canvas(String)`: An existing `<canvas>` matching this CSS selector.
-- `Popup`: A separate browser popup (`window.open`). TODO: not supported on the web yet; every `create_window` fails there with "Not Supported". See `docs/WEB_POPUP_PLAN.md`.
+- `Popup`: A separate browser popup (`window.open`) rendered through a transferred `OffscreenCanvas`. WebGPU only; returns `"Not Supported"` on WebGL2. See `docs/WEB_POPUP_PLAN.md`.
 
 Implements `Default`.
 

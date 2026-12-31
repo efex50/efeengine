@@ -12,7 +12,7 @@ function `efeengine_shaders::ensure_mod_bridge`
 fn ensure_mod_bridge(engine: &mut Engine) -> Result<(), String>
 ```
 
-Install the `engine.shader` v1 namespace and `shaders/` mod asset handler once.
+Install the `engine.shader` v2 namespace and `shaders/` mod asset handler once.
 
 Fails without storing the installed marker if API registration is already closed or if
 namespace/function registration returns an error.

@@ -11,7 +11,7 @@ struct `efeengine_sprite_shaders::SpriteShaderPlugin`
 Opt-in 2D sprite shader plugin.
 
 Installs the shared `ShaderRegistry` (with `sprite: true` capability), ensures the
-`engine.shader` v1 mod bridge exists, schedules the transient submission lifecycle around
+`engine.shader` v2 mod bridge exists, schedules the transient submission lifecycle around
 `order::SCRIPTS` and `Stage::RenderExtract`, and wraps `SpriteRenderer` when wgpu comes up.
 In SDL mode the built-in 2D renderer stays installed and shaders transition to `Unsupported`.
 

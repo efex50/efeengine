@@ -19,7 +19,7 @@ Script namespace registered by this bridge (exempt from namespace grants by the 
 constant `efeengine_shaders::shader_mods::NS_VERSION`
 
 ```rust
-pub const NS_VERSION: u32 = 1;
+pub const NS_VERSION: u32 = 2;
 ```
 
 API index namespace version.

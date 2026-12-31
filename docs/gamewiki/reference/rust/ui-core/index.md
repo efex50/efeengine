@@ -17,7 +17,7 @@ efeui-core: the engine-agnostic UI model (see `docs/ui/API.md`).
 | [journal](journal.md) | `UiChange` |
 | [node](node.md) | `Anchor`, `ClassId`, `ImageFit`, `ImageId`, `KindTag`, `Layer`, `Node`, `NodeKind` |
 | [signal](signal.md) | `filter_signals`, `PointerEvent`, `UiSignal`, `UiSignalKind`, `UiValue` |
-| [style](style.md) | `Align`, `Border`, `Color`, `Direction`, `Edges`, `FontId`, `Justify`, `Size`, `Style`, `TextAlign` |
+| [style](style.md) | `Align`, `Border`, `Color`, `Direction`, `Edges`, `FontId`, `Justify`, `NineSliceStyle`, `Size`, `Style`, `TextAlign` |
 | [theme](theme.md) | `StateStyles`, `Theme`, `WidgetState` |
 | [tree](tree.md) | `FontData`, `NodeRef`, `StyleMut`, `TreeError`, `UiTree` |
 | [view](view.md) | `button`, `button_with`, `checkbox`, `column`, `column`, `container`, `El`, `gpu_view`, `Handlers`, `image`, `IntoChildren`, `reconcile_root`, `row`, `row`, `scroll`, `selectable_text`, `slider`, `slot`, `Table`, `text`, `text_input`, `validate` |

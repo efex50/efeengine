@@ -82,6 +82,7 @@ struct `efeengine_multiplayer::rooms::RoomsConfig`
 - `max_total_creates: usize`: Rooms all peers together may create within `create_window`: a peer that reconnects starts its own count over, not this one.
 - `empty_timeout: Duration`: An empty room is closed after this.
 - `lobby_timeout: Duration`: A peer that stays outside every room this long is disconnected.
+- `require_admission: bool`: When `true`, peers without a verified admission identity are refused with `RoomReason::Unauthorized`. Defaults to `false` so LAN rooms keep working.
 - `seed: u64`: Source of the per-room seeds. Give each server run another one.
 
 Implements `Default`.
@@ -100,6 +101,8 @@ Owns the real transport and every room. Call `update` once per tick.
 - `fn rooms(&self) -> impl Iterator<Item = &RoomInfo>`
 - `fn players(&self, room: RoomId) -> impl Iterator<Item = PeerId> + '_`
 - `fn room_of(&self, peer: PeerId) -> Option<RoomId>`
+- `fn peer_identity(&self, peer: PeerId) -> Option<&PeerIdentity>`
+  Verified admission identity of `peer`, if the underlying transport authenticated it.
 - `fn peer_count(&self) -> usize`
   Connected peers, in rooms or not.
 - `fn engine(&self, room: RoomId) -> Option<&Engine>`
@@ -110,6 +113,8 @@ Owns the real transport and every room. Call `update` once per tick.
   Close a room; its players are told and stay connected.
 - `fn update(&mut self, dt: f64)`
   Receive, step every room by `dt` seconds and send.
+
+Implements `PeerAuthenticator`.
 
 ## RoomSpec
 

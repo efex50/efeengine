@@ -15,12 +15,12 @@ efeengine-ui: the common UI API (see `docs/ui/API.md`).
 | [debug_menu](debug_menu.md) | `DebugExtraTabs`, `DebugMenuPlugin`, `DebugWindow`, `ExtraTab`, `Fps`, `MAX_LINES`, `ScriptsInfo`, `setting_row` |
 | [debug_types](debug_types.md) | `DebugMsg`, `DebugState`, `DebugTab`, `ExtMsg` |
 | [editor](editor.md) | `ARROW_PX`, `BOX_PX`, `CENTER_PX`, `decompose`, `Drag`, `drag_transform`, `EditorCamera`, `EditorHistory`, `EditorMode`, `EditorMsg`, `EditorPanel`, `EditorPlugin`, `EditorRequest`, `EditorSelection`, `EditorState`, `EditorUi`, `EditorView`, `FieldKey`, `frame_box`, `Geom`, `geometry`, `GizmoTool`, `Handle`, `HANDLE_PX`, `HISTORY_LIMIT`, `hit`, `HIT_PX`, `LeftTab`, `list_scenes`, `MAX_ZOOM`, `MIN_ZOOM`, `pan`, `parent_affine_of`, `parse_scalar`, `pick`, `PrefabInfo`, `REFRESH`, `removable`, `RING_PX`, `ROTATE_SNAP`, `SCALE_SNAP`, `SCENES_DIR`, `screen_to_world`, `snap`, `sprite_size`, `TAB`, `WHEEL_ZOOM`, `with_element`, `world_affine_of`, `world_to_screen`, `zoom_at` |
-| [fallback](fallback.md) | `Atlas`, `AtlasUpdate`, `check_mark`, `DEFAULT_FAMILY`, `FallbackBackend`, `LINE_HEIGHT`, `Mesh`, `record`, `Recorded`, `render_sdl`, `render_wgpu`, `SdlShooter`, `Shot`, `TextCell`, `TextSpec`, `TextSystem`, `WgpuShooter` |
+| [fallback](fallback.md) | `Atlas`, `AtlasUpdate`, `check_mark`, `DEFAULT_FAMILY`, `FallbackBackend`, `GlyphQuad`, `LINE_HEIGHT`, `Mesh`, `record`, `Recorded`, `render_sdl`, `render_wgpu`, `SdlShooter`, `Shot`, `TextCell`, `TextSpec`, `TextSystem`, `WgpuShooter` |
 | [headless](headless.md) | `HeadlessBackend` |
-| [native](native.md) | `encode_png`, `IcedBackend`, `render_offscreen`, `render_offscreen_represented`, `Screenshot` |
+| [native](native.md) | `encode_png`, `IcedBackend`, `render_offscreen`, `render_offscreen_represented`, `render_offscreen_with_cursor`, `Screenshot` |
 | [painter](painter.md) | `EngineUiExt`, `UiPainter`, `UiPainters`, `ViewTarget` |
 | [plugin](plugin.md) | `UiPlugin` |
-| [scripting](scripting.md) | `CHANGED`, `CLICK`, `FOCUS_GAINED`, `FOCUS_LOST`, `HOVER_ENTER`, `HOVER_LEAVE`, `NS`, `OWNER`, `SIGNAL_STRUCT`, `STATUS_BAD_ARG`, `STATUS_BAD_HANDLE`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_OK`, `STATUS_WRONG_KIND`, `SUBMIT`, `UiScripts`, `Violation` |
+| [scripting](scripting.md) | `CENTER`, `CHANGED`, `CLICK`, `FOCUS_GAINED`, `FOCUS_LOST`, `HOVER_ENTER`, `HOVER_LEAVE`, `NS`, `OWNER`, `PIXELATED`, `REPEAT`, `SIGNAL_STRUCT`, `STATUS_BAD_ARG`, `STATUS_BAD_HANDLE`, `STATUS_DENIED`, `STATUS_LIMIT`, `STATUS_OK`, `STATUS_WRONG_KIND`, `SUBMIT`, `UiScripts`, `Violation` |
 | [signal](signal.md) | `UiCtxExt` |
 | [testing](testing.md) | `UiTest` |
 | [view](view.md) | `changed`, `RunCondition`, `UiView`, `UiViews`, `ViewCx` |
@@ -70,6 +70,7 @@ Re-exported from other crates:
 - `efeengine_ui`: `style::Edges`
 - `efeengine_ui`: `style::FontId`
 - `efeengine_ui`: `style::Justify`
+- `efeengine_ui`: `style::NineSliceStyle`
 - `efeengine_ui`: `style::Size`
 - `efeengine_ui`: `style::Style`
 - `efeengine_ui`: `style::TextAlign`
