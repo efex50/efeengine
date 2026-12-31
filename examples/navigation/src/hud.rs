@@ -48,13 +48,13 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
     let title = if state.scene == crate::DemoScene::TopDown2DRoom {
         if state.topdown_use_baked {
             format!(
-                "Navigation Demo — {} (Baked, {} regs, loss<={:.2})",
+                "{} · generated · {} regions · loss <= {:.2}",
                 state.scene.label(),
                 state.topdown_baked_regions,
                 state.topdown_baked_loss
             )
         } else {
-            format!("Navigation Demo — {} (Authored)", state.scene.label())
+            format!("Navigation Demo — {}", state.scene.label())
         }
     } else {
         format!("Navigation Demo — {}", state.scene.label())

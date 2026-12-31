@@ -264,7 +264,7 @@ fn a_zone_with_the_base_area_wins_over_the_lower_zone_below_it() {
     let quantizer = cfg.quantizer;
     let mesh = bake_blocking(input, cfg, BakeLimits::default()).unwrap().mesh;
     let area_at = |x: f32, y: f32| {
-        let p = quantizer.quantize_point(efeengine_navigation::NavMode::TopDown2D, efeengine_core::math::vec3(x, y, 0.0)).unwrap();
+        let p = quantizer.quantize_point(efeengine_navigation::NavMode::TopDown2D, NavPoint::Two(Vec2::new(x, y))).unwrap();
         let region = mesh.regions().iter().find(|r| {
             let v = mesh.region_vertices(r);
             let (min_x, max_x) = (v.iter().map(|v| v.x).min().unwrap(), v.iter().map(|v| v.x).max().unwrap());
