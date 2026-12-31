@@ -37,7 +37,7 @@ efeengine/
 │   ├── render3d/               efeengine-render3d: opt-in 3D renderer plugin (GLB models, materials, lights)
 │   ├── physics2d/              efeengine-physics2d: opt-in 2D physics plugin (Rapier 0.36.1, headless, wasm32)
 │   ├── physics3d/              efeengine-physics3d: opt-in 3D physics plugin (Rapier 0.36.1, headless, wasm32)
-│   ├── navigation/             efeengine-navigation: headless quantized navigation graph, weighted A* and funnel smoothing (WP0/WP1/WP4)
+│   ├── navigation/             efeengine-navigation: headless quantized navigation graph, weighted A*, funnel smoothing, scheduler, `nav` for Büke, debug lines (0.1)
 │   ├── editor/                 efeengine-editor (`efe-editor`): standalone native iced editor application
 │   ├── editor-link/            efeengine-editor-link: IPC/socket bridge between a running game and efe-editor
 │   ├── project/                efeengine-project: `.efproj` XML project format, validation and scaffolding
@@ -61,7 +61,7 @@ efeengine/
 │   ├── calc/                   calc: expression lexer/parser/printer/evaluator/simplifier (+ optional CLI), used by `efa`
 │   └── efepages/               efepages: standalone sparse paged byte memory
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
-├── examples/                   example games/demos: aot_demo, audio_demo, coin_dash*, colour_check, custom_renderer, editor_demo, input_test, model_viewer, multi_window, net_game, own_ui, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
+├── examples/                   example games/demos: aot_demo, audio_demo, coin_dash*, colour_check, custom_renderer, editor_demo, input_test, model_viewer, multi_window, navigation, net_game, own_ui, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
 ├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
 ├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 │   ├── buke/                   linked notes on writing Büke, for AI agents and people (start: SKILL.md); examples tested by examples/coin_dash_buke/tests/wiki.rs
@@ -88,7 +88,7 @@ efeengine/
 | `efeengine-render3d` | `crates/render3d` | lib | Opt-in 3D renderer plugin: GLB import (validated, steppable, on workers where there are any), materials, directional and point lights, frustum culling, a forward `Renderer3D` on wgpu. No 3D in SDL mode. | [crates/render3d/structure.md](crates/render3d/structure.md) |
 | `efeengine-physics2d` | `crates/physics2d` | lib | Opt-in 2D physics plugin on Rapier `0.36.1` in world units (`length_unit`, 32 per metre): bodies, colliders, one-way platforms, `CharacterController2D`, queries, events, the Büke namespace `physics2d`; optional `debug-draw` and `enhanced-determinism`; works on `wasm32`. | [docs/gamewiki/rust/physics2d.md](docs/gamewiki/rust/physics2d.md) |
 | `efeengine-physics3d` | `crates/physics3d` | lib | Opt-in 3D physics plugin on Rapier `0.36.1`: rigid bodies, colliders (incl. compound children), `CharacterController3D` (move-and-slide, stairs, crouch headroom), ray/shape/point queries, collision/sensor events, optional `enhanced-determinism` and headless `debug-draw`; works without `client` and on `wasm32`. | [crates/physics3d/structure.md](crates/physics3d/structure.md) |
-| `efeengine-navigation` | `crates/navigation` | lib | Shared headless navigation library (WP0/WP1/WP4): quantized integer geometry, authored waypoint graphs, convex polygon meshes and platformer intervals, flat BVH `nearest_point`, incremental weighted A* with area costs and capabilities, partial paths, and funnel smoothing; works on `wasm32`. | [crates/navigation/structure.md](crates/navigation/structure.md) |
+| `efeengine-navigation` | `crates/navigation` | lib | Shared headless navigation library (version 0.1): quantized integer geometry, authored waypoint graphs, convex polygon meshes and platformer intervals, flat BVH `nearest_point`, incremental weighted A* with area costs and capabilities, partial paths, and funnel smoothing; works on `wasm32`. | [crates/navigation/structure.md](crates/navigation/structure.md) |
 | `efeengine-editor` | `crates/editor` | lib + bin (`efe-editor`) | Standalone native `iced` editor application: project/scene management, build runner, and live connection to a running game over `efeengine-editor-link`. | [crates/editor/structure.md](crates/editor/structure.md) |
 | `efeengine-editor-link` | `crates/editor-link` | lib | IPC/socket protocol bridge embedded in a game to expose scene inspection, editing, and gizmos to `efe-editor` (no-op on `wasm32`). | [crates/editor-link/structure.md](crates/editor-link/structure.md) |
 | `efeengine-project` | `crates/project` | lib | `.efproj` XML project manifest reader/writer, validator, and new-project scaffolder. | [crates/project/structure.md](crates/project/structure.md) |
@@ -130,6 +130,7 @@ Most examples build as a `lib` (for wasm) plus a `native` binary. `net_game` has
 - `physics2d` — 2D platformer room: crates, ramp, one-way platform, coin sensor and a Büke-scripted ball, with tests.
 - `physics3d` — headless `efeengine-physics3d` demo: stacked boxes, a stair-climbing `CharacterController3D`, and a sensor trigger, with a smoke test.
 - `physics_playground` — interactive 3D physics sandbox (native and web): FPS movement, raycast shooter, stacked boxes, balls, ramp/stairs, dominoes, seesaw joint, trigger zone, Büke `physics3d` fountain and patrol bot, and `DebugLines3D` collider wireframes (`F1`).
+- `navigation` — `efeengine-navigation` demo (`navigation_demo`): five authored maps in all three modes, start and goal by click or keys, layers, work per tick; headless tests.
 - `multi_window` — multi-window rendering and UI demonstration.
 - `ui_demo` — `efeengine-ui` showcase and integration tests.
 - `editor_demo` — scene/editor integration demo.

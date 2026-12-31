@@ -34,6 +34,8 @@ pub(crate) struct ProvideMeta {
     pub has_copies: bool,
     /// Error message when a struct parameter has no layout in the module's interface.
     pub bad_struct: Option<String>,
+    /// Index into the slot's approved `NativeDescriptor::functions` when backed by an external provider.
+    pub external_fn: Option<u32>,
 }
 
 /// Reusable temporary buffers for cross-mod calls that copy `str`, `bytes` or `&Struct` arguments.
@@ -44,6 +46,8 @@ pub(crate) struct ProvideScratch {
     pub copies: Vec<CopyIn>,
     pub back_to: Vec<u64>,
     pub back: Vec<Vec<u8>>,
+    /// Lazily allocated 1 MiB output buffer reused across external provider calls (empty for VM-only games).
+    pub ext_output: Vec<u8>,
 }
 
 impl ProvideScratch {
@@ -56,7 +60,10 @@ impl ProvideScratch {
 }
 
 /// Builds the sorted list of precomputed provide descriptors for `module`.
-pub(crate) fn build_provides(module: &Module) -> Vec<Arc<ProvideMeta>> {
+///
+/// When `external_fns` is provided (sorted `(name, descriptor_functions_index)` pairs from an
+/// approved external provider), matching provides route through `external_provider::call_provide`.
+pub(crate) fn build_provides(module: &Module, external_fns: Option<&[(String, u32)]>) -> Vec<Arc<ProvideMeta>> {
     let Some(iface) = module.data().interface.as_ref() else {
         return Vec::new();
     };
@@ -100,7 +107,11 @@ pub(crate) fn build_provides(module: &Module) -> Vec<Arc<ProvideMeta>> {
             };
             params.push((param.name.clone(), kind));
         }
-        out.push(Arc::new(ProvideMeta { name: p.name.clone(), func: p.func, slots, params, scratch, has_copies, bad_struct }));
+        let external_fn = external_fns.and_then(|fns| {
+            let pos = fns.binary_search_by(|(n, _)| n.as_str().cmp(p.name.as_str())).ok()?;
+            Some(fns[pos].1)
+        });
+        out.push(Arc::new(ProvideMeta { name: p.name.clone(), func: p.func, slots, params, scratch, has_copies, bad_struct, external_fn }));
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
@@ -154,6 +165,15 @@ pub(crate) fn call(
     let raw = a.raw();
     if raw.len() != info.slots {
         return Err(Trap::Host(format!("`{qualified}` was called with {} argument slots, it takes {}", raw.len(), info.slots)));
+    }
+
+    if let Some(fn_idx) = info.external_fn {
+        let mut scratch = c.host().take_provide_scratch();
+        scratch.clear();
+        let res = super::external_provider::call_provide(c, id, namespace, qualified, fn_idx, &info, raw, r, &mut scratch);
+        scratch.clear();
+        c.host().return_provide_scratch(scratch);
+        return res;
     }
 
     // Fast path for scalar-only provides: no argument copying, no scratch buffers, zero allocations.

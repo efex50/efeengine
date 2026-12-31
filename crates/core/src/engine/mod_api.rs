@@ -127,6 +127,11 @@ impl Engine {
     /// code (no policy); `Package` and `Folder` go through the mod pipeline (game check, id
     /// clash, dependencies, policy, asset check, link, asset commit). See `scripting/packages.rs`.
     pub fn load_input(&mut self, input: LoadInput<'_>) -> Result<Loaded, LoadError> {
+        self.load_input_at(input, None)
+    }
+
+    fn load_input_at(&mut self, input: LoadInput<'_>, package_dir: Option<&std::path::Path>) -> Result<Loaded, LoadError> {
+        let dir_buf = scripting::normalize_package_dir_pub(package_dir);
         let loaded = match input {
             #[cfg(feature = "efa")]
             LoadInput::Efa { name, files, root } => {
@@ -146,13 +151,14 @@ impl Engine {
             }
             LoadInput::Efvm { name, bytes } => Loaded::Module(self.state.scripting.load_module(name, bytes)?),
             LoadInput::Package { label, bytes } => {
-                let b = self.state.scripting.read_built(label, bytes)?;
+                let b = self.state.scripting.read_built_at(label, bytes, dir_buf)?;
                 let EngineState { scripting, resources, types, world, .. } = &mut self.state;
                 Loaded::Package(scripting.load_package_item(b, resources, world, types)?)
             }
             #[cfg(feature = "efa")]
             LoadInput::Folder { label, files, assets } => {
-                let b = self.state.scripting.build_folder(label, files, assets, None)?;
+                let mut b = self.state.scripting.build_folder(label, files, assets, None)?;
+                b.package_dir = dir_buf;
                 let EngineState { scripting, resources, types, world, .. } = &mut self.state;
                 Loaded::Package(scripting.load_package_item(b, resources, world, types)?)
             }
@@ -166,14 +172,14 @@ impl Engine {
     /// [`ModError::AlreadyLoaded`]; see [`reload_mod`](Self::reload_mod).
     #[cfg(not(target_family = "wasm"))]
     pub fn load(&mut self, path: impl AsRef<std::path::Path>) -> Result<Loaded, LoadError> {
-        self.with_path_input(path.as_ref(), Self::load_input)
+        self.with_path_input(path.as_ref(), Self::load_input_at)
     }
 
     /// Reload the mod at `path` (an `.efmod` file or a mod folder): see
     /// [`reload_mod_input`](Self::reload_mod_input).
     #[cfg(not(target_family = "wasm"))]
     pub fn reload_mod(&mut self, path: impl AsRef<std::path::Path>) -> Result<Reloaded, LoadError> {
-        self.with_path_input(path.as_ref(), Self::reload_mod_input)
+        self.with_path_input(path.as_ref(), Self::reload_mod_input_at)
     }
 
     /// Read `path` into the [`LoadInput`] its kind calls for and hand it to `f`.
@@ -181,7 +187,7 @@ impl Engine {
     pub(super) fn with_path_input<T>(
         &mut self,
         path: &std::path::Path,
-        f: impl for<'a> FnOnce(&mut Engine, LoadInput<'a>) -> Result<T, LoadError>,
+        f: impl for<'a> FnOnce(&mut Engine, LoadInput<'a>, Option<&std::path::Path>) -> Result<T, LoadError>,
     ) -> Result<T, LoadError> {
         let display = path.display().to_string();
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -198,7 +204,7 @@ impl Engine {
             {
                 let assets = efa::mod_folder::list_assets(path).map_err(LoadError::Io)?;
                 let files = efa::asm::FsSource::with_prefix(path, display);
-                return f(self, LoadInput::Folder { label: &file_name, files: &files, assets: &assets });
+                return f(self, LoadInput::Folder { label: &file_name, files: &files, assets: &assets }, Some(path));
             }
             #[cfg(not(feature = "efa"))]
             return Err(LoadError::CompilerDisabled);
@@ -212,7 +218,7 @@ impl Engine {
                     if !is_file(path) {
                         return Err(LoadError::Io(format!("{display}: not a file")));
                     }
-                    f(self, LoadInput::Efa { name: &stem, files: &files, root: &root })
+                    f(self, LoadInput::Efa { name: &stem, files: &files, root: &root }, None)
                 }
                 #[cfg(not(feature = "efa"))]
                 Err(LoadError::CompilerDisabled)
@@ -223,15 +229,15 @@ impl Engine {
                 if !is_file(path) {
                     return Err(LoadError::Io(format!("{display}: not a file")));
                 }
-                f(self, LoadInput::Buke { name: &stem, files: &files, root: &root })
+                f(self, LoadInput::Buke { name: &stem, files: &files, root: &root }, None)
             }
             "efvm" => {
                 let bytes = read(path)?;
-                f(self, LoadInput::Efvm { name: &stem, bytes: &bytes })
+                f(self, LoadInput::Efvm { name: &stem, bytes: &bytes }, None)
             }
             "efmod" => {
                 let bytes = read(path)?;
-                f(self, LoadInput::Package { label: &file_name, bytes: &bytes })
+                f(self, LoadInput::Package { label: &file_name, bytes: &bytes }, path.parent())
             }
             _ => Err(LoadError::UnknownKind(display)),
         }
@@ -252,6 +258,11 @@ impl Engine {
     /// Module ids change (an id is never reused) and `init` runs again for every module that
     /// was loaded again.
     pub fn reload_mod_input(&mut self, input: LoadInput<'_>) -> Result<Reloaded, LoadError> {
+        self.reload_mod_input_at(input, None)
+    }
+
+    fn reload_mod_input_at(&mut self, input: LoadInput<'_>, package_dir: Option<&std::path::Path>) -> Result<Reloaded, LoadError> {
+        let dir_buf = scripting::normalize_package_dir_pub(package_dir);
         let EngineState { scripting, resources, types, world, .. } = &mut self.state;
         let reloaded = match input {
             #[cfg(feature = "efa")]
@@ -260,7 +271,7 @@ impl Engine {
             LoadInput::Buke { name, .. } => return Err(LoadError::NotAMod(name.to_string())),
             LoadInput::Efvm { name, .. } => return Err(LoadError::NotAMod(name.to_string())),
             LoadInput::Package { label, bytes } => {
-                let b = scripting.read_built(label, bytes)?;
+                let b = scripting.read_built_at(label, bytes, dir_buf)?;
                 let (manifest, hash) = (b.pkg.manifest.clone(), b.hash.clone());
                 if let Some(idx) = scripting.loaded_mod_idx(&manifest.id)
                     && scripting.modules[idx].package.as_ref().is_some_and(|p| p.hash != hash)
@@ -273,7 +284,12 @@ impl Engine {
             LoadInput::Folder { label, files, assets } => {
                 let (manifest, hash) = Scripting::peek_folder(files)?;
                 let (l, h) = (label.to_string(), hash.clone());
-                let build = Box::new(move |s: &mut Scripting| s.build_folder(&l, files, assets, Some(h)).map(|b| (b, None)));
+                let build = Box::new(move |s: &mut Scripting| {
+                    s.build_folder(&l, files, assets, Some(h)).map(|mut b| {
+                        b.package_dir = dir_buf;
+                        (b, None)
+                    })
+                });
                 scripting.reload_one(&manifest, &hash, label, build, resources, types, world)
             }
         };

@@ -5,6 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub mod framing;
+pub mod mux;
+#[cfg(all(feature = "renet", not(target_arch = "wasm32")))]
+pub mod renet;
 pub mod simulated;
 #[cfg(not(target_family = "wasm"))]
 pub mod tcp;

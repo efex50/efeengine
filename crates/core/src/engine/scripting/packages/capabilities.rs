@@ -59,6 +59,11 @@ pub fn capability_catalog() -> Vec<CapabilityInfo> {
         entry("engine.events", RiskLevel::Dangerous, "Sends and receives script events across allowed namespaces."),
         entry("engine.script", RiskLevel::Dangerous, "Interacts with loaded scripts and entity script attachments."),
         entry("console", RiskLevel::Dangerous, "Reads console state or invokes registered console commands."),
+        entry(
+            "engine.native",
+            RiskLevel::Dangerous,
+            "Loads, unloads, and calls the mod's own already-approved native library. Never grants native execution without explicit content-bound approval.",
+        ),
         entry("shader.vertex", RiskLevel::Normal, "Runs custom vertex shader stages."),
         entry("shader.fragment", RiskLevel::Normal, "Runs custom fragment shader stages."),
         entry("shader.compute", RiskLevel::Normal, "Runs custom compute shader stages."),

@@ -1,7 +1,7 @@
 //! An in-process network with latency, jitter, loss, duplication and reordering, all drawn
 //! from a seed, on a virtual clock: the same calls give the same deliveries.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -138,7 +138,7 @@ impl SimNetwork {
     }
 
     pub fn server(&self) -> SimTransport {
-        SimTransport { net: self.clone(), me: SERVER, max_packet: 1200 }
+        SimTransport { net: self.clone(), me: SERVER, max_packet: 1200, disconnected: BTreeSet::new() }
     }
 
     /// A new client, connected to the server.
@@ -149,7 +149,7 @@ impl SimNetwork {
         n.endpoints.insert(peer, Endpoint::default());
         n.send_reliable(peer, SERVER, TransportEvent::Connected(peer));
         n.send_reliable(SERVER, peer, TransportEvent::Connected(SERVER));
-        SimTransport { net: self.clone(), me: peer, max_packet: 1200 }
+        SimTransport { net: self.clone(), me: peer, max_packet: 1200, disconnected: BTreeSet::new() }
     }
 
     /// Move the virtual clock forward.
@@ -185,11 +185,17 @@ pub struct SimTransport {
     net: SimNetwork,
     me: PeerId,
     pub max_packet: usize,
+    /// Peers this endpoint has already disconnected locally.
+    disconnected: BTreeSet<PeerId>,
 }
 
 impl SimTransport {
     pub fn peer_id(&self) -> PeerId {
         self.me
+    }
+
+    fn knows_peer(&self, n: &Inner, peer: PeerId) -> bool {
+        !self.disconnected.contains(&peer) && n.endpoints.contains_key(&peer) && (self.me != SERVER) == (peer == SERVER)
     }
 }
 
@@ -213,7 +219,7 @@ impl Transport for SimTransport {
             return Err(TransportError::TooLarge);
         }
         let mut n = self.net.lock();
-        if !n.endpoints.contains_key(&peer) || (self.me != SERVER) != (peer == SERVER) {
+        if !self.knows_peer(&n, peer) {
             return Err(TransportError::NotConnected);
         }
         n.sent_packets += 1;
@@ -229,6 +235,10 @@ impl Transport for SimTransport {
 
     fn disconnect(&mut self, peer: PeerId) -> Result<(), TransportError> {
         let mut n = self.net.lock();
+        if !self.knows_peer(&n, peer) {
+            return Err(TransportError::NotConnected);
+        }
+        self.disconnected.insert(peer);
         // queued behind the reliable traffic already sent to the peer
         n.send_reliable(self.me, peer, TransportEvent::Disconnected(self.me));
         Ok(())
@@ -281,5 +291,29 @@ mod tests {
         assert!(unique.len() < 100, "some are lost");
         assert!(a.len() > unique.len(), "some are duplicated");
         assert!(a.windows(2).any(|w| w[0] > w[1]), "some are reordered");
+    }
+
+    #[test]
+    fn disconnect_enforces_peer_state() {
+        let net = SimNetwork::new(Conditions::default(), 42);
+        let mut server = net.server();
+        let mut client = net.connect();
+        let peer = client.peer_id();
+        assert_eq!(server.disconnect(PeerId(99_999)), Err(TransportError::NotConnected));
+        assert_eq!(client.disconnect(peer), Err(TransportError::NotConnected));
+        server.send(peer, Channel::Control, Arc::from(&b"bye"[..])).unwrap();
+        server.disconnect(peer).unwrap();
+        assert_eq!(server.disconnect(peer), Err(TransportError::NotConnected));
+        assert_eq!(server.send(peer, Channel::Control, Arc::from(&b"late"[..])), Err(TransportError::NotConnected));
+        assert_eq!(server.send(peer, Channel::State, Arc::from(&b"late"[..])), Err(TransportError::NotConnected));
+        net.advance(Duration::from_millis(10));
+        let mut got = Vec::new();
+        while let Some(ev) = client.poll().unwrap() {
+            got.push(ev);
+        }
+        assert!(matches!(
+            got.as_slice(),
+            [TransportEvent::Connected(SERVER), TransportEvent::Packet(SERVER, Channel::Control, _), TransportEvent::Disconnected(SERVER)]
+        ));
     }
 }

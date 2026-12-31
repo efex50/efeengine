@@ -783,6 +783,10 @@ impl Navigation {
         }
     }
 
+    pub(crate) fn request_entry(&self, request: RequestId) -> Option<&crate::runtime::requests::RequestEntry> {
+        self.requests.get(request)
+    }
+
     fn sync_stats_counts(&mut self) {
         self.stats.maps = self.maps.live_count();
         self.stats.active_searches = self.active.len();

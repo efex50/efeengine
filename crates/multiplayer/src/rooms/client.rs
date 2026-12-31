@@ -17,7 +17,10 @@ use super::{RoomInfo, SceneCatalogue};
 use crate::client::{ClientSession, ClientStatus};
 use crate::input::NetInput;
 use crate::plugin::{Config, MultiplayerPlugin, NET_RECEIVE};
-use crate::transport::{Channel, PeerId, Transport, TransportError, TransportEvent};
+use crate::transport::{Channel, Framing, PeerId, Transport, TransportError, TransportEvent};
+
+/// Maximum queued lobby messages waiting on `WouldBlock` before dropping duplicates/new requests.
+const MAX_LOBBY_UNSENT: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoomEvent {
@@ -64,6 +67,15 @@ struct Shared {
 impl Shared {
     fn send_lobby(&mut self, message: &Message) {
         if self.server.is_some() {
+            if let Message::RoomLeave { epoch } = message
+                && self.unsent.iter().any(|(m, _)| matches!(m, Message::RoomLeave { epoch: e } if e == epoch))
+            {
+                return;
+            }
+            if self.unsent.len() >= MAX_LOBBY_UNSENT {
+                log::warn!("room client: lobby send queue is full");
+                return;
+            }
             self.unsent.push_back((message.clone(), self.now + self.retry_for));
             self.send_unsent();
         }
@@ -125,6 +137,11 @@ impl Transport for RoomTransport {
     fn max_packet_len(&self) -> usize {
         lock(&self.0).transport.max_packet_len().saturating_sub(ROOM_ENVELOPE_LEN)
     }
+
+    fn framing(&self, peer: PeerId) -> Framing {
+        let s = lock(&self.0);
+        s.transport.framing(s.server.unwrap_or(peer)).without_overhead(ROOM_ENVELOPE_LEN)
+    }
 }
 
 /// Client resource: the rooms of one server connection. Poll [`take_events`](Self::take_events)
@@ -143,6 +160,7 @@ pub struct RoomClient {
     /// Entities the scene loader of the current room spawned.
     scenery: Vec<Entity>,
     now: Duration,
+    last_tick: Option<Duration>,
 }
 
 impl RoomClient {
@@ -175,6 +193,7 @@ impl RoomClient {
             events: Vec::new(),
             scenery: Vec::new(),
             now: Duration::ZERO,
+            last_tick: None,
         };
         engine.add_plugin(MultiplayerPlugin::<I>::client(RoomTransport(shared), config))?;
         engine.insert_resource(rooms);
@@ -222,10 +241,14 @@ impl RoomClient {
 
     fn update<I: NetInput>(&mut self, session: &mut ClientSession<I>, engine: &mut Engine) {
         self.now = Duration::from_secs_f64(engine.time().elapsed());
+        let elapsed = self.last_tick.replace(self.now).map_or(Duration::ZERO, |prev| self.now.saturating_sub(prev));
         let shared = self.shared.clone();
         {
             let mut s = lock(&shared);
             s.now = self.now;
+            if let Err(e) = s.transport.begin_tick(elapsed) {
+                log::warn!("room client transport begin_tick: {e}");
+            }
             s.send_unsent();
         }
         if std::mem::take(&mut lock(&shared).ended)
@@ -272,6 +295,9 @@ impl RoomClient {
         }
         if lock(&shared).epoch.is_none() {
             session.hold();
+            if let Err(e) = lock(&shared).transport.flush() {
+                log::warn!("room client transport: {e}");
+            }
         }
     }
 

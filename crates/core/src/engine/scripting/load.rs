@@ -109,6 +109,11 @@ pub trait ModSource {
     fn changed(&mut self) -> Vec<String> {
         Vec::new()
     }
+    /// Directory containing the `.efmod` package `label` (or the mod folder itself), if it comes
+    /// from the local filesystem. Returns `None` for in-memory sources.
+    fn package_dir(&self, _label: &str) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 /// One mod of a source.
@@ -265,6 +270,11 @@ mod dir {
             }
             self.seen = seen;
             out
+        }
+
+        fn package_dir(&self, label: &str) -> Option<PathBuf> {
+            let p = self.dir.join(label);
+            if native::metadata(&p).is_ok_and(|m| m.is_dir) { Some(p) } else { Some(self.dir.clone()) }
         }
     }
 }

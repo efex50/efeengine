@@ -557,6 +557,26 @@ impl NavSearch {
     pub fn cancel(self) -> SearchScratch {
         self.scratch
     }
+
+    /// Borrow the immutable map snapshot this search runs against.
+    pub fn snapshot(&self) -> &NavSnapshot {
+        &self.snapshot
+    }
+
+    /// Borrow the path query being solved.
+    pub const fn query(&self) -> &PathQuery {
+        &self.query
+    }
+
+    /// Read-only view of discovered search nodes for headless debug extraction.
+    pub(crate) fn debug_nodes(&self) -> &[SearchNode] {
+        &self.scratch.nodes
+    }
+
+    /// Returns `true` when `slot` is currently in the open frontier heap.
+    pub(crate) fn debug_is_frontier(&self, slot: usize) -> bool {
+        self.scratch.heap_pos.get(slot).is_some_and(|&p| p != NOT_IN_HEAP)
+    }
 }
 
 /// Checked integer edge cost `⌈‖a - b‖⌉ × area_cost_q8` in doubled quanta.

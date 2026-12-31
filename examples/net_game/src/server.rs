@@ -5,6 +5,7 @@ use std::io::Write;
 use std::net::SocketAddr;
 
 use efeengine_core::prelude::*;
+use efeengine_multiplayer::transport::mux::TransportMux;
 use efeengine_multiplayer::transport::tcp::TcpServer;
 use efeengine_multiplayer::transport::udp::{UdpConfig, UdpTransport};
 use efeengine_multiplayer::transport::websocket::{WebSocketConfig, WebSocketServer};
@@ -12,7 +13,6 @@ use efeengine_multiplayer::{
     InputInfo, MultiplayerPlugin, NetAppExt, PeerId, Replicated, ServerSession, Transport, register_systems, server_system,
 };
 
-use crate::mux::Mux;
 use crate::{BUTTONS, COIN_R, Clock, Coin, Dash, HALF, Input, PLAYER_R, Player};
 
 /// Coins lying around at most.
@@ -145,7 +145,11 @@ fn listen(engine: &mut Engine, options: &Options) -> Result<Vec<Endpoint>, Strin
         return Err("nothing to listen on".into());
     }
     let config = crate::config(options.max_players);
-    engine.add_plugin(MultiplayerPlugin::<Input>::server(Mux::new(parts), config)).map_err(|e| e.to_string())?;
+    let mut mux = TransportMux::new();
+    for transport in parts {
+        mux.add(transport);
+    }
+    engine.add_plugin(MultiplayerPlugin::<Input>::server(mux, config)).map_err(|e| e.to_string())?;
     Ok(bound)
 }
 

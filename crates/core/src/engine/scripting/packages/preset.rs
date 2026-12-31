@@ -70,6 +70,7 @@ const KNOWN_NAMESPACES: &[&str] = &[
     "buke",
     // Opt-in only (not granted by any preset, including `Trusted`)
     "console",
+    "engine.native",
     "engine.particles2d",
     "engine.text2d",
 ];

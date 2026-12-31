@@ -40,6 +40,7 @@ mod sources;
 mod systems_pack_tests;
 
 pub use capabilities::{CapabilityInfo, NATIVE_PERMISSION, RiskLevel, capability_catalog, capability_info};
+pub(crate) use consent::is_native_package as consent_is_native;
 pub use consent::{
     ApprovalPolicy, ApprovedDependency, BoundConsent, ConsentDecision, ConsentError, MAX_CONSENT_BYTES, NativeMode, approve_mod,
     load_approved_mod,
@@ -126,7 +127,14 @@ impl ModPolicy for DefaultPolicy {
 pub(super) fn rebuilt(info: &PackageInfo) -> Built {
     let mut pkg = info.retained.clone();
     pkg.assets.extend(info.assets.iter().map(|(k, v)| (k.clone(), v.clone())));
-    Built { pkg, label: info.source.clone(), hash: info.hash.clone(), user_provided: info.user_provided }
+    Built {
+        pkg,
+        label: info.source.clone(),
+        hash: info.hash.clone(),
+        user_provided: info.user_provided,
+        package_dir: info.package_dir.clone(),
+        prepared: None,
+    }
 }
 
 /// A package that is read or built and ready to load, with where it came from.
@@ -135,6 +143,10 @@ pub(crate) struct Built {
     pub label: String,
     pub hash: String,
     pub user_provided: bool,
+    /// Folder containing the `.efmod` (or the mod folder itself), if loaded from the filesystem.
+    pub package_dir: Option<std::path::PathBuf>,
+    /// External provider already prepared and descriptor-checked during preflight (for atomic swap).
+    pub prepared: Option<super::external_provider::PreparedExternal>,
 }
 
 /// The outcome of `Engine::load_mods`. Labels are the ones the sources gave (file or folder
@@ -207,11 +219,12 @@ fn imports_of(module: &efevm::Module) -> Vec<String> {
     module.data().imports.iter().map(|i| i.namespace.clone()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-/// The result of the policy step: the intersected grant and the import allow-list (grant
-/// and dependency ids).
+/// The result of the policy step: the intersected grant, the import allow-list (grant
+/// and dependency ids), and the validated consent record (if any).
 struct Negotiated {
     grant: Grant,
     allowed: Vec<String>,
+    approval: Option<BoundConsent>,
 }
 
 /// Final gate refusing format 3 (native mod) packages until the native loader (D4) is built.
@@ -399,9 +412,44 @@ impl Scripting {
                     reason: format!("{} bytes, the grant allows {}", c.size(), grant.max_component_size),
                 });
             }
-            Ok(Negotiated { grant, allowed })
+            Ok(Negotiated { grant, allowed, approval })
         })();
         (negotiate_res, warnings)
+    }
+
+    /// Prepares an approved external provider when a factory is installed, or calls `refuse_format3`
+    /// when no factory exists. Returns `Ok(None)` for script-only mods and optional `NativeMode::Off`
+    /// fallback mods (when a factory is installed).
+    pub(crate) fn prepare_or_refuse_external(
+        &self,
+        pkg: &Package,
+        hash_hex: &str,
+        consent: Option<&BoundConsent>,
+        package_dir: Option<&std::path::Path>,
+        prepared: Option<super::external_provider::PreparedExternal>,
+    ) -> Result<Option<super::external_provider::PreparedExternal>, ModError> {
+        if !consent::is_native_package(&pkg.manifest, pkg.native.is_some()) {
+            return Ok(None);
+        }
+        let Some(factory) = self.external_factory.as_ref() else {
+            refuse_format3(&pkg.manifest, pkg.native.is_some())?;
+            return Ok(None);
+        };
+        let Some(consent) = consent else {
+            return Err(consent::native_not_approved(&pkg.manifest.id));
+        };
+        if consent.native_mode == NativeMode::Off {
+            return Ok(None);
+        }
+        if let Some(p) = prepared {
+            return Ok(Some(p));
+        }
+        let Some(native_pkg) = pkg.native.as_ref() else {
+            return Err(ModError::Denied { id: pkg.manifest.id.clone(), reason: "format 3 package is missing native payload".to_string() });
+        };
+        let package_hash = consent::parse_blake3_hex(hash_hex, "package_hash")
+            .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
+        super::external_provider::prepare_provider(factory, &pkg.manifest, package_hash, native_pkg, consent, package_dir).map(Some)
     }
 
     /// Loaded modules that depend on `idx`: they import a namespace it owns (or copy a struct
@@ -435,7 +483,7 @@ impl Scripting {
         let components = parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
         self.negotiate(&pkg, &hash, &components, false, None, false)?;
         self.route_assets(&pkg.manifest, &pkg.assets)?;
-        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
+        self.refuse_format3_if_no_loader(&pkg.manifest, pkg.native.is_some())?;
         Ok(pkg.manifest)
     }
 
@@ -461,8 +509,21 @@ impl Scripting {
 
     /// Read the `.efmod` bytes (through the cache) and hash them.
     pub(crate) fn read_built(&mut self, label: &str, bytes: &[u8]) -> Result<Built, ModError> {
+        self.read_built_at(label, bytes, None)
+    }
+
+    /// Like [`read_built`](Self::read_built), recording the directory containing the `.efmod` so
+    /// external native libraries can be resolved only beside it.
+    pub(crate) fn read_built_at(&mut self, label: &str, bytes: &[u8], package_dir: Option<std::path::PathBuf>) -> Result<Built, ModError> {
         let pkg = self.cache.read_package(bytes)?;
-        Ok(Built { pkg, label: label.to_string(), hash: blake3::hash(bytes).to_hex().to_string(), user_provided: false })
+        Ok(Built {
+            pkg,
+            label: label.to_string(),
+            hash: blake3::hash(bytes).to_hex().to_string(),
+            user_provided: false,
+            package_dir,
+            prepared: None,
+        })
     }
 
     /// What a reload keeps of the version it loads.
@@ -503,7 +564,7 @@ impl Scripting {
         world: &mut World,
         types: &mut TypeRegistry,
     ) -> Result<ModuleId, ModError> {
-        let Built { pkg, label, hash, user_provided } = b;
+        let Built { pkg, label, hash, user_provided, package_dir, prepared } = b;
         #[cfg(feature = "buke")]
         let buke_meta = self.decode_and_validate_meta(&pkg.manifest.id, &pkg.module, &pkg.module_bytes, pkg.roots.as_deref())?;
         self.check_already(&pkg.manifest.id, &hash)?;
@@ -511,9 +572,9 @@ impl Scripting {
         self.check_id_clash(&pkg.manifest.id)?;
         self.check_deps(&pkg.manifest)?;
         let components = parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
-        let Negotiated { grant, allowed } = self.negotiate(&pkg, &hash, &components, user_provided, override_consent, true)?;
+        let Negotiated { grant, allowed, approval } = self.negotiate(&pkg, &hash, &components, user_provided, override_consent, true)?;
         let routes = self.route_assets(&pkg.manifest, &pkg.assets)?;
-        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
+        let prepared_ext = self.prepare_or_refuse_external(&pkg, &hash, approval.as_ref(), package_dir.as_deref(), prepared)?;
         let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
         let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots, native);
         // Components first: the mod's `init` (run by the engine after this) may use them.
@@ -535,6 +596,12 @@ impl Scripting {
                 return Err(e.into());
             }
         };
+        if let Some(ext) = prepared_ext {
+            let slot = &mut self.modules[id.0 as usize];
+            slot.external = Some(ext.into_slot());
+            slot.refresh_external_provides();
+            self.external_count += 1;
+        }
         let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
         #[cfg(feature = "buke")]
         {
@@ -544,7 +611,18 @@ impl Scripting {
                 self.modules[id.0 as usize].buke_meta = bm.meta;
             }
         }
-        let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
+        let info = PackageInfo {
+            manifest,
+            grant,
+            assets,
+            components,
+            hash,
+            source: label,
+            user_provided,
+            package_dir,
+            approved_consent: approval,
+            retained,
+        };
         self.modules[id.0 as usize].package = Some(info);
         Ok(id)
     }
@@ -568,7 +646,7 @@ impl Scripting {
         res: &mut Resources,
         only_if_behavior_changed: bool,
     ) -> Result<bool, ModError> {
-        let Built { pkg, label, hash, user_provided } = b;
+        let Built { pkg, label, hash, user_provided, package_dir, prepared } = b;
         // A replacement in place keeps what the loaded one was: a folder rebuild or a watched
         // path does not say.
         let user_provided = user_provided || self.modules[idx].package.as_ref().is_some_and(|p| p.user_provided);
@@ -606,7 +684,7 @@ impl Scripting {
         }
         let system_plan = super::system_plan::SystemPlan::build(&pkg.module, &pkg.manifest.systems)?;
         let (neg_res, warnings) = self.negotiate_raw(&pkg, &hash, &components, user_provided, None, true);
-        let Negotiated { grant, allowed } = match neg_res {
+        let Negotiated { grant, allowed, approval } = match neg_res {
             Ok(n) => n,
             Err(e) => {
                 for w in warnings {
@@ -628,7 +706,12 @@ impl Scripting {
             self.log(LogLevel::Warn, w);
         }
         let routes = self.route_assets(&pkg.manifest, &pkg.assets)?;
-        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
+        let prepared_ext = self.prepare_or_refuse_external(&pkg, &hash, approval.as_ref(), package_dir.as_deref(), prepared)?;
+        if let (Some(old_ext), Some(new_ext)) = (self.modules[idx].external.as_ref(), prepared_ext.as_ref())
+            && let Err(e) = super::external_provider::compare_descriptors(&old_ext.spec.descriptor, &new_ext.spec.descriptor)
+        {
+            return Err(ScriptError::ReloadRefused { module: name, reasons: vec![e.to_string()] }.into());
+        }
         let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
         let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots, native);
         let doc = manifest.namespace_doc();
@@ -650,11 +733,33 @@ impl Scripting {
         match reload {
             Ok(()) => {
                 let slot = &mut self.modules[idx];
+                let old_ext =
+                    std::mem::replace(&mut slot.external, prepared_ext.map(super::external_provider::PreparedExternal::into_slot));
+                let had_old = old_ext.is_some();
+                let has_new = slot.external.is_some();
+                slot.refresh_external_provides();
                 slot.remaining = slot.budget;
+                drop(old_ext);
+                match (had_old, has_new) {
+                    (false, true) => self.external_count += 1,
+                    (true, false) => self.external_count = self.external_count.saturating_sub(1),
+                    _ => {}
+                }
                 let id = ModuleId(idx as u32);
                 self.release_assets(id, res);
                 let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
-                let info = PackageInfo { manifest, grant, assets, components, hash, source: label, user_provided, retained };
+                let info = PackageInfo {
+                    manifest,
+                    grant,
+                    assets,
+                    components,
+                    hash,
+                    source: label,
+                    user_provided,
+                    package_dir,
+                    approved_consent: approval,
+                    retained,
+                };
                 self.modules[idx].package = Some(info);
                 Ok(true)
             }

@@ -15,17 +15,25 @@ pub(crate) struct Origin {
     pub id: ModuleId,
     pub source: usize,
     pub label: String,
+    /// Directory containing the `.efmod` (or the mod folder itself), when from the filesystem.
+    pub package_dir: Option<std::path::PathBuf>,
     /// The files and asset list of a folder mod, to rebuild it when a dependency reloads.
     pub folder: FolderKept,
 }
 
 impl Scripting {
     /// Reload module `idx` from a source item. Returns what to keep of a folder.
-    fn reload_body(&mut self, idx: usize, item: ModItem, res: &mut Resources) -> Result<FolderKept, ModError> {
+    fn reload_body(
+        &mut self,
+        idx: usize,
+        item: ModItem,
+        package_dir: Option<std::path::PathBuf>,
+        res: &mut Resources,
+    ) -> Result<FolderKept, ModError> {
         let ModItem { label, body, user_provided } = item;
         match body {
             ModBody::Package(bytes) => {
-                let mut b = self.read_built(&label, &bytes)?;
+                let mut b = self.read_built_at(&label, &bytes, package_dir)?;
                 b.user_provided = user_provided;
                 self.reload_package_parsed(idx, b, res)?;
                 Ok(None)
@@ -34,6 +42,7 @@ impl Scripting {
             ModBody::Folder { files, assets } => {
                 let mut b = self.build_folder(&label, &*files, &assets, None)?;
                 b.user_provided = user_provided;
+                b.package_dir = package_dir;
                 self.reload_package_parsed(idx, b, res)?;
                 Ok(Some((files, assets)))
             }
@@ -74,8 +83,9 @@ impl Scripting {
             for (id, label) in targets {
                 let Some(pos) = items.iter().position(|i| i.label == label) else { continue };
                 let item = items.swap_remove(pos);
+                let package_dir = src.package_dir(&label);
                 let name = self.modules[id.0 as usize].name.clone();
-                match self.reload_body(id.0 as usize, item, res) {
+                match self.reload_body(id.0 as usize, item, package_dir, res) {
                     Ok(kept) => {
                         if let Some(o) = self.origins.iter_mut().find(|o| o.id == id) {
                             o.folder = kept;
@@ -128,7 +138,11 @@ impl Scripting {
                 let Some(oi) = self.origins.iter().position(|o| o.id == id && o.folder.is_some()) else { continue };
                 let Some((files, assets)) = self.origins[oi].folder.take() else { continue };
                 let label = self.origins[oi].label.clone();
-                let built = self.build_folder(&label, &*files, &assets, None);
+                let package_dir = self.origins[oi].package_dir.clone();
+                let built = self.build_folder(&label, &*files, &assets, None).map(|mut b| {
+                    b.package_dir = package_dir;
+                    b
+                });
                 self.origins[oi].folder = Some((files, assets));
                 match built {
                     Ok(b) => match self.reload_package_inner(idx, b, res, true) {
@@ -184,7 +198,8 @@ impl Scripting {
         let bytes = efeengine_platform::fs::native::read(path, efemod::ReadLimits::default().file_size)
             .map_err(|e| ScriptError::Io(format!("{}: {e}", path.display())))?;
         let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let b = self.read_built(&label, &bytes)?;
+        let package_dir = super::super::external_provider::normalize_package_dir(path.parent());
+        let b = self.read_built_at(&label, &bytes, package_dir)?;
         self.reload_package_parsed(idx, b, res)
     }
 

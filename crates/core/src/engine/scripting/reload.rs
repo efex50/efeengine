@@ -52,6 +52,7 @@ enum Kind {
         assets: Vec<String>,
         hash: String,
         user_provided: bool,
+        package_dir: Option<std::path::PathBuf>,
     },
 }
 
@@ -60,6 +61,7 @@ struct Cand {
     label: String,
     manifest: Manifest,
     hash: String,
+    package_dir: Option<std::path::PathBuf>,
     kind: Kind,
 }
 
@@ -68,6 +70,7 @@ struct Saved {
     idx: usize,
     name: String,
     built: Built,
+    consent: Option<super::packages::BoundConsent>,
     origin: Option<Origin>,
 }
 
@@ -172,7 +175,11 @@ impl Scripting {
     #[cfg(feature = "efa")]
     fn rebuild_origin(&mut self, o: &Origin) -> Option<Result<Built, ModError>> {
         let (files, assets) = o.folder.as_ref()?;
-        Some(self.build_folder(&o.label, &**files, assets, None))
+        let package_dir = o.package_dir.clone();
+        Some(self.build_folder(&o.label, &**files, assets, None).map(|mut b| {
+            b.package_dir = package_dir;
+            b
+        }))
     }
 
     #[cfg(not(feature = "efa"))]
@@ -218,6 +225,7 @@ impl Scripting {
 
         // Targets that need nothing that is being replaced are built now: a broken new
         // version fails before anything is touched.
+        let target_idxs: BTreeSet<usize> = targets.iter().map(|t| t.idx).collect();
         let mut pending: BTreeMap<usize, Target<'_>> = BTreeMap::new();
         let mut prepared: BTreeMap<usize, (Built, FolderKept)> = BTreeMap::new();
         let target_info: BTreeMap<usize, (Option<usize>, String)> = targets.iter().map(|t| (t.idx, (t.source, t.label.clone()))).collect();
@@ -225,9 +233,38 @@ impl Scripting {
             if t.deps.iter().all(|d| !affected_names.contains(d)) {
                 let build = std::mem::replace(&mut t.build, Box::new(|_| Err(ModError::Build("already built".into()))));
                 match build(self) {
-                    Ok((b, kept)) => {
-                        if let Err(e) = self.preflight_consent_and_native(&b, None, true) {
-                            return Err((e.to_string(), true));
+                    Ok((mut b, kept)) => {
+                        let consent = match self.preflight_consent_and_native(&b, None, true) {
+                            Ok(c) => c,
+                            Err(e) => return Err((e.to_string(), true)),
+                        };
+                        if self.external_factory.is_some() && super::packages::consent_is_native(&b.pkg.manifest, b.pkg.native.is_some()) {
+                            let old_if = self.modules[t.idx].module.data().interface.as_ref();
+                            let new_if = b.pkg.module.data().interface.as_ref();
+                            let pname = &self.modules[t.idx].name;
+                            for &d in &self.dependents_of(t.idx) {
+                                if target_idxs.contains(&d) {
+                                    continue;
+                                }
+                                let dm = &self.modules[d];
+                                for imp in dm.module.data().imports.iter().filter(|i| i.namespace == *pname) {
+                                    if let Some(msg) =
+                                        super::external_provider::check_dependent_provide_compat(old_if, new_if, pname, &dm.name, &imp.name)
+                                    {
+                                        return Err((msg, true));
+                                    }
+                                }
+                            }
+                            match self.prepare_or_refuse_external(
+                                &b.pkg,
+                                &b.hash,
+                                consent.as_ref(),
+                                b.package_dir.as_deref(),
+                                b.prepared.take(),
+                            ) {
+                                Ok(prep) => b.prepared = prep,
+                                Err(e) => return Err((e.to_string(), true)),
+                            }
                         }
                         prepared.insert(t.idx, (b, kept));
                     }
@@ -256,9 +293,11 @@ impl Scripting {
         let mut saved: Vec<Saved> = Vec::new();
         for &i in &affected {
             let id = ModuleId(i as u32);
-            let built = self.modules[i].package.as_ref().map(rebuilt).expect("checked: a package");
+            let pkg_info = self.modules[i].package.as_ref().expect("checked: a package");
+            let built = rebuilt(pkg_info);
+            let consent = pkg_info.approved_consent.clone();
             let origin = self.origins.iter().position(|o| o.id == id).map(|p| self.origins.remove(p));
-            saved.push(Saved { idx: i, name: names[&i].clone(), built, origin });
+            saved.push(Saved { idx: i, name: names[&i].clone(), built, consent, origin });
         }
         for &i in affected.iter().rev() {
             if let Err(e) = self.unload_swap(i, res, types, world, true) {
@@ -311,6 +350,8 @@ impl Scripting {
                                     label: s.built.label.clone(),
                                     hash: s.built.hash.clone(),
                                     user_provided: s.built.user_provided,
+                                    package_dir: s.built.package_dir.clone(),
+                                    prepared: None,
                                 },
                                 None,
                             ),
@@ -354,7 +395,13 @@ impl Scripting {
             let s = saved.iter_mut().find(|s| s.idx == *old).expect("saved");
             let folder = kept.remove(old).flatten();
             match target_info.get(old) {
-                Some((Some(source), label)) => self.origins.push(Origin { id: *id, source: *source, label: label.clone(), folder }),
+                Some((Some(source), label)) => self.origins.push(Origin {
+                    id: *id,
+                    source: *source,
+                    label: label.clone(),
+                    package_dir: self.modules[id.0 as usize].package.as_ref().and_then(|p| p.package_dir.clone()),
+                    folder,
+                }),
                 Some((None, _)) => {
                     if let Some(mut o) = s.origin.take() {
                         o.id = *id;
@@ -387,10 +434,10 @@ impl Scripting {
     ) -> (bool, BTreeMap<String, ModuleId>) {
         let mut ok = true;
         let mut restored_ids = BTreeMap::new();
-        for Saved { idx, name, built, origin } in saved {
+        for Saved { idx, name, built, consent, origin } in saved {
             let id = match self.loaded_mod_idx(&name) {
                 Some(i) => Ok(ModuleId(i as u32)),
-                None => self.load_package_item(built, res, world, types),
+                None => self.load_package_item_with_consent(built, consent.as_ref(), res, world, types),
             };
             match id {
                 Ok(id) => {
@@ -424,7 +471,7 @@ impl Scripting {
         world: &mut World,
         types: &mut TypeRegistry,
     ) {
-        let Cand { source, label, manifest, kind, .. } = c;
+        let Cand { source, label, manifest, package_dir, kind, .. } = c;
         if let Some(dep) = manifest.dependencies.iter().find(|d| failed_ids.contains(&d.id)) {
             failed_ids.push(manifest.id.clone());
             report.failed.push((label, ModError::Resolve(ResolveProblem::DependencyFailed { dep: dep.id.clone() })));
@@ -433,14 +480,18 @@ impl Scripting {
         let r: Result<(ModuleId, FolderKept), ModError> = match kind {
             Kind::Pkg(b) => self.load_package_item(b, res, world, types).map(|id| (id, None)),
             #[cfg(feature = "efa")]
-            Kind::Folder { files, assets, hash, user_provided } => match self.build_folder(&label, &*files, &assets, Some(hash)) {
-                Ok(b) => self.load_package_item(Built { user_provided, ..b }, res, world, types).map(|id| (id, Some((files, assets)))),
-                Err(e) => Err(e),
-            },
+            Kind::Folder { files, assets, hash, user_provided, package_dir } => {
+                match self.build_folder(&label, &*files, &assets, Some(hash)) {
+                    Ok(b) => self
+                        .load_package_item(Built { user_provided, package_dir, ..b }, res, world, types)
+                        .map(|id| (id, Some((files, assets)))),
+                    Err(e) => Err(e),
+                }
+            }
         };
         match r {
             Ok((id, folder)) => {
-                self.origins.push(Origin { id, source, label: label.clone(), folder });
+                self.origins.push(Origin { id, source, label: label.clone(), package_dir, folder });
                 report.loaded.push((label, id));
             }
             Err(e) => {
@@ -470,13 +521,15 @@ impl Scripting {
             let mut labels = BTreeSet::new();
             for ModItem { label, body, user_provided } in src.list() {
                 labels.insert(label.clone());
+                let package_dir = src.package_dir(&label);
                 match body {
-                    ModBody::Package(bytes) => match self.read_built(&label, &bytes) {
+                    ModBody::Package(bytes) => match self.read_built_at(&label, &bytes, package_dir.clone()) {
                         Ok(b) => read.push(Cand {
                             source: si,
                             label,
                             manifest: b.pkg.manifest.clone(),
                             hash: b.hash.clone(),
+                            package_dir,
                             kind: Kind::Pkg(Built { user_provided, ..b }),
                         }),
                         Err(e) => report.failed.push((label, e)),
@@ -484,8 +537,8 @@ impl Scripting {
                     #[cfg(feature = "efa")]
                     ModBody::Folder { files, assets } => match Self::peek_folder(&*files) {
                         Ok((manifest, hash)) => {
-                            let kind = Kind::Folder { files, assets, hash: hash.clone(), user_provided };
-                            read.push(Cand { source: si, label, manifest, hash, kind });
+                            let kind = Kind::Folder { files, assets, hash: hash.clone(), user_provided, package_dir: package_dir.clone() };
+                            read.push(Cand { source: si, label, manifest, hash, package_dir, kind });
                         }
                         Err(e) => report.failed.push((label, e)),
                     },
@@ -596,8 +649,8 @@ impl Scripting {
             let build: Build<'_> = Box::new(move |s: &mut Scripting| match kind {
                 Kind::Pkg(b) => Ok((b, None)),
                 #[cfg(feature = "efa")]
-                Kind::Folder { files, assets, hash, user_provided } => {
-                    let b = Built { user_provided, ..s.build_folder(&blabel, &*files, &assets, Some(hash))? };
+                Kind::Folder { files, assets, hash, user_provided, package_dir } => {
+                    let b = Built { user_provided, package_dir, ..s.build_folder(&blabel, &*files, &assets, Some(hash))? };
                     Ok((b, Some((files, assets))))
                 }
             });

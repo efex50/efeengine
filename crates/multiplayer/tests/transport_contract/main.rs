@@ -2,6 +2,9 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+#[cfg(all(not(target_family = "wasm"), feature = "renet"))]
+#[path = "renet.rs"]
+mod renet_fixture;
 mod simulated;
 mod suite;
 #[cfg(not(target_family = "wasm"))]
@@ -180,6 +183,87 @@ mod websocket_tests {
     #[test]
     fn websocket_prediction_converges() {
         rough_network_prediction_converges(websocket::session_pair(WebSocketConfig::default(), Config::default(), Replicate::PREDICTED));
+    }
+}
+
+// --- Encrypted renet + renet_netcode (native, feature `renet`, loopback fault proxy) ---
+
+#[cfg(all(not(target_family = "wasm"), feature = "renet"))]
+mod renet_tests {
+    use super::*;
+    use efeengine_multiplayer::transport::renet::RenetLimits;
+    use renet_fixture::RenetFixture;
+    use suite::keepalive_holds_idle_and_silence_ends_it;
+    use udp_proxy::{CLEAN, LOSSY, ROUGH};
+
+    #[test]
+    fn renet_lossy_control_is_complete_and_ordered() {
+        control_is_complete_and_ordered(RenetFixture::new(LOSSY, RenetLimits::default(), 5));
+    }
+
+    #[test]
+    fn renet_clean_sizes_and_unknown_peers() {
+        // `sizes_and_unknown_peers` queues max Control (64 KiB) + max State (1200 B) + max Input
+        // (1200 B) in the same tick; give `available_bytes_per_tick` headroom above their sum so
+        // upstream `renet`'s shared tick budget does not drop the unreliable messages.
+        let limits =
+            RenetLimits { max_message: 64 * 1024, max_unreliable: 1200, available_bytes_per_tick: 128 * 1024, ..RenetLimits::default() };
+        sizes_and_unknown_peers(RenetFixture::new(CLEAN, limits, 5));
+    }
+
+    #[test]
+    fn renet_lossy_disconnect_delivers_prior_control() {
+        disconnect_delivers_prior_control(RenetFixture::new(LOSSY, RenetLimits::default(), 5));
+    }
+
+    #[test]
+    fn renet_keepalive_holds_idle_and_silence_ends_it() {
+        keepalive_holds_idle_and_silence_ends_it(RenetFixture::new(CLEAN, RenetLimits::default(), 1), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn renet_lossy_session_replicates_world() {
+        session_replicates_world(renet_fixture::session_pair(LOSSY, Config::default(), Replicate::LATEST));
+    }
+
+    #[test]
+    fn renet_rough_network_converges() {
+        rough_network_prediction_converges(renet_fixture::session_pair(ROUGH, Config::default(), Replicate::PREDICTED));
+    }
+
+    #[test]
+    fn renet_oversized_baseline_uses_no_efen_fragmentation() {
+        renet_fixture::oversized_baseline_uses_no_efen_fragmentation();
+    }
+
+    #[test]
+    fn renet_backpressure_returns_would_block_without_dropping_control() {
+        renet_fixture::backpressure_returns_would_block_without_dropping_control();
+    }
+
+    #[test]
+    fn renet_close_with_reason_and_timeout_reason() {
+        renet_fixture::close_with_reason_and_timeout_reason();
+    }
+
+    #[test]
+    fn renet_wrong_key_wrong_protocol_and_expired_token_are_rejected() {
+        renet_fixture::wrong_key_wrong_protocol_and_expired_token_are_rejected();
+    }
+
+    #[test]
+    fn renet_modified_encrypted_datagram_is_dropped() {
+        renet_fixture::modified_encrypted_datagram_is_dropped();
+    }
+
+    #[test]
+    fn renet_config_validation_and_redaction() {
+        renet_fixture::config_validation_and_redaction();
+    }
+
+    #[test]
+    fn renet_mux_serves_renet_and_tcp_clients_together() {
+        renet_fixture::mux_serves_renet_and_tcp_clients_together();
     }
 }
 
