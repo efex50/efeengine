@@ -26,6 +26,9 @@
 //! that order. Hot reload of source items is `Scripting::check_sources`.
 
 mod assets;
+mod preset;
+
+pub use preset::{ModOverride, Preset, PresetPolicy};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,6 +64,19 @@ pub struct ModRequest<'a> {
 /// [`ModError::Denied`]). Any `FnMut(&ModRequest) -> Result<Grant, String>` is a policy.
 pub trait ModPolicy {
     fn grant(&mut self, request: &ModRequest<'_>) -> Result<Grant, String>;
+
+    /// Warnings from the last [`grant`](Self::grant) call (for example, requested permissions a
+    /// preset refused without refusing the package). The loader appends them to the script log.
+    fn drain_warnings(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// When `true`, the loader keeps only the exact namespaces returned in `Grant::namespaces`
+    /// that also appear in `manifest.permissions.namespaces` instead of expanding granted prefixes
+    /// over sub-namespaces (so granting `engine.time` does not grant a future `engine.time.wall_clock`).
+    fn exact_namespaces(&self) -> bool {
+        false
+    }
 }
 
 impl<F: FnMut(&ModRequest<'_>) -> Result<Grant, String>> ModPolicy for F {
@@ -142,7 +158,7 @@ impl Reloaded {
     }
 }
 
-fn covers(prefix: &str, ns: &str) -> bool {
+pub(super) fn covers(prefix: &str, ns: &str) -> bool {
     ns == prefix || ns.strip_prefix(prefix).is_some_and(|r| r.starts_with('.'))
 }
 
@@ -253,9 +269,18 @@ impl Scripting {
         let events: Vec<String> =
             module.data().event_namespaces().into_iter().filter(|ns| *ns != manifest.id).map(str::to_string).collect();
         let req = ModRequest { manifest, imports: &imports, events: &events, components };
-        let mut grant = self.policy.grant(&req).map_err(|reason| ModError::Denied { id: manifest.id.clone(), reason })?;
+        let exact = self.policy.exact_namespaces();
+        let res = self.policy.grant(&req);
+        for w in self.policy.drain_warnings() {
+            self.log(LogLevel::Warn, w);
+        }
+        let mut grant = res.map_err(|reason| ModError::Denied { id: manifest.id.clone(), reason })?;
         grant.jit &= !user_provided;
-        grant.namespaces = intersect(&grant.namespaces, &manifest.permissions.namespaces);
+        grant.namespaces = if exact {
+            grant.namespaces.into_iter().filter(|g| manifest.permissions.namespaces.contains(g)).collect()
+        } else {
+            intersect(&grant.namespaces, &manifest.permissions.namespaces)
+        };
         grant.shader = grant.shader.intersect(manifest.permissions.shader);
         let mut allowed = grant.namespaces.clone();
         allowed.extend(manifest.dependencies.iter().map(|d| d.id.clone()));

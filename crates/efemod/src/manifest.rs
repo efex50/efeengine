@@ -9,6 +9,53 @@ use crate::error::PackageError;
 use crate::resolve::Dependency;
 use crate::version::{Version, VersionReq};
 
+/// One named flag in [`ShaderPermissions`].
+///
+/// Exhaustive matches over this enum ensure every new shader permission (for example,
+/// `textures`) is assigned a manifest key, policy name, and preset level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ShaderPermission {
+    Vertex,
+    Fragment,
+    Compute,
+    Loops,
+}
+
+impl ShaderPermission {
+    /// Every shader permission flag in canonical manifest order.
+    pub const ALL: &'static [Self] = &[Self::Vertex, Self::Fragment, Self::Compute, Self::Loops];
+
+    /// The policy permission name (`"shader.vertex"`, `"shader.fragment"`, ...).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Vertex => "shader.vertex",
+            Self::Fragment => "shader.fragment",
+            Self::Compute => "shader.compute",
+            Self::Loops => "shader.loops",
+        }
+    }
+
+    /// The JSON / TOML key under `permissions.shader` (`"vertex"`, `"fragment"`, ...).
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Vertex => "vertex",
+            Self::Fragment => "fragment",
+            Self::Compute => "compute",
+            Self::Loops => "loops",
+        }
+    }
+
+    /// Looks up a flag by its policy permission name (`"shader.fragment"`, ...).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|p| p.name() == name)
+    }
+
+    /// Looks up a flag by its manifest key (`"fragment"`, ...).
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|p| p.key() == key)
+    }
+}
+
 /// Requested or granted shader permissions (stages plus optional loop execution).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShaderPermissions {
@@ -23,27 +70,50 @@ pub struct ShaderPermissions {
 }
 
 impl ShaderPermissions {
+    /// True when `perm` is set.
+    pub const fn get(self, perm: ShaderPermission) -> bool {
+        match perm {
+            ShaderPermission::Vertex => self.vertex,
+            ShaderPermission::Fragment => self.fragment,
+            ShaderPermission::Compute => self.compute,
+            ShaderPermission::Loops => self.loops,
+        }
+    }
+
+    /// Returns a copy with `perm` set to `enabled`.
+    pub const fn with(mut self, perm: ShaderPermission, enabled: bool) -> Self {
+        match perm {
+            ShaderPermission::Vertex => self.vertex = enabled,
+            ShaderPermission::Fragment => self.fragment = enabled,
+            ShaderPermission::Compute => self.compute = enabled,
+            ShaderPermission::Loops => self.loops = enabled,
+        }
+        self
+    }
+
+    /// Lists every permission flag enabled in `self`, in canonical order.
+    pub fn enabled(self) -> Vec<ShaderPermission> {
+        ShaderPermission::ALL.iter().copied().filter(|&p| self.get(p)).collect()
+    }
+
     /// True when at least one shader permission flag is set.
     pub const fn any(self) -> bool {
-        self.vertex || self.fragment || self.compute || self.loops
+        let Self { vertex, fragment, compute, loops } = self;
+        vertex || fragment || compute || loops
     }
 
     /// Componentwise intersection of two shader permission sets.
     pub const fn intersect(self, other: Self) -> Self {
-        ShaderPermissions {
-            vertex: self.vertex && other.vertex,
-            fragment: self.fragment && other.fragment,
-            compute: self.compute && other.compute,
-            loops: self.loops && other.loops,
-        }
+        let Self { vertex, fragment, compute, loops } = self;
+        let Self { vertex: ov, fragment: of, compute: oc, loops: ol } = other;
+        ShaderPermissions { vertex: vertex && ov, fragment: fragment && of, compute: compute && oc, loops: loops && ol }
     }
 
     /// True when every permission enabled in `needed` is also enabled in `self`.
     pub const fn contains(self, needed: Self) -> bool {
-        (!needed.vertex || self.vertex)
-            && (!needed.fragment || self.fragment)
-            && (!needed.compute || self.compute)
-            && (!needed.loops || self.loops)
+        let Self { vertex, fragment, compute, loops } = self;
+        let Self { vertex: nv, fragment: nf, compute: nc, loops: nl } = needed;
+        (!nv || vertex) && (!nf || fragment) && (!nc || compute) && (!nl || loops)
     }
 }
 
@@ -391,19 +461,12 @@ impl Manifest {
             pf.push(format!("    \"memory_pages\": {m}"));
         }
         if p.shader.any() {
-            let mut sf: Vec<&str> = Vec::new();
-            if p.shader.vertex {
-                sf.push("\"vertex\": true");
-            }
-            if p.shader.fragment {
-                sf.push("\"fragment\": true");
-            }
-            if p.shader.compute {
-                sf.push("\"compute\": true");
-            }
-            if p.shader.loops {
-                sf.push("\"loops\": true");
-            }
+            let sf: Vec<String> = ShaderPermission::ALL
+                .iter()
+                .copied()
+                .filter(|&perm| p.shader.get(perm))
+                .map(|perm| format!("\"{}\": true", perm.key()))
+                .collect();
             pf.push(format!("    \"shader\": {{ {} }}", sf.join(", ")));
         }
         if !pf.is_empty() {
@@ -422,16 +485,12 @@ fn parse_shader_permissions(v: &Value) -> Result<ShaderPermissions, PackageError
     };
     let mut out = ShaderPermissions::default();
     for (k, val) in entries {
-        let slot = match k.as_str() {
-            "vertex" => &mut out.vertex,
-            "fragment" => &mut out.fragment,
-            "compute" => &mut out.compute,
-            "loops" => &mut out.loops,
-            other => {
-                return err(format!("permissions.shader: unknown key {} (known: vertex, fragment, compute, loops)", show(other)));
-            }
+        let Some(perm) = ShaderPermission::from_key(k) else {
+            let known: Vec<&str> = ShaderPermission::ALL.iter().copied().map(ShaderPermission::key).collect();
+            return err(format!("permissions.shader: unknown key {} (known: {})", show(k), known.join(", ")));
         };
-        *slot = val.as_bool().ok_or_else(|| PackageError::Manifest(format!("permissions.shader.{k}: must be a boolean")))?;
+        let b = val.as_bool().ok_or_else(|| PackageError::Manifest(format!("permissions.shader.{k}: must be a boolean")))?;
+        out = out.with(perm, b);
     }
     Ok(out)
 }

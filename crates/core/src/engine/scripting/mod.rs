@@ -50,7 +50,7 @@ pub use host::ScriptHost;
 pub use load::DirSource;
 pub use load::{AssetHandler, LoadError, LoadInput, Loaded, ModBody, ModItem, ModSource};
 pub use mods::ModOptions;
-pub use packages::{DefaultPolicy, LoadReport, ModPolicy, ModRequest, Reloaded, UnloadReport};
+pub use packages::{DefaultPolicy, LoadReport, ModOverride, ModPolicy, ModRequest, Preset, PresetPolicy, Reloaded, UnloadReport};
 #[cfg(feature = "buke")]
 pub use repl::{DEFAULT_REPL_BUDGET, LoadBukeError, RESET_COMMAND, RESET_MESSAGE, ReplSession};
 #[cfg(feature = "buke")]
