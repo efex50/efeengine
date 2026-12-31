@@ -211,6 +211,35 @@ impl WorldState {
         Ok(OccupyOutcome::Occupied { previous_occupier })
     }
 
+    /// Occupies (or liberates, if `by` owns it) `province` as the outcome of combat that already
+    /// validated movement (including overseas sea landings that have no land border).
+    pub fn occupy_from_combat(&mut self, province: u16, by: u16) -> Result<OccupyOutcome, RuleError> {
+        self.check_province(province)?;
+        self.check_country(by)?;
+        let idx = province as usize;
+        let cur_owner = self.owner[idx];
+        let cur_occ = self.occupier[idx];
+
+        if cur_owner == by {
+            if cur_occ != NO_COUNTRY {
+                self.occupier[idx] = NO_COUNTRY;
+                self.mark_dirty(province);
+                self.change_log.push(WorldChange::Liberated { province, previous_occupier: cur_occ });
+                return Ok(OccupyOutcome::Liberated { previous_occupier: cur_occ });
+            }
+            return Err(RuleError::AlreadyOwned { province, by });
+        }
+        if cur_occ == by {
+            return Err(RuleError::AlreadyOccupied { province, by });
+        }
+
+        let previous_occupier = (cur_occ != NO_COUNTRY).then_some(cur_occ);
+        self.occupier[idx] = by;
+        self.mark_dirty(province);
+        self.change_log.push(WorldChange::Occupied { province, by });
+        Ok(OccupyOutcome::Occupied { previous_occupier })
+    }
+
     /// Ends the occupation of `province` on behalf of `by`. Only the province's owner or its
     /// current occupier may liberate it. Returns the previous occupier.
     pub fn liberate(&mut self, province: u16, by: u16) -> Result<u16, RuleError> {

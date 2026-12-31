@@ -353,8 +353,452 @@ impl Lang {
 
     pub fn controls_hint(self) -> &'static str {
         match self {
-            Self::Tr => "WASD/Oklar: kaydır · Sağ/Orta sürükle · Tekerlek: yakınlaştır",
-            Self::En => "WASD/Arrows: pan · Right/Mid drag · Wheel: zoom",
+            Self::Tr => "WASD/Oklar: kaydır · Sol: seç · Sağ: taşı/saldır · Shift: çoklu · Boşluk/1-3: hız",
+            Self::En => "WASD/Arrows: pan · Left: select · Right: move/attack · Shift: multi · Space/1-3: speed",
+        }
+    }
+
+    pub fn difficulty_label(self, d: crate::sim::Difficulty) -> &'static str {
+        match (self, d) {
+            (Self::Tr, crate::sim::Difficulty::Easy) => "Kolay",
+            (Self::Tr, crate::sim::Difficulty::Normal) => "Normal",
+            (Self::Tr, crate::sim::Difficulty::Hard) => "Zor",
+            (Self::En, crate::sim::Difficulty::Easy) => "Easy",
+            (Self::En, crate::sim::Difficulty::Normal) => "Normal",
+            (Self::En, crate::sim::Difficulty::Hard) => "Hard",
+        }
+    }
+
+    pub fn game_title(self) -> &'static str {
+        match self {
+            Self::Tr => "Harita Strateji",
+            Self::En => "Map Strategy",
+        }
+    }
+
+    pub fn start_pick_country(self) -> &'static str {
+        match self {
+            Self::Tr => "Başlamak için haritada bir ülkeye tıklayın",
+            Self::En => "Click a country on the map to choose it",
+        }
+    }
+
+    pub fn difficulty(self) -> &'static str {
+        match self {
+            Self::Tr => "Zorluk",
+            Self::En => "Difficulty",
+        }
+    }
+
+    pub fn start_game(self) -> &'static str {
+        match self {
+            Self::Tr => "Başla",
+            Self::En => "Start",
+        }
+    }
+
+    pub fn continue_game(self) -> &'static str {
+        match self {
+            Self::Tr => "Devam Et",
+            Self::En => "Continue",
+        }
+    }
+
+    pub fn menu_button(self) -> &'static str {
+        match self {
+            Self::Tr => "Menü",
+            Self::En => "Menu",
+        }
+    }
+
+    pub fn pause_label(self, paused: bool) -> &'static str {
+        match (self, paused) {
+            (Self::Tr, true) => "Başlat",
+            (Self::Tr, false) => "Duraklat",
+            (Self::En, true) => "Play",
+            (Self::En, false) => "Pause",
+        }
+    }
+
+    pub fn paused_hint(self, touch: bool) -> &'static str {
+        match (self, touch) {
+            (Self::Tr, true) => "Duraklatıldı — Başlat veya 1/2/3'e dokunun.",
+            (Self::Tr, false) => "Duraklatıldı — Boşluk veya 1-3 ile zamanı başlatın.",
+            (Self::En, true) => "Paused — tap Play or 1/2/3 to start.",
+            (Self::En, false) => "Paused — press Space or 1-3 to start time.",
+        }
+    }
+
+    pub fn money_short(self) -> &'static str {
+        match self {
+            Self::Tr => "Altın",
+            Self::En => "Gold",
+        }
+    }
+
+    pub fn manpower_short(self) -> &'static str {
+        match self {
+            Self::Tr => "İG",
+            Self::En => "MP",
+        }
+    }
+
+    pub fn army_short(self) -> &'static str {
+        match self {
+            Self::Tr => "Ordu",
+            Self::En => "Army",
+        }
+    }
+
+    pub fn value_label(self) -> &'static str {
+        match self {
+            Self::Tr => "Değer",
+            Self::En => "Value",
+        }
+    }
+
+    pub fn troops_label(self) -> &'static str {
+        match self {
+            Self::Tr => "Asker",
+            Self::En => "Troops",
+        }
+    }
+
+    pub fn coastal_badge(self) -> &'static str {
+        match self {
+            Self::Tr => "Kıyı",
+            Self::En => "Coastal",
+        }
+    }
+
+    pub fn integration_label(self) -> &'static str {
+        match self {
+            Self::Tr => "Bütünleşme",
+            Self::En => "Integration",
+        }
+    }
+
+    pub fn recruit_title(self) -> &'static str {
+        match self {
+            Self::Tr => "Asker Al",
+            Self::En => "Recruit",
+        }
+    }
+
+    pub fn max_short(self) -> &'static str {
+        match self {
+            Self::Tr => "Maks",
+            Self::En => "Max",
+        }
+    }
+
+    pub fn move_mode_button(self, active: bool) -> &'static str {
+        match (self, active) {
+            (Self::Tr, true) => "Hedef Seç (İptal)",
+            (Self::Tr, false) => "Taşı / Saldır",
+            (Self::En, true) => "Pick Target (Cancel)",
+            (Self::En, false) => "Move / Attack",
+        }
+    }
+
+    pub fn move_mode_hint(self) -> &'static str {
+        match self {
+            Self::Tr => "Komşu veya kıyıdaki bir hedef ile dokunun/tıklayın.",
+            Self::En => "Tap/click a neighbouring or reachable coastal province.",
+        }
+    }
+
+    pub fn multi_selected(self, count: usize) -> String {
+        match self {
+            Self::Tr => format!("{count} il seçili"),
+            Self::En => format!("{count} provinces selected"),
+        }
+    }
+
+    pub fn move_target_button(self) -> &'static str {
+        match self {
+            Self::Tr => "Buraya Taşı / Saldır",
+            Self::En => "Move / Attack Here",
+        }
+    }
+
+    pub fn battle_status(self, attackers: u32, defenders: u32, sea: bool) -> String {
+        match (self, sea) {
+            (Self::Tr, true) => format!("Deniz çıkarması: {attackers} / {defenders}"),
+            (Self::Tr, false) => format!("Çatışma: {attackers} / {defenders}"),
+            (Self::En, true) => format!("Sea landing: {attackers} / {defenders}"),
+            (Self::En, false) => format!("Battle: {attackers} / {defenders}"),
+        }
+    }
+
+    pub fn relation_label(self) -> &'static str {
+        match self {
+            Self::Tr => "İlişki",
+            Self::En => "Relation",
+        }
+    }
+
+    pub fn aggression_label(self) -> &'static str {
+        match self {
+            Self::Tr => "Saldırganlık",
+            Self::En => "Aggression",
+        }
+    }
+
+    pub fn strength_label(self) -> &'static str {
+        match self {
+            Self::Tr => "Güç",
+            Self::En => "Strength",
+        }
+    }
+
+    pub fn diplomacy_status(self, at_war: bool, allied: bool, truce_date: Option<&str>) -> String {
+        if at_war {
+            return match self {
+                Self::Tr => "Savaşta".into(),
+                Self::En => "At War".into(),
+            };
+        }
+        if allied {
+            return match self {
+                Self::Tr => "Savunma Müttefiki".into(),
+                Self::En => "Defensive Ally".into(),
+            };
+        }
+        if let Some(d) = truce_date {
+            return match self {
+                Self::Tr => format!("Ateşkes ({d})"),
+                Self::En => format!("Truce ({d})"),
+            };
+        }
+        match self {
+            Self::Tr => "Barış".into(),
+            Self::En => "Peace".into(),
+        }
+    }
+
+    pub fn declare_war(self) -> &'static str {
+        match self {
+            Self::Tr => "Savaş İlan Et",
+            Self::En => "Declare War",
+        }
+    }
+
+    pub fn war_score_label(self, score: i32) -> String {
+        match self {
+            Self::Tr => format!("Savaş skoru: {score:+}"),
+            Self::En => format!("War score: {score:+}"),
+        }
+    }
+
+    pub fn will_accept(self, accept: bool) -> &'static str {
+        match (self, accept) {
+            (Self::Tr, true) => "Kabul eder",
+            (Self::Tr, false) => "Reddeder",
+            (Self::En, true) => "Accepts",
+            (Self::En, false) => "Refuses",
+        }
+    }
+
+    pub fn white_peace(self) -> &'static str {
+        match self {
+            Self::Tr => "Beyaz Barış",
+            Self::En => "White Peace",
+        }
+    }
+
+    pub fn annex_occupied_peace(self, count: usize) -> String {
+        match self {
+            Self::Tr => format!("İşgalleri İlhak ({count})"),
+            Self::En => format!("Annex Occupied ({count})"),
+        }
+    }
+
+    pub fn incoming_peace_offer(self, is_annex: bool) -> &'static str {
+        match (self, is_annex) {
+            (Self::Tr, true) => "Teklif: İşgalleri ilhak barışı",
+            (Self::Tr, false) => "Teklif: Beyaz barış",
+            (Self::En, true) => "Offer: Annex occupied peace",
+            (Self::En, false) => "Offer: White peace",
+        }
+    }
+
+    pub fn accept_btn(self) -> &'static str {
+        match self {
+            Self::Tr => "Kabul Et",
+            Self::En => "Accept",
+        }
+    }
+
+    pub fn reject_btn(self) -> &'static str {
+        match self {
+            Self::Tr => "Reddet",
+            Self::En => "Reject",
+        }
+    }
+
+    pub fn victory_title(self) -> &'static str {
+        match self {
+            Self::Tr => "Zafer!",
+            Self::En => "Victory!",
+        }
+    }
+
+    pub fn defeat_title(self) -> &'static str {
+        match self {
+            Self::Tr => "Yenilgi",
+            Self::En => "Defeat",
+        }
+    }
+
+    pub fn victory_body(self, share_pct: u32, provs: usize) -> String {
+        match self {
+            Self::Tr => format!("Dünya değerinin %{share_pct} kadarına ulaştınız ({provs} il)."),
+            Self::En => format!("You reached {share_pct}% of world value ({provs} provinces)."),
+        }
+    }
+
+    pub fn defeat_body(self, date: &str) -> String {
+        match self {
+            Self::Tr => format!("{date} tarihinde hiç iliniz kalmadı."),
+            Self::En => format!("No provinces left on {date}."),
+        }
+    }
+
+    pub fn continue_forever(self) -> &'static str {
+        match self {
+            Self::Tr => "Sonsuza Kadar Devam",
+            Self::En => "Continue Forever",
+        }
+    }
+
+    pub fn new_game(self) -> &'static str {
+        match self {
+            Self::Tr => "Yeni Oyun",
+            Self::En => "New Game",
+        }
+    }
+
+    pub fn msg_save_version_mismatch(self, found: u32, expected: u32) -> String {
+        match self {
+            Self::Tr => format!("Eski/uyumsuz kayıt sürümü (v{found}, gerekli: v{expected})."),
+            Self::En => format!("Old/incompatible save version (v{found}, expected v{expected})."),
+        }
+    }
+
+    pub fn msg_war_declared_ev(self, a: &str, b: &str, ally: bool) -> String {
+        match (self, ally) {
+            (Self::Tr, true) => format!("{a}, ittifak gereği {b} ile savaşa girdi."),
+            (Self::Tr, false) => format!("{a}, {b} ülkesine savaş ilan etti."),
+            (Self::En, true) => format!("{a} joined the war against {b} (alliance)."),
+            (Self::En, false) => format!("{a} declared war on {b}."),
+        }
+    }
+
+    pub fn msg_peace_signed_ev(self, a: &str, b: &str, annexed: u16) -> String {
+        match (self, annexed) {
+            (Self::Tr, 0) => format!("{a} ve {b} beyaz barış imzaladı."),
+            (Self::Tr, n) => format!("{a} - {b} barışı: {n} il ilhak edildi."),
+            (Self::En, 0) => format!("{a} and {b} signed white peace."),
+            (Self::En, n) => format!("Peace {a} - {b}: {n} province(s) annexed."),
+        }
+    }
+
+    pub fn msg_peace_offered_ev(self, by: &str) -> String {
+        match self {
+            Self::Tr => format!("{by} barış teklif ediyor (ülke panelinden yanıtlayın)."),
+            Self::En => format!("{by} offers peace (respond in country panel)."),
+        }
+    }
+
+    pub fn msg_prov_won(self, prov: &str) -> String {
+        match self {
+            Self::Tr => format!("{prov} ele geçirildi."),
+            Self::En => format!("Captured {prov}."),
+        }
+    }
+
+    pub fn msg_prov_lost(self, prov: &str) -> String {
+        match self {
+            Self::Tr => format!("{prov} kaybedildi."),
+            Self::En => format!("Lost {prov}."),
+        }
+    }
+
+    pub fn msg_capitulated(self, country: &str) -> String {
+        match self {
+            Self::Tr => format!("{country} teslim oldu!"),
+            Self::En => format!("{country} capitulated!"),
+        }
+    }
+
+    pub fn msg_coalition(self, a: &str, b: &str) -> String {
+        match self {
+            Self::Tr => format!("{a} ve {b} savunma ittifakı kurdu."),
+            Self::En => format!("{a} and {b} formed a defensive pact."),
+        }
+    }
+
+    pub fn msg_autosaved(self) -> &'static str {
+        match self {
+            Self::Tr => "Otomatik kayıt alındı.",
+            Self::En => "Autosaved.",
+        }
+    }
+
+    pub fn sim_error_text(self, err: &crate::sim::SimError) -> &'static str {
+        use crate::sim::SimError::*;
+        match (self, err) {
+            (Self::Tr, NotOwnerOrOccupied) => "Yalnızca kendi işgal edilmemiş ilinizde asker alabilirsiniz.",
+            (Self::Tr, NotController) => "Bu il sizin kontrolünüzde değil.",
+            (Self::Tr, InsufficientTroops { .. }) => "Yeterli asker yok.",
+            (Self::Tr, InsufficientFunds) => "Yeterli altın yok.",
+            (Self::Tr, InsufficientManpower) => "Yeterli insan gücü yok.",
+            (Self::Tr, NotAdjacent) => "Hedef komşu veya kıyı menzilinde değil.",
+            (Self::Tr, NotAtWar) => "Saldırmak için önce savaş ilan edin.",
+            (Self::Tr, AlreadyAtWar) => "Zaten savaştasınız.",
+            (Self::Tr, TruceActive { .. }) => "Ateşkes sürüyor.",
+            (Self::Tr, Allied) => "Müttefikinize savaş ilan edemezsiniz.",
+            (Self::Tr, PeaceRefused) => "Karşı taraf barış teklifini reddetti.",
+            (Self::Tr, NothingToAnnex) => "İlhak edilecek işgal ili yok.",
+            (Self::Tr, ZeroAmount) => "Miktar sıfır olamaz.",
+            (Self::Tr, SameCountry) => "Aynı ülke.",
+            (Self::Tr, CountryDead(_)) => "Ülke artık mevcut değil.",
+            (Self::Tr, InvalidProvince(_) | InvalidCountry(_)) => "Geçersiz hedef.",
+            (Self::En, NotOwnerOrOccupied) => "You can only recruit in an owned unoccupied province.",
+            (Self::En, NotController) => "You do not control this province.",
+            (Self::En, InsufficientTroops { .. }) => "Not enough troops.",
+            (Self::En, InsufficientFunds) => "Not enough gold.",
+            (Self::En, InsufficientManpower) => "Not enough manpower.",
+            (Self::En, NotAdjacent) => "Target is not adjacent or in sea range.",
+            (Self::En, NotAtWar) => "Declare war before attacking.",
+            (Self::En, AlreadyAtWar) => "Already at war.",
+            (Self::En, TruceActive { .. }) => "A truce is active.",
+            (Self::En, Allied) => "Cannot declare war on an ally.",
+            (Self::En, PeaceRefused) => "Enemy refused the peace offer.",
+            (Self::En, NothingToAnnex) => "No occupied provinces to annex.",
+            (Self::En, ZeroAmount) => "Amount cannot be zero.",
+            (Self::En, SameCountry) => "Same country.",
+            (Self::En, CountryDead(_)) => "Country no longer exists.",
+            (Self::En, InvalidProvince(_) | InvalidCountry(_)) => "Invalid target.",
+        }
+    }
+
+    pub fn format_date(self, d: crate::sim::GameDate) -> String {
+        let months_tr = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+        let months_en = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        let idx = (d.month.saturating_sub(1) as usize).min(11);
+        let m = match self {
+            Self::Tr => months_tr[idx],
+            Self::En => months_en[idx],
+        };
+        format!("{} {m} {}", d.day, d.year)
+    }
+
+    pub fn world_share_short(self, pct: u32) -> String {
+        match self {
+            Self::Tr => format!("Dünya: %{pct}"),
+            Self::En => format!("World: {pct}%"),
         }
     }
 }

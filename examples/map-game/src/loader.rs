@@ -209,10 +209,12 @@ fn finish_loaded_map(cx: &mut Ctx<'_>, loader: &mut MapLoader, entry: &MapEntry,
             let vp = if cx.window.size.0 > 0 && cx.window.size.1 > 0 { cx.window.size } else { (1280, 720) };
             let cfg = GameConfig {
                 map_id: &entry.id,
+                map_name: entry.display_name(loader.lang),
                 player_code: &entry.player,
                 viewport: vp,
                 lang: loader.lang,
                 has_multiple_maps: loader.catalog.len() > 1,
+                start_on_menu: true,
                 initial_toast: None,
             };
             let (view, game) = game::spawn_game(cx.world, map, cfg);
@@ -222,8 +224,11 @@ fn finish_loaded_map(cx: &mut Ctx<'_>, loader: &mut MapLoader, entry: &MapEntry,
             loader.ui_dirty = true;
             if let Some(views) = cx.resources.get_mut::<UiViews>() {
                 views.set_enabled(ui::LOADER, false);
-                views.set_enabled(ui::TOP_BAR, true);
+                views.set_enabled(ui::START_SCREEN, true);
+                views.set_enabled(ui::TOP_BAR, false);
                 views.set_enabled(ui::PANEL, false);
+                views.set_enabled(ui::OUTCOME, false);
+                views.set_enabled(ui::NOTIFICATIONS, false);
                 views.set_enabled(ui::TOAST, false);
             }
         }
@@ -273,8 +278,11 @@ fn loader_system(cx: &mut Ctx<'_>) {
                     cx.resources.insert(tip);
                 }
                 if let Some(views) = cx.resources.get_mut::<UiViews>() {
+                    views.set_enabled(ui::START_SCREEN, false);
                     views.set_enabled(ui::TOP_BAR, false);
                     views.set_enabled(ui::PANEL, false);
+                    views.set_enabled(ui::OUTCOME, false);
+                    views.set_enabled(ui::NOTIFICATIONS, false);
                     views.set_enabled(ui::TOAST, false);
                     views.set_enabled(ui::LOADER, true);
                 }

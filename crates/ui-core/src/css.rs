@@ -467,6 +467,8 @@ pub fn base_stylesheet() -> &'static str {
   -webkit-appearance: none;
   border: none;
   background: transparent;
+  align-items: center;
+  justify-content: center;
   user-select: none;
   cursor: pointer;
 }
