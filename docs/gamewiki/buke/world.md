@@ -70,6 +70,7 @@ Omitted fields of a constructor are **zero**. Give `scale`, and `color` and `siz
 | `Transform` | `position: Vec2` (world units, y up), `rotation` (radians, counter-clockwise), `scale: Vec2` |
 | `Velocity` | `linear: Vec2` (units per second), `angular`; the engine applies it to `Transform` in `FixedUpdate` |
 | `Sprite` | `texture` (id, 0 = flat white), `color: Vec4`, `size: Vec2`, `uv_min`, `uv_max` (both zero samples one texel: set `uv_max = Vec2(1.0, 1.0)` for a textured sprite), `layer` (higher on top), `flip` (1 horizontal, 2 vertical), `auto_size` (non-zero: size = texture size) |
+| `NineSlice2D` | `insets: Vec4` (left, top, right, bottom in image px), `scale` (0 = 1), `repeat` (non-zero tiles), `hollow` (non-zero skips centre) |
 | `Camera` | `active` (must be non-zero), `zoom` (pixels per unit), `kind` (0 2D, 1 3D), `clear_color: Vec4`, `near`, `far`, `fov_y`, `target` (window) |
 | `Parent` | `entity`: the transform becomes relative to it |
 | `Visibility` | `visible` (0 hides; no component = visible) |

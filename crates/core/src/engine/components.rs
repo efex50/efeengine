@@ -9,6 +9,10 @@ use crate::engine::types::ScriptField;
 
 mod spatial;
 pub use spatial::{GlobalTransform3D, PreviousTransform3D, Transform3D, interpolate_transform_3d};
+#[cfg(feature = "client")]
+mod nine_slice;
+#[cfg(feature = "client")]
+pub use nine_slice::NineSlice2D;
 
 /// Position, rotation and scale of an entity in 2D world space.
 #[script_component(tracked)]

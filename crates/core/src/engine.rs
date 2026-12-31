@@ -5,7 +5,7 @@ use once_cell::sync::{Lazy, OnceCell};
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "client")]
-use crate::engine::components::{Camera, MeshHandle, Sprite, TextureHandle, Visibility};
+use crate::engine::components::{Camera, MeshHandle, NineSlice2D, Sprite, TextureHandle, Visibility};
 use crate::engine::components::{EditorId, GlobalTransform, GlobalTransform3D, Parent, Transform, Transform3D, Velocity};
 #[cfg(feature = "client")]
 use crate::engine::render::{

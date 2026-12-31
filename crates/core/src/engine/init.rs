@@ -205,6 +205,8 @@ impl Engine {
         #[cfg(feature = "client")]
         engine.register::<Sprite>().expect("built-in components register");
         #[cfg(feature = "client")]
+        engine.register::<NineSlice2D>().expect("built-in components register");
+        #[cfg(feature = "client")]
         engine.register::<Visibility>().expect("built-in components register");
         engine.register::<Parent>().expect("built-in components register");
         engine.register::<GlobalTransform>().expect("built-in components register");

@@ -14,7 +14,7 @@ use hecs::Entity;
 
 use super::Engine;
 #[cfg(feature = "client")]
-use super::components::{Camera, Sprite};
+use super::components::{Camera, NineSlice2D, Sprite};
 use super::components::{EditorId, Name, Parent, Transform};
 use super::prefab::PrefabInstance;
 use super::scene::{SCENE_FORMAT, Scene, SceneEntity, SceneError, SceneOwned, SceneValue, decode_component, encode_component};
@@ -65,14 +65,16 @@ impl EntityData {
 /// and scene tools (use [`Engine::ensure_editor_id`]).
 pub const UNMANAGED_COMPONENTS: [&str; 1] = ["EditorId"];
 
-/// The bytes of a new component: the type's `Default` for the engine's own `Transform`, `Sprite`
-/// and `Camera`, zeros for everything else (scripts' and mods' components are plain data).
+/// The bytes of a new component: the type's `Default` for the engine's own `Transform`, `Sprite`,
+/// `NineSlice2D` and `Camera`, zeros for everything else (scripts' and mods' components are plain data).
 fn default_bytes(entry: &TypeEntry) -> Vec<u8> {
     let size = entry.size() as usize;
     let known: Option<Vec<u8>> = match entry.name() {
         "Transform" => Some(bytemuck::bytes_of(&Transform::default()).to_vec()),
         #[cfg(feature = "client")]
         "Sprite" => Some(bytemuck::bytes_of(&Sprite::default()).to_vec()),
+        #[cfg(feature = "client")]
+        "NineSlice2D" => Some(bytemuck::bytes_of(&NineSlice2D::default()).to_vec()),
         #[cfg(feature = "client")]
         "Camera" => Some(bytemuck::bytes_of(&Camera::orthographic_2d()).to_vec()),
         _ => None,
@@ -314,7 +316,7 @@ impl Engine {
     }
 
     /// Add the registry component `component` to `e` with default content: `Default` for
-    /// `Transform`, `Sprite` and `Camera`, zeroed bytes for any other component (a script's or a
+    /// `Transform`, `Sprite`, `NineSlice2D` and `Camera`, zeroed bytes for any other component (a script's or a
     /// mod's). Errors (nothing changes): unknown name, not a component, read-only, the entity is
     /// dead or already has it.
     pub fn add_component_default(&mut self, e: Entity, component: &str) -> Result<(), SceneError> {

@@ -201,6 +201,8 @@ fn add_component_default_uses_defaults_for_engine_types_and_zeros_for_the_rest()
     {
         e.add_component_default(a, "Sprite").unwrap();
         assert_eq!(e.world().get::<&Sprite>(a).unwrap().color, [1.0; 4]);
+        e.add_component_default(a, "NineSlice2D").unwrap();
+        assert_eq!(e.world().get::<&NineSlice2D>(a).unwrap().scale, 1.0, "Default, not zeros");
     }
     assert!(!e.addable_components(a).contains(&"Coin".to_string()), "now present");
     // errors change nothing

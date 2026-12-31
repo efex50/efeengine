@@ -17,6 +17,7 @@ mod extra_surface;
 mod extract;
 mod frame;
 pub(crate) mod gpu;
+mod nine;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
 mod overlay2d;
@@ -35,6 +36,7 @@ pub use draw2d_wgpu::{GpuTextures, WgpuDraw2D};
 pub use extra_surface::{ExtraSurface, SurfaceFrame};
 pub use extract::{camera_matrices, render_extract};
 pub use frame::{CameraView, Frame2D, Frame3D, Frame3DData, MeshInstance, Ray, RenderFrame, RenderWarnings, SpriteInstance, WindowFrame};
+pub use nine::{MAX_NINE_PARTS, NineEdges, NinePart, NineSlice, nine_slice};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use offscreen::read_rgba8_texture;
 #[cfg(not(target_arch = "wasm32"))]
