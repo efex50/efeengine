@@ -13,13 +13,18 @@ path = "src/main.rs"
 
 [dependencies]
 efeengine-core = { path = "../../crates/core" }
+efeengine-particles = { path = "../../crates/particles" }
+efeengine-shaders = { path = "../../crates/shaders", features = ["mods"] }
+efeengine-sprite-shaders = { path = "../../crates/sprite-shaders" }
+efeengine-text2d = { path = "../../crates/text2d" }
 efeengine-ui = { path = "../../crates/ui", default-features = false, features = ["fallback"] }
+efeengine-world-ui = { path = "../../crates/world-ui" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "1.0.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3.107", features = ["Location", "UrlSearchParams", "Window"] }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-pollster = "1.0.2"
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]

@@ -50,6 +50,32 @@ offset, and `Draw2D` nearest vs linear texture sampling, additive blending, and 
   at most `0.02%` non-edge pixels above that limit (no matching 3x3 neighbour in the reference),
   at most `1.0%` raw pixels above that limit, and mean channel error at most `1.0`.
 
+### Cross-platform 2D features check (`flat2d`, ROADMAP 4A.16)
+
+`COLOUR_CHECK_SCENE=flat2d` (native) / `?scene=flat2d&telemetry=1` (web) switches
+`examples/colour_check` to a fixed scene covering sprite layers, `NineSlice2D` (stretch and
+repeat/hollow), sprite shader quads interleaved between layers, runtime sprite shader textures
+(`ShaderRegistry::set_texture`, the backing call of `engine.shader.set_texture`, with
+`Nearest/Clamp` and `Linear/Repeat` slots), CPU particles (`efeengine-particles`, fixed seed and
+step count, alpha and additive), world-space text (`efeengine-text2d`, unrotated and
+wrapped/rotated, plus layer-over-text occlusion), and 9-slice fills in world UI
+(`efeengine-world-ui`).
+
+- Native: `LIBGL_ALWAYS_SOFTWARE=1 cargo test -p colour_check --test flat2d -- --nocapture` checks
+  Vulkan and GL offscreen renders at scale `1` (`640x480`) and scale `2` (`1280x960` with
+  `COLOUR_CHECK_SCALE=2` / `ScaleFactorChanged`), verifies determinism, confirms both sprite
+  shaders reach `Ready` with particles and `WorldText` rendered, checks all 8 feature mutants
+  (`layers`, `nineslice`, `shader`, `shadertex`, `particles`, `text2d`, `textshift`, `worldui9`)
+  fail the shared tolerance, and compares Vulkan vs GL pixels and 4A.16 text bounding boxes /
+  centroids (`edge <= 1 px`, `centroid <= 1.5 px`).
+- Browser: `cd examples/colour_check/tests/web && node flat2d.mjs [webgpu|webgl|firefox]` compares
+  Chromium (WebGPU, WebGL2) and Firefox (WebGL2; run via `scripts/with_xvfb.sh node flat2d.mjs firefox`)
+  against native offscreen software captures at DPR `1` (`640x480`) and DPR `2` (`1280x960`,
+  `native-1280x960-s2`), waits for `[flat2d] status` to report both shaders `Ready`, particles and
+  text rendered, verifies the same tolerance and text placement limits, and checks rejection of all
+  8 feature mutants. Inside the text boxes the channel limit is `12` instead of `4`: Chromium's
+  SwiftShader differs by up to `9` at glyph edges. Supports `COLOUR_NO_BUILD=1`, `COLOUR_SHOTS=DIR`, and `COLOUR_REFERENCE=DIR`.
+
 ## Fuzzing
 
 The deterministic fuzz tests inside the test suites run everywhere. The `cargo-fuzz` targets go
