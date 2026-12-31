@@ -69,16 +69,33 @@ pub enum RoomReason {
     /// The client left.
     Left = 12,
     Timeout = 13,
+    /// The peer's admission does not permit joining or opening this room.
+    Unauthorized = 14,
 }
 
 impl TryFrom<u8> for RoomReason {
     type Error = WireError;
     fn try_from(v: u8) -> Result<Self, WireError> {
         use RoomReason::*;
-        [UnknownRoom, NoRoom, Full, UnknownScene, RoomLimit, RateLimit, Game, Failed, AlreadyThere, Closed, Crashed, Left, Timeout]
-            .into_iter()
-            .find(|r| *r as u8 == v)
-            .ok_or(WireError::Invalid("room reason"))
+        [
+            UnknownRoom,
+            NoRoom,
+            Full,
+            UnknownScene,
+            RoomLimit,
+            RateLimit,
+            Game,
+            Failed,
+            AlreadyThere,
+            Closed,
+            Crashed,
+            Left,
+            Timeout,
+            Unauthorized,
+        ]
+        .into_iter()
+        .find(|r| *r as u8 == v)
+        .ok_or(WireError::Invalid("room reason"))
     }
 }
 

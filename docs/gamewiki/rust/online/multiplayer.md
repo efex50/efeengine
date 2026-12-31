@@ -120,14 +120,15 @@ A tagged system that no `register_systems!` lists is a compile error. A dedicate
 
 | Type (in `transport`) | Server / client | Notes |
 |---|---|---|
-| `renet::RenetServerTransport::bind(cfg)` / `RenetClientTransport::connect(cfg)` | native | feature `renet` (optional; `renet` 2.0.1 + `renet_netcode` 2.0.1): encrypted, token-authenticated UDP using `Framing::Whole`; `local_connect_token` is for tests and trusted LAN only |
-| `mux::TransportMux` | native and browser | combines several server `Transport` listeners with fair round-robin polling, per-peer `Framing` delegation and monotonic non-colliding `PeerId`s |
+| `renet::RenetServerTransport::bind(cfg)` / `bind_with_admission(cfg, adm)` / `RenetClientTransport::connect(cfg)` | native | feature `renet` (optional; `renet` 2.0.1 + `renet_netcode` 2.0.1): encrypted, token-authenticated UDP using `Framing::Whole`; `local_connect_token` is for tests and trusted LAN only; `renet::issuer::issue_connect_token` embeds `EFAD` admission records |
+| `admission::{ws::AdmittedWebSocketServer, ws::AdmittedWebSocketClient}` | native (`ws://`) / native and browser (`ws://`, `wss://`) | feature `websocket`: wraps `WsListener` with explicit `allowed_origins` (`allow_missing_origin: false` by default), `EFTK` / `EFAR` one-use ticket admission stored hashed (`blake3` + constant-time equality), and bounded pending/rate/time limits |
+| `mux::TransportMux` | native and browser | combines several server `Transport` listeners with fair round-robin polling, per-peer `Framing` and `PeerIdentity` delegation, and monotonic non-colliding `PeerId`s |
 | `websocket::WebSocketServer::bind(addr, cfg)` / `WebSocketClient::connect(url)` | native (`ws://`) / native and browser (`ws://`, `wss://`) | feature `websocket` (enables `websocket-tls` natively via `rustls` + `ring` + `webpki-roots`); the only one for browsers; an `https` page needs a TLS proxy and `wss://`, which native clients also connect to (`WebSocketConfig::extra_root_certs` trusts extra CA certificates for self-hosted servers) |
 | `udp::UdpTransport::listen(addr, cfg)` / `connect(addr, cfg)` | native | loses packets, as expected |
 | `tcp::TcpServer::listen(addr)` / `TcpClient::connect(addr)` | native | everything reliable |
 | `simulated::SimNetwork` | tests | `Conditions { latency, jitter, loss, duplicate, reorder }`, virtual clock: call `advance` |
 
-`wss://` encrypts and authenticates the server (certificate and host name verification stay on). Plain `ws://`, UDP and TCP are neither encrypted nor authenticated: do not send secrets over them, and do not treat a `PeerId` as identity.
+`wss://` encrypts and authenticates the server (certificate and host name verification stay on). Plain `ws://`, UDP and TCP are neither encrypted nor authenticated: do not send secrets over them, and do not treat a `PeerId` as identity. With admission enabled, read verified accounts and room authorization from `PeerIdentities` (resource on server engines) or `PeerAuthenticator::identity(peer)`.
 
 ## Session state
 

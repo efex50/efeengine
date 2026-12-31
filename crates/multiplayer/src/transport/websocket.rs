@@ -45,8 +45,10 @@ pub struct WebSocketConfig {
     /// Limit for connecting and for the handshake (native).
     pub handshake_timeout: std::time::Duration,
     /// Server: accepted `Origin` headers, such as `https://game.example`; `None` accepts any.
-    /// Clients that send no `Origin` (not browsers) are always accepted.
     pub allowed_origins: Option<Vec<String>>,
+    /// Server: accept requests without an `Origin` header (non-browser clients). Defaults to
+    /// `true` so existing non-browser callers keep working; browser admission sets this to `false`.
+    pub allow_missing_origin: bool,
     /// Client (native `wss://`): extra root CA certificates (DER or PEM encoded) trusted in
     /// addition to Mozilla's roots (`webpki-roots`), e.g. for self-hosted servers and tests.
     /// Ignored on `ws://` and in the browser. Certificate and host name verification stay on.
@@ -63,6 +65,7 @@ impl Default for WebSocketConfig {
             accepts_per_second: 32,
             handshake_timeout: std::time::Duration::from_secs(5),
             allowed_origins: None,
+            allow_missing_origin: true,
             extra_root_certs: Vec::new(),
         }
     }
@@ -88,7 +91,7 @@ fn parse(message: &[u8], max_packet: usize) -> Option<(Channel, Arc<[u8]>)> {
 }
 
 /// Queue a packet. `Ok(false)`: the connection has to be dropped.
-fn send_on(socket: &mut dyn WebSocket, channel: Channel, data: &[u8], config: &WebSocketConfig) -> Result<bool, TransportError> {
+pub(super) fn send_on(socket: &mut dyn WebSocket, channel: Channel, data: &[u8], config: &WebSocketConfig) -> Result<bool, TransportError> {
     if data.len() > config.max_packet {
         return Err(TransportError::TooLarge);
     }
@@ -110,7 +113,13 @@ fn send_on(socket: &mut dyn WebSocket, channel: Channel, data: &[u8], config: &W
 }
 
 /// Move waiting messages of `peer` into `events`. `false`: the connection is over.
-fn read_from(socket: &mut dyn WebSocket, peer: PeerId, budget: usize, max_packet: usize, events: &mut VecDeque<TransportEvent>) -> bool {
+pub(super) fn read_from(
+    socket: &mut dyn WebSocket,
+    peer: PeerId,
+    budget: usize,
+    max_packet: usize,
+    events: &mut VecDeque<TransportEvent>,
+) -> bool {
     for _ in 0..budget {
         match socket.recv() {
             Ok(message) => match parse(&message, max_packet) {
@@ -132,13 +141,13 @@ fn read_from(socket: &mut dyn WebSocket, peer: PeerId, budget: usize, max_packet
 
 /// Events waiting to be handed out; the sockets are read once per run of `poll` calls.
 #[derive(Default)]
-struct Events {
-    queue: VecDeque<TransportEvent>,
-    pumped: bool,
+pub(super) struct Events {
+    pub queue: VecDeque<TransportEvent>,
+    pub pumped: bool,
 }
 
 impl Events {
-    fn next(&mut self, pump: impl FnOnce(&mut VecDeque<TransportEvent>)) -> Option<TransportEvent> {
+    pub fn next(&mut self, pump: impl FnOnce(&mut VecDeque<TransportEvent>)) -> Option<TransportEvent> {
         if self.queue.is_empty() && !self.pumped {
             pump(&mut self.queue);
             self.pumped = true;
@@ -178,6 +187,7 @@ impl WebSocketClient {
             max_buffered: config.max_queued + 64,
             timeout: config.handshake_timeout,
             allowed_origins: None,
+            allow_missing_origin: true,
             binary_only: true,
             extra_root_certs: config.extra_root_certs.clone(),
         };
@@ -289,6 +299,7 @@ mod server {
                 max_buffered: config.max_queued + 64,
                 timeout: config.handshake_timeout,
                 allowed_origins: config.allowed_origins.clone(),
+                allow_missing_origin: config.allow_missing_origin,
                 binary_only: true,
                 extra_root_certs: Vec::new(),
             };

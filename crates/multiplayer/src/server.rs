@@ -19,6 +19,7 @@ use crate::replication::capture::Capture;
 use crate::replication::view::{self, Candidate, PeerView};
 use crate::replication::{NetId, Replicated, Replication};
 use crate::sim::{SimFn, SimStep};
+use crate::transport::admission::{PeerAuthenticator, PeerIdentities, PeerIdentity};
 use crate::transport::{Channel, PeerId, Transport, TransportError, TransportEvent};
 
 /// Bad packets or rate violations within [`STRIKE_WINDOW`] after which a client is dropped.
@@ -72,6 +73,7 @@ pub struct PeerStats {
 
 struct Peer<I> {
     link: Link,
+    identity: Option<PeerIdentity>,
     ready: bool,
     connected_at: Duration,
     acked: Option<u32>,
@@ -141,6 +143,11 @@ impl<I: NetInput> ServerSession<I> {
         self.peers.get(&peer).and_then(|p| p.avatar)
     }
 
+    /// Verified admission identity of `peer`, if the underlying transport authenticated it.
+    pub fn peer_identity(&self, peer: PeerId) -> Option<&PeerIdentity> {
+        self.peers.get(&peer).and_then(|p| p.identity.as_ref())
+    }
+
     pub fn net_id(&self, e: Entity) -> Option<NetId> {
         self.capture.id_of(e)
     }
@@ -170,6 +177,7 @@ impl<I: NetInput> ServerSession<I> {
         loop {
             match transport(&mut self.transport).poll() {
                 Ok(Some(TransportEvent::Connected(id))) => {
+                    let identity = transport(&mut self.transport).peer_identity(id);
                     if self.peers.len() >= self.config.max_clients {
                         let mut link = Link::new(id, now, true, &self.config.limits);
                         let _ = self.send_control(&mut link, &Message::Reject { reason: Reason::Full });
@@ -177,8 +185,14 @@ impl<I: NetInput> ServerSession<I> {
                         let _ = transport(&mut self.transport).disconnect(id);
                         continue;
                     }
+                    if let Some(identity) = identity
+                        && let Some(identities) = engine.resources_mut().get_mut::<PeerIdentities>()
+                    {
+                        identities.insert(id, identity);
+                    }
                     let peer = Peer {
                         link: Link::new(id, now, true, &self.config.limits),
+                        identity,
                         ready: false,
                         connected_at: now,
                         acked: None,
@@ -318,6 +332,9 @@ impl<I: NetInput> ServerSession<I> {
     /// Remove a client; `reason` is sent to it first.
     fn drop_peer(&mut self, engine: &mut Engine, id: PeerId, reason: Option<Reason>) {
         let Some(mut peer) = self.peers.remove(&id) else { return };
+        if let Some(identities) = engine.resources_mut().get_mut::<PeerIdentities>() {
+            identities.remove(id);
+        }
         let already_gone = matches!(peer.link.failed(), Some(LinkError::Transport(TransportError::NotConnected)));
         if let Some(reason) = reason
             && !already_gone
@@ -531,6 +548,12 @@ fn reason_for_opt(err: &LinkError) -> Option<Reason> {
         LinkError::QueueFull { .. } | LinkError::SendBlocked { .. } | LinkError::Transport(TransportError::Io(_)) => Some(Reason::Timeout),
         LinkError::Transport(TransportError::NotConnected) => None,
         LinkError::Transport(TransportError::WouldBlock) => Some(Reason::Timeout),
+    }
+}
+
+impl<I: NetInput> PeerAuthenticator for ServerSession<I> {
+    fn identity(&self, peer: PeerId) -> Option<&PeerIdentity> {
+        self.peer_identity(peer)
     }
 }
 

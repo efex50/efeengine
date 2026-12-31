@@ -3,8 +3,9 @@
 Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP,
 WebSocket and optional native `renet` + `renet_netcode` transports, `TransportMux`, per-peer
 `Framing` with `LinkFragments`/`Whole` and room-envelope propagation, bounded outbox with a
-reserved large-message slot, `Transport::begin_tick`, and the reusable `tests/transport_contract/`
-suite) and `crates/net-physics` (authoritative 2D/3D pose replication and opt-in 2D/3D
+reserved large-message slot, `Transport::begin_tick`, optional peer admission with `EFAD` / `EFTK`
+and shared `PeerIdentity`, and the reusable `tests/transport_contract/` and `tests/admission.rs`
+suites) and `crates/net-physics` (authoritative 2D/3D pose replication and opt-in 2D/3D
 static-world character prediction). Their `structure.md` files describe what exists. The rest of
 this document is the original plan: the roadmap boxes and "what the engine lacks" were not revised
 item by item.
@@ -28,18 +29,65 @@ was measured with it, on one machine:
 - 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
 - A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
 
-Not built: server-side TLS termination, Internet token issuer / browser ticket admission, WebTransport.
+Not built: server-side TLS termination, mixed-transport server integration in `examples/net_game`
+(B6), rough-network/load comparisons across transports (B7), WebTransport.
 The optional native `renet` feature adds encrypted, token-authenticated UDP (`transport::renet`,
-using `renet` 2.0.1 and `renet_netcode` 2.0.1 with local key token generation for tests and LAN;
-builds without the feature do not pull it in). The native `WebSocketClient`
-supports `wss://` (feature `websocket-tls`, turned on by `websocket`, using `rustls` with `ring`
-and `webpki-roots`, plus optional `WebSocketConfig::extra_root_certs`), so native and browser
-clients can connect to the same `wss://` URL behind a TLS reverse proxy. The per-client byte budget
-and interest radius, and smoothing of corrections, are built (see `crates/multiplayer/structure.md`).
+using `renet` 2.0.1 and `renet_netcode` 2.0.1; `local_connect_token` is for tests and LAN, while
+`transport::renet::issuer::issue_connect_token` embeds `EFAD` admission records). The native
+`WebSocketClient` supports `wss://` (feature `websocket-tls`, turned on by `websocket`, using
+`rustls` with `ring` and `webpki-roots`, plus optional `WebSocketConfig::extra_root_certs`), so
+native and browser clients can connect to the same `wss://` URL behind a TLS reverse proxy.
+`transport::admission` adds optional `EFAD` / `EFTK` single-use admission for both native `renet`
+and browser WebSocket listeners (`AdmittedWebSocketServer` / `AdmittedWebSocketClient`), verified
+through the same `PeerIdentity` across `TransportMux`, `RoomServer`, and `ServerSession`. The
+development issuer in `examples/net_game/issuer/` is loopback-only by default and uses a
+placeholder login. The per-client byte budget and interest radius, and smoothing of corrections,
+are built (see `crates/multiplayer/structure.md`).
 
 `renet` notes for server owners: bind to `0.0.0.0` only together with `public_addresses`, because a
 connect token must name the address it is for. `renetcode` logs an error for every packet it cannot
 decode, so set the `renetcode` log target to `off` on a public server; anyone can send it junk.
+
+## Admission and deployment
+
+Admission is optional so LAN games and existing tests work unchanged. For public Internet servers,
+enable admission on both transports and share one `SharedAdmissionLedger` across them so an
+`admission_id` cannot be replayed across UDP and WebSocket:
+
+- **Native (`renet`)**: issue short-lived connect tokens (default 30 s) on a trusted backend via
+  `transport::renet::issuer::issue_connect_token`, embedding the 256-byte `EFAD` payload (version
+  1, flags 0, non-zero 16-byte `admission_id`, `account_id`, `room_id` with `0` = unrestricted,
+  Unix-second `expires_at`, 208 zero reserved bytes). Bind with
+  `RenetServerTransport::bind_with_admission`.
+- **Browser (`WebSocket`)**: issue 32-byte random one-use tickets via
+  `transport::admission::issuer::issue_browser_ticket_shared` and store only their domain-separated
+  `blake3` digests (`TicketHash`, constant-time equality via `constant_time_eq`) in
+  `SharedTicketStore`. The client sends `"EFTK" | version:u8 | ticket:[u8; 32]` as its first binary
+  frame and receives `"EFAR" | version:u8 | status:u8 | reason:u8` before EFEN framing starts.
+  Configure an explicit exact `allowed_origins` list; `allow_missing_origin` defaults to `false`.
+- **Room isolation**: `Transport::peer_identity` populates `PeerIdentities` and `ServerSession` /
+  `RoomServer` before `Connected` reaches session or `on_join` code. `RoomServer` refuses peers
+  without an identity when `RoomsConfig::require_admission` is `true`, and rejects any attempt to
+  join or create a room other than `identity.authorized_room` with `RoomReason::Unauthorized`.
+- **Secrets handling**: `ServerKey`, `ConnectTokenBytes`, `TicketBytes`, `TicketHash`,
+  `IssuerConfig`, `IssuedToken`, and `IssuedTicket` redact `Debug` output, zero secret buffers on
+  drop, and never place credentials in logs, errors, URLs, or query strings.
+- **Separate keys for development**: never reuse a production `ServerKey` on developer machines,
+  CI, or `examples/net_game/issuer/`. The development issuer uses a placeholder login that accepts
+  any ASCII account name without authentication, binds to loopback (`127.0.0.1:8788`) by default,
+  and reads its key from an environment variable (`--key-env`), never CLI arguments.
+- **Key rotation**: `renet_netcode` binds one active `ServerKey` per UDP listener. To rotate a key
+  with minimal disruption, stop issuing tokens under the old key, wait at least one token TTL
+  (default 30 s) plus handshake timeout for in-flight tokens to expire, or bring up a second UDP
+  endpoint (or drain the old server process) with the new key while keeping `public_addresses` and
+  `protocol_id` aligned between the issuer and the server. Keep private keys in secret storage,
+  never inside client builds or repositories.
+- **TLS reverse proxy**: `AdmittedWebSocketServer` speaks plain `ws://` and must sit behind a TLS
+  reverse proxy terminating `wss://` (and HTTPS for the issuer and web client) on public
+  deployments. Bind the backend `ws://` listener to loopback or a private network interface so
+  clients cannot bypass the proxy, forward the browser's `Origin` header verbatim without
+  rewriting it, enforce request/connection timeouts and body limits at the proxy, and set
+  `Cache-Control: no-store` on issuer responses (the dev issuer already does).
 
 ## The idea
 
