@@ -34,6 +34,7 @@ fn sprite_desc(name: &str, blend: SpriteBlend) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 0.0, 0.0, 0.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -46,6 +47,7 @@ fn effect_desc(name: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: Vec::new(),
+        textures: Vec::new(),
     }
 }
 

@@ -62,6 +62,12 @@ impl ShaderSpriteRenderer {
     pub fn diagnostics(&self) -> SpriteShaderDiagnostics {
         self.diagnostics.clone()
     }
+
+    /// Number of group-2 texture bind groups built since the last `init` (tests only).
+    #[doc(hidden)]
+    pub fn texture_bind_rebuilds(&self) -> u64 {
+        self.gpu.as_ref().map_or(0, SpriteGpu::texture_bind_rebuilds)
+    }
 }
 
 impl Renderer2D for ShaderSpriteRenderer {

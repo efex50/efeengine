@@ -6,8 +6,8 @@ use efeengine_core::bytemuck::{Pod, Zeroable};
 use efeengine_core::prelude::global_warn;
 use efeengine_core::wgpu;
 use efeengine_shaders::scopes::{ErrorScopes, ScopedCompilation, create_shader_module, format_errors};
-use efeengine_shaders::shader::{MAX_ERROR_BYTES, ShaderReporter};
-use efeengine_shaders::{ShaderDraw, ShaderId, ShaderKind, ShaderParams, ShaderStatus, SpriteBlend};
+use efeengine_shaders::shader::{MAX_ERROR_BYTES, MAX_SPRITE_TEXTURES, ShaderReporter};
+use efeengine_shaders::{ShaderDraw, ShaderId, ShaderKind, ShaderParams, ShaderStatus, SpriteBlend, SpriteFilter, SpriteWrap};
 
 use crate::limits::{CAMERA_BYTES, MAX_CACHED_VARIANTS_PER_SHADER, MAX_IN_FLIGHT_PIPELINE_JOBS, MAX_NEW_PIPELINE_JOBS_PER_FRAME};
 
@@ -51,11 +51,25 @@ pub(crate) struct PipelineKey {
     pub(crate) blend: SpriteBlend,
 }
 
-/// Shared layouts, trusted vertex module and camera uniform buffer owned per device.
+/// Index into [`SharedResources::samplers`] for a `(filter, wrap)` pair.
+pub(crate) const fn sampler_index(filter: SpriteFilter, wrap: SpriteWrap) -> u8 {
+    match (filter, wrap) {
+        (SpriteFilter::Nearest, SpriteWrap::Clamp) => 0,
+        (SpriteFilter::Linear, SpriteWrap::Clamp) => 1,
+        (SpriteFilter::Nearest, SpriteWrap::Repeat) => 2,
+        (SpriteFilter::Linear, SpriteWrap::Repeat) => 3,
+    }
+}
+
+/// Shared layouts, samplers, trusted vertex module and camera uniform buffer owned per device.
 pub(crate) struct SharedResources {
     pub(crate) vertex_module: wgpu::ShaderModule,
     pub(crate) params_layout: wgpu::BindGroupLayout,
+    pub(crate) textures_layout: wgpu::BindGroupLayout,
     pub(crate) pipeline_layout: wgpu::PipelineLayout,
+    pub(crate) pipeline_layout_textured: wgpu::PipelineLayout,
+    /// `[nearest/clamp, linear/clamp, nearest/repeat, linear/repeat]`.
+    pub(crate) samplers: [wgpu::Sampler; 4],
     pub(crate) camera_buffer: wgpu::Buffer,
     pub(crate) camera_bind_group: wgpu::BindGroup,
 }
@@ -92,11 +106,56 @@ impl SharedResources {
                 count: None,
             }],
         });
+        let mut tex_entries = Vec::with_capacity(MAX_SPRITE_TEXTURES * 2);
+        for slot in 0..MAX_SPRITE_TEXTURES {
+            let b = (slot * 2) as u32;
+            tex_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: b,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            });
+            tex_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: b + 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            });
+        }
+        let textures_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sprite-shaders textures layout"),
+            entries: &tex_entries,
+        });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprite-shaders pipeline layout"),
             bind_group_layouts: &[Some(&camera_layout), Some(&params_layout)],
             immediate_size: 0,
         });
+        let pipeline_layout_textured = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sprite-shaders textured pipeline layout"),
+            bind_group_layouts: &[Some(&camera_layout), Some(&params_layout), Some(&textures_layout)],
+            immediate_size: 0,
+        });
+        let make_sampler = |filter: wgpu::FilterMode, wrap: wgpu::AddressMode, label: &str| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some(label),
+                address_mode_u: wrap,
+                address_mode_v: wrap,
+                mag_filter: filter,
+                min_filter: filter,
+                ..Default::default()
+            })
+        };
+        let samplers = [
+            make_sampler(wgpu::FilterMode::Nearest, wgpu::AddressMode::ClampToEdge, "sprite-shaders nearest clamp"),
+            make_sampler(wgpu::FilterMode::Linear, wgpu::AddressMode::ClampToEdge, "sprite-shaders linear clamp"),
+            make_sampler(wgpu::FilterMode::Nearest, wgpu::AddressMode::Repeat, "sprite-shaders nearest repeat"),
+            make_sampler(wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat, "sprite-shaders linear repeat"),
+        ];
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sprite-shaders camera"),
             size: CAMERA_BYTES,
@@ -110,7 +169,16 @@ impl SharedResources {
         });
 
         let compilation = scopes.pop(Some(&vertex_module));
-        let resources = Self { vertex_module, params_layout, pipeline_layout, camera_buffer, camera_bind_group };
+        let resources = Self {
+            vertex_module,
+            params_layout,
+            textures_layout,
+            pipeline_layout,
+            pipeline_layout_textured,
+            samplers,
+            camera_buffer,
+            camera_bind_group,
+        };
         (resources, compilation)
     }
 }
@@ -378,9 +446,10 @@ fn create_pipeline_with_scopes(
     let store_module = existing_module.is_none();
     let module = existing_module.unwrap_or_else(|| create_shader_module(device, "sprite-shaders fragment", draw.source.wgsl.as_ref()));
     let fs_entry = draw.source.fragment.as_deref().unwrap_or("fs_main");
+    let layout = if draw.source.texture_slots != 0 { &shared.pipeline_layout_textured } else { &shared.pipeline_layout };
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprite-shaders pipeline"),
-        layout: Some(&shared.pipeline_layout),
+        layout: Some(layout),
         vertex: wgpu::VertexState {
             module: &shared.vertex_module,
             entry_point: Some("vs_main"),
@@ -449,6 +518,7 @@ mod tests {
             fragment: Some("fs_main".into()),
             compute: None,
             params: Vec::new(),
+            textures: Vec::new(),
         };
         let a = reg.register("t", desc("a")).unwrap();
         let b = reg.register("t", desc("b")).unwrap();

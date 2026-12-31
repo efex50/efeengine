@@ -27,7 +27,7 @@ namespaces = ["engine.world", "engine.events", "engine.random"]
 entry = "src/main.buke"
 ```
 
-List every `engine.*` and game namespace you call under `namespaces`. The game decides whether to grant it.
+List every `engine.*` and game namespace you call under `namespaces`. The game decides whether to grant it. Custom shaders also request flags under `[permissions.shader]` (`vertex`, `fragment`, `compute`, `loops`, `textures` — all `false` by default; see [[shaders]]).
 
 A mod can do everything a script can ([[game-scripts]]), and it can declare things for others:
 

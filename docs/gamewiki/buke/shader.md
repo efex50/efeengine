@@ -26,6 +26,7 @@ func frame(dt: float):
 |---|---|
 | `shader.enable(name)`, `shader.disable(name)`, `shader.status(name)` | status |
 | `shader.set4(name, slot, x, y, z, w)` | status; `slot` below the number of `params` |
+| `shader.set_texture(name, slot, texture)` | status; binds a live texture id (`0` = white) to a declared sprite slot (needs `shader.textures`) |
 | `shader.draw_sprite(name, layer, pos, size, color)` | status; one unrotated quad on `layer` for this frame only |
 | `shader.draw_sprite_ex(name, layer, pos, size, radians, color, data0, data1)` | status; one rotated quad with `data0`/`data1` on `layer` |
 | `shader.material_id(name)` | positive id of a `material` shader, or minus a status |
@@ -44,7 +45,7 @@ function for it ([shaders in Rust](../rust/render/shaders.md)).
 
 Limits: 4 enabled sprite shaders and 512 quads per frame for each mod; 32 and 4096 for all.
 
-The game must grant `shader.fragment` (and `vertex`, `compute` where used) besides
-`"engine.shader"`; a missing shader permission does not refuse the mod, the calls return 4.
+The game must grant `shader.fragment` (and `vertex`, `compute`, `textures`, `loops` where used)
+besides `"engine.shader"`; a missing shader permission does not refuse the mod, the calls return 4.
 
 Full signatures: [engine.shader](../reference/buke/engine/engine.shader.md). Neighbours: [mods](mods.md).

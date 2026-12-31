@@ -202,6 +202,7 @@ mod tests {
                         fragment: Some("fs_main".into()),
                         compute: None,
                         params: Vec::new(),
+                        textures: Vec::new(),
                     },
                 )
                 .unwrap();

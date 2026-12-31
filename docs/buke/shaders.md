@@ -17,6 +17,7 @@ namespaces = ["engine.shader"]
 
 [permissions.shader]
 fragment = true
+# textures = true             # only needed if the shader samples tex0..tex3
 
 [[meta.shader]]
 abi = 1
@@ -26,9 +27,10 @@ path = "shaders/spark.wgsl"
 fragment = "fs_main"
 blend = "additive"            # light: fire, magic. "alpha": smoke, shadows
 params = [[1.0, 0.0, 0.0, 0.0]]
+# textures = [{ path = "shaders/noise.png", filter = "linear", wrap = "repeat" }]
 ```
 
-The shader gets no textures and may not contain loops (they need `shader.loops`, which games rarely grant). `uv` goes from 0 to 1. `data0` and `data1` are eight numbers of your choice, different for each rectangle. `params.slots` are shared by all of them; change one with `shader.set4`.
+Loops need `shader.loops`, which games rarely grant. Up to 4 texture slots (`tex0`..`tex3`, `samp0`..`samp3`) may be declared on a sprite shader; using any texture binding also needs `shader.textures`. Each PNG lives under `shaders/`, is checked from its header before decoding (max 1024x1024 each, 4 MiB decoded per mod counted once per unique file, 5 MiB compressed), and is unloaded with the mod. Leave `path` out for a slot you bind at run time with `shader.set_texture(name, slot, texture)` (0 = white). `filter` is `"nearest"` (default) or `"linear"`; `wrap` is `"clamp"` (default) or `"repeat"`. `uv` goes from 0 to 1. `data0` and `data1` are eight numbers of your choice, different for each rectangle. `params.slots` are shared by all of them; change one with `shader.set4`.
 
 ```wgsl
 import efe::sprite::{SpriteIn, params};

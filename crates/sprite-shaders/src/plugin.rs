@@ -127,6 +127,7 @@ mod tests {
             fragment: Some("fs_main".into()),
             compute: None,
             params: Vec::new(),
+            textures: Vec::new(),
         }
     }
 
@@ -221,6 +222,7 @@ mod tests {
             fragment: Some("fs_main".into()),
             compute: None,
             params: Vec::new(),
+            textures: Vec::new(),
         };
         let fx_id = after.register("test", effect).unwrap();
         let sp_id = after.register("test", sprite_desc("sp")).unwrap();

@@ -69,8 +69,11 @@ fn expected_binding(kind: ShaderKind, group: u32, binding: u32) -> Option<(Bindi
         // Compute has no resource model in v1 (design section 7).
         ShaderKind::Compute => None,
         // Camera at group 0 binding 0 belongs exclusively to the trusted vertex module.
+        // Group 2 bindings 0..=7 carry up to 4 (texture_2d<f32>, filtering sampler) pairs.
         ShaderKind::Sprite { .. } => match (group, binding) {
             (1, 0) => Some((BindingKind::Params, Stages::FRAGMENT)),
+            (2, b @ 0..=7) if b % 2 == 0 => Some((BindingKind::Texture2dF32, Stages::FRAGMENT)),
+            (2, 0..=7) => Some((BindingKind::FilteringSampler, Stages::FRAGMENT)),
             _ => None,
         },
     }

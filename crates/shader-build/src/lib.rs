@@ -24,9 +24,11 @@ pub const EFE_EFFECT: &str = include_str!("../shaders/efe/effect.wesl");
 pub const EFE_MATERIAL: &str = include_str!("../shaders/efe/material.wesl");
 /// Public `efe::sprite` WESL module (fragment-only 2D sprite shader ABI).
 ///
-/// Exports `SpriteIn` (matching the trusted vertex stage outputs) and the optional
+/// Exports `SpriteIn` (matching the trusted vertex stage outputs), the optional
 /// `@group(1) @binding(0)` `params` uniform (`efe::view::Params`, 16 `vec4<f32>` slots /
-/// 256 bytes). Contains no `view` binding, textures, storage resources, or extra entry points.
+/// 256 bytes), and optional `@group(2)` texture/sampler pairs `tex0`/`samp0`..`tex3`/`samp3`
+/// (bindings `0..=7`; unused ones are stripped). Contains no `view` binding, storage resources,
+/// or extra entry points.
 pub const EFE_SPRITE: &str = include_str!("../shaders/efe/sprite.wesl");
 
 /// Errors produced when compiling or validating shaders.

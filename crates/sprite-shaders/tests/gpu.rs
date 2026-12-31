@@ -216,6 +216,7 @@ fn register_sprite(
                 fragment: Some("fs_main".into()),
                 compute: None,
                 params,
+                textures: Vec::new(),
             },
         )
         .expect("sprite shader validates");
