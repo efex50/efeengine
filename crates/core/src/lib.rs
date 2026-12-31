@@ -27,10 +27,11 @@ pub mod render {
     //! Writing a renderer or touching the GPU: `Renderer2D`, `Renderer3D`, `CustomRenderer`, `Gpu`, `Target`, the `RenderFrame` and its parts, textures, `Draw2D` and its `DrawList` / wgpu backend, the `DebugDraw2D` resource, offscreen rendering and the SDL-mode 2D renderer `SdlDraw2D` / `SdlSpriteRenderer` (native), plus the `wgpu` and `bytemuck` crates.
     pub use crate::engine::render::{
         Blend, CameraError, CameraView, ClearRenderer, CustomRenderer, DebugDraw2D, Draw2D, Draw2DOverlay, DrawCommand, DrawList,
-        DrawState, ExtraSurface, Filter, Frame2D, Frame3D, Frame3DData, Gpu, GpuAttachments, GpuPrepare, GpuTextures, Image, MeshInstance,
-        OVERLAY_TEXTURE_BASE, Overlay2D, OverlayTextures, PngDecoder, PngError, Ray, Rect, RectI, RenderFrame, RenderOverlay,
-        RenderWarnings, Renderer2D, Renderer3D, SpriteInstance, SpriteRenderer, SurfaceFrame, Target, TextureChanges, TextureError,
-        TexturePatch, Textures, Vertex2D, WgpuDraw2D, WindowFrame, YuvImage, camera_matrices_3d,
+        DrawState, ExtraSurface, Filter, Frame2D, Frame3D, Frame3DData, Gpu, GpuAttachments, GpuPrepare, GpuTextures, Image, LayerStep,
+        MAX_QUADS_PER_FRAME, MeshInstance, OVERLAY_TEXTURE_BASE, Overlay2D, OverlayTextures, PngDecoder, PngError, Quad2D, QuadBatch,
+        QuadList, QuadStyle, Quads2D, Ray, Rect, RectI, RenderFrame, RenderOverlay, RenderWarnings, Renderer2D, Renderer3D, SpriteInstance,
+        SpriteLayerHook, SpriteRenderer, SurfaceFrame, Target, TextureChanges, TextureError, TexturePatch, Textures, Vertex2D, WgpuDraw2D,
+        WindowFrame, YuvImage, camera_matrices_3d, layer_steps,
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::engine::render::{OffscreenGpu, SdlDraw2D, SdlSpriteRenderer, encode_png, write_png};

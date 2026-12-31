@@ -117,6 +117,8 @@ impl Engine {
         #[cfg(feature = "client")]
         state.resources.insert(rendering::DebugDraw2D::new());
         #[cfg(feature = "client")]
+        state.resources.insert(rendering::Quads2D::default());
+        #[cfg(feature = "client")]
         state.resources.insert(RenderFrame::default());
         #[cfg(feature = "client")]
         state.resources.insert(rendering::RenderWarnings::default());
@@ -151,6 +153,8 @@ impl Engine {
             .order(order::TRANSFORM);
         #[cfg(feature = "client")]
         schedule.add(Stage::RenderExtract, Box::new(rendering::render_extract), "render_extract").order(order::USER);
+        #[cfg(feature = "client")]
+        schedule.add(Stage::RenderExtract, Box::new(rendering::quads_extract), "quads_extract").order(order::LATE);
 
         let mut engine = Self {
             #[cfg(feature = "client")]
