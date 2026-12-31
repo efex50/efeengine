@@ -430,6 +430,16 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
 - [x] Permission presets for `ModPolicy`: `PresetPolicy::restricted()`, `visual()` (also vertex and fragment shaders) and `trusted()` (also world, input, events, audio, UI, physics, compute shaders and `shader.loops`), chosen in one line, with single permissions added or removed and overrides per mod. File access is in no preset: the engine has none for mods.
 - [ ] Try `arcane_sparks` on Android and on a real phone's browser.
 
+**Idea, to research (2026-12-31, not decided): the script API in JavaScript on the web.** The functions that Büke gets (`engine.world`, `engine.input`, `ui`, `audio`, ...) are also given to JavaScript, so that a web game can have plugins in JavaScript, and a mod's own `.wasm`, run by the browser's engine instead of EFVM, uses the same bridge (see the owner decisions in [the design](docs/reports/2026-12-31-net-physics-mods.md)).
+
+- The API index (`.efapi`) already lists names and types of all host functions: the JavaScript objects and a TypeScript `.d.ts` can be generated from it, like the C and Rust headers of today.
+- To research:
+  - The call path. Host functions take `Caller<ScriptHost>`, so today only an EFVM instance can call them. JavaScript has no such instance; its strings and bytes must be copied, `i64` and entity ids are `BigInt`.
+  - When it runs: in the frame, on the main thread, between the script lanes. A mod's `.wasm` has its own memory, separate from the engine's shared memory. Measure the cost of one call and of a batch.
+  - Safety. JavaScript in the page can reach the whole page (cookies, storage, network), whatever permissions the mod has, and an endless loop hangs the tab: EFVM's budget does not apply. So: plugins of the game's own author in the page; foreign ones only in a Worker or a sandboxed iframe, where every call is asynchronous (commands and events, not direct reads). A bare `.wasm` reaches only what it imports, so it is the safer form, but it has no budget either.
+  - Content rules (CSP, `wasm-unsafe-eval`), hot reload and unload, and the same mod natively: JavaScript has no counterpart there, a `.wasm` can fall back to EFVM.
+- First step: a prototype with five functions (`log`, `input`, read and write one component, one event), one JavaScript plugin and one `.wasm` mod, with measured call cost against EFVM.
+
 ## Bugs to fix along the way
 
 - [x] (fixed) net_game: scores of five digits run out of the right side of the score list (seen with bots after a day of play).
