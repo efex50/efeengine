@@ -204,7 +204,7 @@ Goal: a 2D renderer first (4A), then 3D (4B). Each one renders, animates and res
 - [x] 4A.15 **[S] Tilemaps.** A grid of tiles drawn as batched sprites from one atlas. _Done when_ a 100×100 map pans with the camera in one draw call per layer. _Done as a demo in `coin_dash`: a 40x30 grid of tile sprites from one atlas on a low layer (one draw per texture run). No tilemap type or culling; the "100x100 map" check is not done._
 - [ ] 4A.16 **[S] 2D text.** Glyph rendering with `glyphon` or `fontdue` for in-world text. _Done when_ a string draws in the same place natively and in both browsers.
 - [x] 4A.17 **[S] 2D debug draw.** Lines and rects in world or screen space, drawn over the sprite pass. _Done when_ a bounding box can be drawn over a sprite.
-- [ ] 4A.18 **[S] Cross-platform check.** Native, Chrome and Firefox all show the identical scene. Window and canvas resize and browser zoom reconfigure without errors. Returning to a background tab doesn't cause a huge delta-time jump.
+- [x] 4A.18 **[S] Cross-platform check.** Native, Chrome and Firefox all show the identical scene. Window and canvas resize and browser zoom reconfigure without errors. Returning to a background tab doesn't cause a huge delta-time jump. _Done: `examples/colour_check/tests/web/xplat.mjs` and `tests/xplat.rs` compare one scene natively, in Chromium (WebGPU, WebGL2) and Firefox (WebGL2), at several sizes and device scale factors 1, 1.5 and 2, and test the return from a hidden tab. Software rasterizers only, not a real GPU._
 
 ### Phase 4B: 3D renderer (after 4A)
 
@@ -413,6 +413,12 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - [ ] Then decide whether our UDP transport stays. Update `docs/MULTIPLAYER.md` and `docs/gamewiki/rust/online/multiplayer.md`.
   - _Done when_ `examples/net_game` runs over renet with encryption on, and a client without a valid token is refused.
 
+## Later: navigation meshes
+
+- [ ] **[S] 3D navmesh, opt-in crate** ([#19](https://github.com/efex50/efeengine/issues/19)): bake from static scene geometry or `efeengine-physics3d` colliders (agent radius, height, step, slope); nearest point, A* with area costs, funnel smoothing, off-mesh links, moving obstacles; bake at load time or as an asset; debug drawing; Rust and Büke; native, headless and wasm32.
+- [ ] **[S] 2D navmesh** ([#20](https://github.com/efex50/efeengine/issues/20)): top-down polygons with holes, and platformer surfaces with jump, drop and ladder links computed from the agent's jump; the same query API, debug drawing, Rust and Büke.
+  - Design first, for both together: what they share (graph, A*, funnel, path type), own code or an existing crate (check licence, wasm32 and maintenance), file format.
+
 ## Later: mod support
 
 - [ ] **Multiplayer system sides in mods.** Let mod authors, including Büke authors, mark each system as `Server`, `Client` or `Hybrid` within the same mod. Follow the [Rust side model](docs/MULTIPLAYER.md#the-side-model).
@@ -429,6 +435,24 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
 - [ ] Textures in 2D sprite shaders.
 - [x] Permission presets for `ModPolicy`: `PresetPolicy::restricted()`, `visual()` (also vertex and fragment shaders) and `trusted()` (also world, input, events, audio, UI, physics, compute shaders and `shader.loops`), chosen in one line, with single permissions added or removed and overrides per mod. File access is in no preset: the engine has none for mods.
 - [ ] Try `arcane_sparks` on Android and on a real phone's browser.
+
+**Idea, to research (2026-12-31, not decided): the script API in JavaScript on the web.** The functions that Büke gets (`engine.world`, `engine.input`, `ui`, `audio`, ...) are also given to JavaScript, so that a web game can have plugins in JavaScript, and a mod's own `.wasm`, run by the browser's engine instead of EFVM, uses the same bridge (see the owner decisions in [the design](docs/reports/2026-12-31-net-physics-mods.md)).
+
+- The API index (`.efapi`) already lists names and types of all host functions: the JavaScript objects and a TypeScript `.d.ts` can be generated from it, like the C and Rust headers of today.
+- To research:
+  - The call path. Host functions take `Caller<ScriptHost>`, so today only an EFVM instance can call them. JavaScript has no such instance; its strings and bytes must be copied, `i64` and entity ids are `BigInt`.
+  - When it runs: in the frame, on the main thread, between the script lanes. A mod's `.wasm` has its own memory, separate from the engine's shared memory. Measure the cost of one call and of a batch.
+  - Safety. JavaScript in the page can reach the whole page (cookies, storage, network), whatever permissions the mod has, and an endless loop hangs the tab: EFVM's budget does not apply. So: plugins of the game's own author in the page; foreign ones only in a Worker or a sandboxed iframe, where every call is asynchronous (commands and events, not direct reads). A bare `.wasm` reaches only what it imports, so it is the safer form, but it has no budget either.
+  - Content rules (CSP, `wasm-unsafe-eval`), hot reload and unload, and the same mod natively: JavaScript has no counterpart there, a `.wasm` can fall back to EFVM.
+- First step: a prototype with five functions (`log`, `input`, read and write one component, one event), one JavaScript plugin and one `.wasm` mod, with measured call cost against EFVM.
+
+**Idea, to research (2026-12-31, not decided): the editor as mods in Büke.** The in-game editor (`crates/ui/src/editor`, about 7,400 lines of Rust) becomes a set of `.efmod` packages on a small Rust core.
+
+- For it: panels change without a compile (hot reload), a game or a user adds or replaces a panel like any mod, and the editor becomes the hardest test of the mod API; what the editor needs, large mods need too.
+- Missing in the script API today: a list of the entities, components and fields with names and types at run time (`engine.world` works with a component the script already knows), reading and writing any field by that list; undo groups; scene, prefab and asset files; pause and step; editor camera, picking and gizmo lines; UI: tree and list with scrolling, tabs, docking, drop-down, colour field, drag and drop.
+- To research: speed with thousands of entities in the hierarchy (budget, only visible rows); an error in an editor mod must not lose unsaved work; an own permission (`editor.*`), because these functions can change everything and write files.
+- Recommendation: a hybrid. Rust keeps the core (undo log, scene files, picking, gizmos, field access) and offers it as the `editor` namespace; the panels are Büke mods. All in Büke would move time-critical and data-critical code into scripts without a gain.
+- First step, when editor work starts again: add the run-time type list and write one panel, the inspector, as a mod; compare lines, speed and reload time with the Rust one, then decide.
 
 ## Bugs to fix along the way
 

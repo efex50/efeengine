@@ -265,6 +265,17 @@ impl Scripting {
         components: &[ModComponent],
         user_provided: bool,
     ) -> Result<Negotiated, ModError> {
+        // Package A4 will pass `manifest.systems` into `ModOptions` and the scheduler.
+        // Until then, refuse packages with explicit systems so they never run as if untagged.
+        if !manifest.systems.is_empty() {
+            return Err(ModError::Denied {
+                id: manifest.id.clone(),
+                reason: format!(
+                    "package declares {} explicit system(s), which this runtime does not support yet (requires package A4)",
+                    manifest.systems.len()
+                ),
+            });
+        }
         let imports = imports_of(module);
         let events: Vec<String> =
             module.data().event_namespaces().into_iter().filter(|ns| *ns != manifest.id).map(str::to_string).collect();

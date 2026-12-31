@@ -44,6 +44,20 @@ pub(crate) fn sanitize_dpr(dpr: f64) -> Option<f64> {
     (dpr.is_finite() && dpr > 0.0).then_some(dpr)
 }
 
+/// Pure resize event transition for an in-page web canvas.
+///
+/// Shrinking from a non-zero size to zero emits `(0, 0)` once so the GPU surface suspends without
+/// clearing the canvas backing buffer; repeat zeros are suppressed; returning to any non-zero size
+/// (including the previous size) emits it so the surface reconfigures.
+pub(crate) fn canvas_resize_event(last: &mut (u32, u32), width: u32, height: u32) -> Option<(u32, u32)> {
+    let next = if width == 0 || height == 0 { (0, 0) } else { (width, height) };
+    if *last == next {
+        return None;
+    }
+    *last = next;
+    Some(next)
+}
+
 /// Only accept popup messages from the opener's exact origin (rejecting empty and opaque `"null"`).
 pub(crate) fn validate_popup_origin(msg_origin: &str, opener_origin: &str) -> bool {
     !opener_origin.is_empty() && opener_origin != "null" && msg_origin == opener_origin
@@ -597,5 +611,21 @@ mod tests {
         assert_eq!(text_for_key_data(&right_shift), None);
         let meta_up = KeyData { down: false, code: "MetaLeft".into(), key: "Meta".into(), ..key };
         assert!(meta_up.is_meta_release(KeyCode::LMeta));
+    }
+
+    #[test]
+    fn canvas_resize_event_suspends_on_zero_and_reconfigures_on_restore() {
+        let mut last = (0, 0);
+        // Before the first non-zero layout, zero emits nothing.
+        assert_eq!(canvas_resize_event(&mut last, 0, 0), None);
+        assert_eq!(canvas_resize_event(&mut last, 0, 480), None);
+        assert_eq!(canvas_resize_event(&mut last, 640, 480), Some((640, 480)));
+        assert_eq!(canvas_resize_event(&mut last, 640, 480), None);
+        // Collapsing to zero emits (0, 0) once and suppresses repeats.
+        assert_eq!(canvas_resize_event(&mut last, 0, 480), Some((0, 0)));
+        assert_eq!(canvas_resize_event(&mut last, 0, 0), None);
+        // Restoring the exact previous size still emits so the surface reconfigures.
+        assert_eq!(canvas_resize_event(&mut last, 640, 480), Some((640, 480)));
+        assert_eq!(last, (640, 480));
     }
 }

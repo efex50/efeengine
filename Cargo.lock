@@ -939,6 +939,8 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-ui",
+ "pollster",
+ "web-sys",
 ]
 
 [[package]]

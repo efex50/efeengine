@@ -744,4 +744,75 @@ mod files {
         assert!(errors(&e).iter().any(|t| t.contains("no more")));
         assert_eq!(e.package(id).unwrap().manifest.version.to_string(), "1.1.0");
     }
+
+    #[test]
+    fn format2_reload_is_refused_and_keeps_old_version() {
+        use efeengine_core::efemod::{Side, SystemDecl, SystemKind};
+
+        let mut mb = ModuleBuilder::new();
+        let mut f = FunctionBuilder::new(1);
+        f.ret(0);
+        let tick = mb.add_func(FuncType::new([F32], []), f);
+        mb.export_func("server_tick", tick);
+        let module = mb.finish().unwrap();
+
+        let (mut e, _) = engine();
+        e.set_mod_policy(|_: &ModRequest<'_>| Ok(grant(&["test"])));
+
+        let v1 = pack(&manifest("sided", "1.0.0"), &empty(), &[]);
+        let id = e.load_package(&v1).unwrap();
+        assert_eq!(e.package(id).unwrap().manifest.version.to_string(), "1.0.0");
+
+        let mut m2 = manifest("sided", "2.0.0");
+        m2.systems = vec![SystemDecl { export: "server_tick".into(), kind: SystemKind::Frame, side: Side::Server }];
+        let v2 = pack(&m2, &module, &[]);
+
+        let dir = Dir::new("format2_reload");
+        let path = dir.0.join("sided.efmod");
+        std::fs::write(&path, &v1).unwrap();
+        e.watch_package(id, &path).unwrap();
+        replace(&path, &v2, 1);
+        e.run_frames(1, 0.3);
+        let errs = errors(&e);
+        assert!(errs.iter().any(|t| t.contains("[sided] reload failed") && t.contains("explicit system")), "{errs:?}");
+        assert_eq!(e.package(id).unwrap().manifest.version.to_string(), "1.0.0");
+        assert!(e.package(id).unwrap().manifest.systems.is_empty());
+    }
+}
+
+#[test]
+fn format2_package_with_explicit_systems_is_refused_until_a4() {
+    use efeengine_core::efemod::{Side, SystemDecl, SystemKind};
+
+    let mut mb = ModuleBuilder::new();
+    let mut f = FunctionBuilder::new(1);
+    f.ret(0);
+    let tick = mb.add_func(FuncType::new([F32], []), f);
+    mb.export_func("server_tick", tick);
+    let module = mb.finish().unwrap();
+
+    let mut m = manifest("sided", "1.0.0");
+    m.systems = vec![SystemDecl { export: "server_tick".into(), kind: SystemKind::Frame, side: Side::Server }];
+    let pkg = pack(&m, &module, &[]);
+
+    let (mut e, _) = engine();
+    // Package policy would otherwise allow everything; refusal must come from the runtime check.
+    e.set_mod_policy(|_: &ModRequest<'_>| Ok(grant(&["test"])));
+
+    match e.load_package(&pkg) {
+        Err(ModError::Denied { id, reason }) => {
+            assert_eq!(id, "sided");
+            assert!(reason.contains("explicit system") && reason.contains("A4"), "{reason}");
+        }
+        other => panic!("expected format 2 refusal, got {other:?}"),
+    }
+    assert!(e.scripting().module_id("sided").is_none());
+
+    match e.scripting_mut().check_package(&pkg) {
+        Err(ModError::Denied { id, reason }) => {
+            assert_eq!(id, "sided");
+            assert!(reason.contains("explicit system") && reason.contains("A4"), "{reason}");
+        }
+        other => panic!("expected check_package refusal, got {other:?}"),
+    }
 }
