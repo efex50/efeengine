@@ -23,6 +23,10 @@ pub(super) fn handle_ui_messages(cx: &mut Ctx<'_>, game: &mut MapGame, ui_msgs: 
             }
             UiMsg::TogglePause => game.toggle_pause(),
             UiMsg::SetSpeed(s) => game.set_speed(s),
+            UiMsg::ToggleAutoDefense => {
+                game.sim.set_auto_defense(!game.sim.auto_defense());
+                game.hud_dirty = true;
+            }
             UiMsg::QuickSave => {
                 save_to_slot(cx.resources, game, QUICK_SAVE_SLOT, false);
             }
@@ -31,10 +35,19 @@ pub(super) fn handle_ui_messages(cx: &mut Ctx<'_>, game: &mut MapGame, ui_msgs: 
             }
             UiMsg::OpenMenu => {
                 game.in_start_screen = true;
+                game.show_help = false;
                 game.paused = true;
                 game.move_mode = false;
                 game.clear_multi_selection();
                 game.refresh_continue_info(cx.resources);
+                game.hud_dirty = true;
+            }
+            UiMsg::ToggleHelp => {
+                game.show_help = !game.show_help;
+                game.hud_dirty = true;
+            }
+            UiMsg::CloseHelp => {
+                game.show_help = false;
                 game.hud_dirty = true;
             }
             UiMsg::SelectDifficulty(d) => {
@@ -43,10 +56,12 @@ pub(super) fn handle_ui_messages(cx: &mut Ctx<'_>, game: &mut MapGame, ui_msgs: 
             }
             UiMsg::StartGame => {
                 game.in_start_screen = false;
+                game.show_help = false;
                 game.paused = true;
                 game.has_unpaused = false;
                 game.troops_dirty = true;
                 game.hud_dirty = true;
+                game.focus_player_country();
             }
             UiMsg::ContinueGame => {
                 let slot = game.continue_info.as_ref().map_or(AUTO_SAVE_SLOT, |c| c.slot);
@@ -58,6 +73,13 @@ pub(super) fn handle_ui_messages(cx: &mut Ctx<'_>, game: &mut MapGame, ui_msgs: 
                 game.clear_multi_selection();
             }
             UiMsg::Recruit(amt) => game.do_recruit(amt),
+            UiMsg::RecruitAlongBorder => game.do_recruit_along_border(),
+            UiMsg::AttackAlongFront => game.do_attack_along_front(),
+            UiMsg::FocusNotification(idx) => {
+                if let Some(pos) = game.notifications.get(idx).and_then(|n| n.focus_pos) {
+                    game.camera.focus_point(pos);
+                }
+            }
             UiMsg::ToggleMoveMode => {
                 game.move_mode = !game.move_mode;
                 if game.move_mode {
@@ -119,7 +141,10 @@ pub(super) fn handle_inputs(cx: &mut Ctx<'_>, game: &mut MapGame, dt: f32, vp: (
         }
     }
     if gi.just_pressed(KeyCode::Escape) {
-        if game.move_mode {
+        if game.show_help {
+            game.show_help = false;
+            game.hud_dirty = true;
+        } else if game.move_mode {
             game.move_mode = false;
             game.hud_dirty = true;
         } else {
@@ -413,6 +438,46 @@ impl MapGame {
             Ok(evs) => {
                 self.action_error = None;
                 let _ = self.handle_sim_events(&evs);
+            }
+            Err(err) => {
+                self.action_error = Some(self.lang.sim_error_text(&err).to_string());
+                self.hud_dirty = true;
+            }
+        }
+    }
+
+    pub(super) fn do_recruit_along_border(&mut self) {
+        let Some(enemy) = self.foreign_country_of_selected() else { return };
+        let player = self.sim.player();
+        match self.sim.recruit_along_border(player, enemy) {
+            Ok((troops, provs)) => {
+                self.action_error = None;
+                self.troops_dirty = true;
+                self.set_toast(self.lang.msg_border_recruited(troops, provs));
+            }
+            Err(crate::sim::SimError::NotAdjacent) => {
+                self.action_error = Some(self.lang.msg_no_border_provinces().to_string());
+                self.hud_dirty = true;
+            }
+            Err(err) => {
+                self.action_error = Some(self.lang.sim_error_text(&err).to_string());
+                self.hud_dirty = true;
+            }
+        }
+    }
+
+    pub(super) fn do_attack_along_front(&mut self) {
+        let Some(enemy) = self.foreign_country_of_selected() else { return };
+        let player = self.sim.player();
+        match self.sim.attack_along_front(player, enemy) {
+            Ok((troops, attacks)) if attacks > 0 => {
+                self.action_error = None;
+                self.troops_dirty = true;
+                self.set_toast(self.lang.msg_front_attacked(troops, attacks));
+            }
+            Ok(_) => {
+                self.action_error = Some(self.lang.msg_no_front_attacks().to_string());
+                self.hud_dirty = true;
             }
             Err(err) => {
                 self.action_error = Some(self.lang.sim_error_text(&err).to_string());

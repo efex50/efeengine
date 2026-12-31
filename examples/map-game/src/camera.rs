@@ -11,6 +11,12 @@ pub const DEFAULT_CLOSEUP_FACTOR: f32 = 40.0;
 pub const DEFAULT_PAN_SPEED_PX: f32 = 650.0;
 /// Exponential smoothing rate (higher feels snappier).
 const SMOOTH_RATE: f32 = 18.0;
+/// Slower exponential rate used when gliding to a country or notification target.
+const GLIDE_RATE: f32 = 6.5;
+/// Maximum zoom factor relative to `min_zoom()` when auto-framing a small country.
+const MAX_FRAME_ZOOM_FACTOR: f32 = 14.0;
+/// Minimum zoom factor relative to `min_zoom()` when focusing a notification point.
+const MIN_FOCUS_ZOOM_FACTOR: f32 = 3.5;
 /// Thresholds for snapping smoothed state straight to the target.
 const POS_EPS: f32 = 1e-4;
 const ZOOM_EPS: f32 = 1e-4;
@@ -32,6 +38,8 @@ pub struct MapCamera {
     pub target_position: [f32; 2],
     /// Target zoom in physical pixels per world unit.
     pub target_zoom: f32,
+    /// Optional slower smoothing rate for cinematic camera glides.
+    glide_rate: Option<f32>,
 }
 
 impl MapCamera {
@@ -45,6 +53,7 @@ impl MapCamera {
             zoom: 1.0,
             target_position: [0.0, 0.0],
             target_zoom: 1.0,
+            glide_rate: None,
         };
         cam.fit_world();
         cam
@@ -101,6 +110,37 @@ impl MapCamera {
         self.target_position = center;
         self.zoom = min_z;
         self.target_zoom = min_z;
+        self.glide_rate = None;
+    }
+
+    /// Smoothly glides the camera to frame `bounds` (`[min_x, min_y, max_x, max_y]`) with
+    /// breathing room (`padding_factor` >= 1.0, e.g. `1.6`). Does not snap immediately.
+    pub fn frame_bounds(&mut self, bounds: [f32; 4], padding_factor: f32) {
+        if !bounds.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let pad = if padding_factor.is_finite() { padding_factor.max(1.0) } else { 1.6 };
+        let w = (bounds[2] - bounds[0]).abs().max(1.0) * pad;
+        let h = (bounds[3] - bounds[1]).abs().max(1.0) * pad;
+        let (vp_w, vp_h) = self.vp_size();
+        let max_frame_z = (self.min_zoom() * MAX_FRAME_ZOOM_FACTOR).min(self.max_zoom());
+        let zoom = (vp_w / w).min(vp_h / h).clamp(self.min_zoom(), max_frame_z);
+        self.target_position = [(bounds[0] + bounds[2]) * 0.5, (bounds[1] + bounds[3]) * 0.5];
+        self.target_zoom = zoom;
+        self.clamp_targets();
+        self.glide_rate = Some(GLIDE_RATE);
+    }
+
+    /// Smoothly glides the camera toward `world_pos`, zooming in moderately if currently very far out.
+    pub fn focus_point(&mut self, world_pos: [f32; 2]) {
+        if !world_pos[0].is_finite() || !world_pos[1].is_finite() {
+            return;
+        }
+        let min_focus_z = (self.min_zoom() * MIN_FOCUS_ZOOM_FACTOR).min(self.max_zoom());
+        self.target_zoom = self.target_zoom.max(min_focus_z);
+        self.target_position = world_pos;
+        self.clamp_targets();
+        self.glide_rate = Some(GLIDE_RATE);
     }
 
     /// Snaps the smoothed camera directly to its target.
@@ -108,6 +148,7 @@ impl MapCamera {
         self.clamp_targets();
         self.position = self.target_position;
         self.zoom = self.target_zoom;
+        self.glide_rate = None;
     }
 
     /// Updates the viewport size and keeps both current and target camera states valid.
@@ -136,6 +177,7 @@ impl MapCamera {
         if !delta_px[0].is_finite() || !delta_px[1].is_finite() {
             return;
         }
+        self.glide_rate = None;
         let z = self.target_zoom.max(1e-5);
         self.target_position[0] -= delta_px[0] / z;
         self.target_position[1] += delta_px[1] / z;
@@ -151,6 +193,7 @@ impl MapCamera {
         if len <= 1e-6 || !len.is_finite() {
             return;
         }
+        self.glide_rate = None;
         let norm = if len > 1.0 { 1.0 / len } else { 1.0 };
         let speed_world = DEFAULT_PAN_SPEED_PX / self.target_zoom.max(1e-5);
         self.target_position[0] += dir[0] * norm * speed_world * dt;
@@ -163,6 +206,7 @@ impl MapCamera {
         if !factor.is_finite() || factor <= 0.0 || !cursor_px[0].is_finite() || !cursor_px[1].is_finite() {
             return;
         }
+        self.glide_rate = None;
         let anchor = screen_to_world_raw(self.target_position, self.target_zoom, self.viewport, cursor_px);
         let new_zoom = (self.target_zoom * factor).clamp(self.min_zoom(), self.max_zoom());
         let (vp_w, vp_h) = self.vp_size();
@@ -181,6 +225,7 @@ impl MapCamera {
         if !prev_mid[0].is_finite() || !prev_mid[1].is_finite() || !curr_mid[0].is_finite() || !curr_mid[1].is_finite() {
             return;
         }
+        self.glide_rate = None;
         let prev_dist = dist(prev_a, prev_b);
         let curr_dist = dist(curr_a, curr_b);
         let anchor = screen_to_world_raw(self.target_position, self.target_zoom, self.viewport, prev_mid);
@@ -199,13 +244,16 @@ impl MapCamera {
         if dt <= 0.0 || !dt.is_finite() {
             return;
         }
-        let alpha = 1.0 - (-SMOOTH_RATE * dt).exp();
+        let rate = self.glide_rate.unwrap_or(SMOOTH_RATE);
+        let alpha = 1.0 - (-rate * dt).exp();
         let log_cur = self.zoom.max(1e-5).ln();
         let log_tgt = self.target_zoom.max(1e-5).ln();
+        let mut arrived = true;
         if (log_tgt - log_cur).abs() <= ZOOM_EPS {
             self.zoom = self.target_zoom;
         } else {
             self.zoom = (log_cur + (log_tgt - log_cur) * alpha).exp();
+            arrived = false;
         }
         for i in 0..2 {
             let delta = self.target_position[i] - self.position[i];
@@ -213,7 +261,11 @@ impl MapCamera {
                 self.position[i] = self.target_position[i];
             } else {
                 self.position[i] += delta * alpha;
+                arrived = false;
             }
+        }
+        if arrived {
+            self.glide_rate = None;
         }
         self.clamp_current();
     }
@@ -432,5 +484,34 @@ mod tests {
         assert!(cam.is_valid());
         cam.resize((2560, 400));
         assert!(cam.is_valid());
+    }
+
+    #[test]
+    fn frame_bounds_and_focus_point_glide_smoothly_and_cap_tiny_states() {
+        let mut cam = MapCamera::new(WORLD, (1280, 720));
+        let start_z = cam.zoom;
+        cam.frame_bounds([200.0, 100.0, 400.0, 220.0], 1.6);
+        assert!(approx(cam.zoom, start_z, 1e-5), "frame_bounds must glide instead of snapping");
+        assert!(cam.target_zoom > start_z);
+        cam.step(1.0 / 60.0);
+        assert!(cam.zoom > start_z && cam.zoom < cam.target_zoom);
+        for _ in 0..180 {
+            cam.step(1.0 / 60.0);
+        }
+        assert!(approx(cam.position[0], 300.0, 0.5));
+        assert!(approx(cam.position[1], 160.0, 0.5));
+        assert!(approx(cam.zoom, cam.target_zoom, 1e-2));
+
+        // Tiny country is capped below max closeup zoom so neighbours stay visible.
+        cam.frame_bounds([0.0, 0.0, 1.0, 1.0], 1.6);
+        assert!(cam.target_zoom <= cam.min_zoom() * MAX_FRAME_ZOOM_FACTOR + 1e-3);
+
+        // focus_point does not zoom out when already closer.
+        cam.zoom_at([640.0, 360.0], 8.0);
+        cam.snap();
+        let close_z = cam.zoom;
+        cam.focus_point([-300.0, 100.0]);
+        assert!(approx(cam.target_zoom, close_z, 1e-4));
+        assert!(approx(cam.target_position[0], -300.0, 1.0));
     }
 }

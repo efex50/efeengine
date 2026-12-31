@@ -89,7 +89,54 @@ pub(super) fn start_screen_view(hud: &HudState) -> El<UiMsg> {
     if start.has_multiple_maps {
         col = col.child(button(lang.maps_button()).key("maps").width(Size::Fill).height(Size::Px(38.0)).on_click(UiMsg::OpenMapPicker));
     }
+    col = col.child(button(lang.help_button()).key("help").width(Size::Fill).height(Size::Px(36.0)).on_click(UiMsg::ToggleHelp));
     col.class("panel").padding(Edges::all(14.0))
+}
+
+pub(super) fn help_view(hud: &HudState) -> El<UiMsg> {
+    if !hud.show_help {
+        return container();
+    }
+    let lang = hud.lang;
+    let width = if hud.phone { hud.panel_width.clamp(270.0, 372.0) } else { 420.0 };
+    let mut lines = column![].gap(6.0).width(Size::Fill);
+    for (i, line) in lang.help_lines().iter().enumerate() {
+        let key = match i {
+            0 => "h0",
+            1 => "h1",
+            2 => "h2",
+            3 => "h3",
+            4 => "h4",
+            5 => "h5",
+            _ => "h6",
+        };
+        lines = lines.child(text(*line).key(key).font_size(13.0));
+    }
+    column![
+        row![
+            text(lang.help_title()).key("title").bold(true).font_size(18.0),
+            button(lang.close()).key("close").width(Size::Px(72.0)).height(Size::Px(34.0)).on_click(UiMsg::CloseHelp),
+        ]
+        .width(Size::Fill)
+        .justify(Justify::SpaceBetween)
+        .align(Align::Center),
+        lines,
+    ]
+    .gap(12.0)
+    .width(Size::Px(width))
+    .class("panel")
+    .padding(Edges::all(18.0))
+}
+
+pub(super) fn autosave_sign_view(hud: &HudState) -> El<UiMsg> {
+    if !hud.show_autosave_sign || hud.in_start_screen {
+        return container();
+    }
+    container()
+        .background(Color::rgba(0.06, 0.09, 0.14, 0.62))
+        .border(Border::new(1.0, Color::rgba(0.55, 0.65, 0.78, 0.22), 6.0))
+        .padding(Edges::symmetric(8.0, 3.0))
+        .child(text(hud.lang.autosave_short()).key("text").font_size(10.5).text_color(Color::rgba(0.78, 0.84, 0.92, 0.80)))
 }
 
 pub(super) fn outcome_view(hud: &HudState) -> El<UiMsg> {
@@ -130,22 +177,35 @@ pub(super) fn notifications_view(hud: &HudState) -> El<UiMsg> {
     if hud.notifications.is_empty() || hud.in_start_screen {
         return container();
     }
-    let width = if hud.phone { 240.0 } else { 320.0 };
+    let width = if hud.phone { 260.0 } else { 330.0 };
     let mut col = column![].gap(6.0).width(Size::Px(width));
-    for (i, msg) in hud.notifications.iter().enumerate() {
+    for (i, item) in hud.notifications.iter().enumerate() {
         let key = match i {
             0 => "n0",
             1 => "n1",
             2 => "n2",
             _ => "n3",
         };
-        col = col.child(
-            container()
-                .class("panel")
-                .width(Size::Fill)
-                .padding(Edges::symmetric(10.0, 6.0))
-                .child(text(msg.clone()).key(key).font_size(12.0)),
-        );
+        if item.focus_pos.is_some() {
+            col = col.child(
+                button(item.text.clone())
+                    .key(key)
+                    .width(Size::Fill)
+                    .padding(Edges::symmetric(10.0, 6.0))
+                    .font_size(12.0)
+                    .background(Color::rgba(0.08, 0.12, 0.17, 0.94))
+                    .border(Border::new(1.0, Color::rgba(0.55, 0.65, 0.78, 0.42), 8.0))
+                    .on_click(UiMsg::FocusNotification(i)),
+            );
+        } else {
+            col = col.child(
+                container()
+                    .class("panel")
+                    .width(Size::Fill)
+                    .padding(Edges::symmetric(10.0, 6.0))
+                    .child(text(item.text.clone()).key(key).font_size(12.0)),
+            );
+        }
     }
     col
 }

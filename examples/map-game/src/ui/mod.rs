@@ -21,6 +21,8 @@ pub const LOADER: &str = "loader";
 pub const START_SCREEN: &str = "start_screen";
 pub const OUTCOME: &str = "outcome";
 pub const NOTIFICATIONS: &str = "notifications";
+pub const AUTOSAVE_SIGN: &str = "autosave_sign";
+pub const HELP: &str = "help_window";
 const TOOLTIP_LAYER: &str = "tooltip";
 
 /// Logical width below which the top bar switches to compact labels.
@@ -30,7 +32,7 @@ pub const PHONE_WIDTH_PX: f32 = 640.0;
 /// Logical pixels reserved at the top for the desktop top bar.
 pub const TOP_BAR_HEIGHT_PX: f32 = 76.0;
 /// Logical pixels reserved at the top when the portrait phone top bar stacks into multiple rows.
-pub const TOP_BAR_HEIGHT_PHONE_PX: f32 = 152.0;
+pub const TOP_BAR_HEIGHT_PHONE_PX: f32 = 142.0;
 
 /// Returns the vertical logical inset occupied by the top bar at `win_logical_w`.
 pub fn top_bar_reserved_px(win_logical_w: f32) -> f32 {
@@ -48,9 +50,12 @@ pub enum UiMsg {
     ToggleLang,
     TogglePause,
     SetSpeed(u8),
+    ToggleAutoDefense,
     QuickSave,
     QuickLoad,
     OpenMenu,
+    ToggleHelp,
+    CloseHelp,
     OpenMapPicker,
     SelectMap(usize),
     RetryLoad,
@@ -59,6 +64,9 @@ pub enum UiMsg {
     ContinueGame,
     ClosePanel,
     Recruit(u32),
+    RecruitAlongBorder,
+    AttackAlongFront,
+    FocusNotification(usize),
     ToggleMoveMode,
     SetMoveRatio(u8),
     MoveToSelected,
@@ -89,6 +97,17 @@ pub struct ForeignDiplomacyView {
     pub accepts_annex_peace: bool,
     pub can_declare_war: bool,
     pub incoming_offer_is_annex: Option<bool>,
+    pub border_recruit_provinces: usize,
+    pub max_recruit_for_player: u32,
+    pub front_attack_ready: usize,
+}
+
+/// One notification entry displayed in the bottom-right stack.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotificationItem {
+    pub text: String,
+    /// World coordinates to glide the camera to when clicked.
+    pub focus_pos: Option<[f32; 2]>,
 }
 
 /// Snapshot of the selected province shown in the side panel.
@@ -161,7 +180,11 @@ pub struct HudState {
     pub date: String,
     pub paused: bool,
     pub speed: u8,
+    pub auto_defense: bool,
+    pub occupied_lost_count: usize,
     pub show_paused_hint: bool,
+    pub show_help: bool,
+    pub show_autosave_sign: bool,
     pub player_name: String,
     pub player_code: String,
     pub player_color: [u8; 3],
@@ -177,7 +200,7 @@ pub struct HudState {
     pub selected: Option<SelectedProvinceView>,
     pub start_screen: Option<StartScreenView>,
     pub outcome: Option<OutcomeView>,
-    pub notifications: Vec<String>,
+    pub notifications: Vec<NotificationItem>,
     pub toast: Option<String>,
     pub action_error: Option<String>,
 }
@@ -234,7 +257,7 @@ pub fn install(engine: &mut Engine) {
         engine.insert_resource(TooltipWidgets { layer, province, country, occupier, last_text: None, last_pos: None, visible: false });
     }
 
-    engine.insert_resource(HudState { panel_width: 360.0, speed: 1, move_ratio_pct: 100, ..HudState::default() });
+    engine.insert_resource(HudState { panel_width: 360.0, speed: 1, auto_defense: true, move_ratio_pct: 100, ..HudState::default() });
     engine.insert_resource(LoaderState::default());
 
     engine
@@ -279,6 +302,19 @@ pub fn install(engine: &mut Engine) {
         .expect("notifications view");
     engine
         .add_plugin(
+            UiView::new(AUTOSAVE_SIGN, screens::autosave_sign_view)
+                .layer(Layer::anchored(11, Anchor::BottomLeft).offset(12.0, 10.0))
+                .when(changed::<HudState>())
+                .enabled(false),
+        )
+        .expect("autosave_sign view");
+    engine
+        .add_plugin(
+            UiView::new(HELP, screens::help_view).layer(Layer::anchored(29, Anchor::Center)).when(changed::<HudState>()).enabled(false),
+        )
+        .expect("help view");
+    engine
+        .add_plugin(
             UiView::new(TOAST, screens::toast_view)
                 .layer(Layer::anchored(15, Anchor::Bottom).offset(0.0, 18.0))
                 .when(changed::<HudState>())
@@ -293,16 +329,30 @@ pub fn install(engine: &mut Engine) {
                 .enabled(false),
         )
         .expect("loader view");
+    // Re-apply responsive layer offsets after UiView reconciles so static UiView layers never
+    // reset the phone top-bar inset or centered start card back to desktop values.
+    engine.add_system(Stage::PostUpdate, responsive_layer_system).order(100).name("map_game_responsive_layers");
+}
+
+fn responsive_layer_system(cx: &mut Ctx<'_>) {
+    let win_w = cx.window.logical_size().0;
+    if let Some(tree) = cx.resources.get_mut::<UiTree>() {
+        sync_responsive_layers(tree, win_w);
+    }
 }
 
 /// Moves the province panel and start screen to fit the current viewport width.
 pub fn sync_responsive_layers(tree: &mut UiTree, win_logical_w: f32) {
     let top_y = top_bar_reserved_px(win_logical_w);
-    tree.layer(PANEL, Layer::top_left(10).offset(14.0, top_y));
-    if win_logical_w < PHONE_WIDTH_PX {
-        tree.layer(START_SCREEN, Layer::anchored(25, Anchor::Bottom).offset(0.0, 10.0));
-    } else {
-        tree.layer(START_SCREEN, Layer::anchored(25, Anchor::BottomLeft).offset(14.0, 14.0));
+    if let Some(id) = tree.find(PANEL) {
+        tree.set_layer(id, Layer::top_left(10).offset(14.0, top_y));
+    }
+    if let Some(id) = tree.find(START_SCREEN) {
+        if win_logical_w < PHONE_WIDTH_PX {
+            tree.set_layer(id, Layer::anchored(25, Anchor::Bottom).offset(0.0, 10.0));
+        } else {
+            tree.set_layer(id, Layer::anchored(25, Anchor::BottomLeft).offset(14.0, 14.0));
+        }
     }
 }
 

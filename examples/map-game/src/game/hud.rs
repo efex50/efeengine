@@ -1,48 +1,73 @@
 //! Builds `HudState` snapshots and manages player-relevant event notifications.
 
 use crate::country_names::country_display_name;
+use crate::labels::main_component_bounds;
 use crate::province_names::province_display_name;
 use crate::sim::{GameDate, GameOutcome, PeaceKind, SimEvent};
-use crate::ui::{ForeignDiplomacyView, HudState, OutcomeView, SelectedProvinceView, StartScreenView};
+use crate::ui::{ForeignDiplomacyView, HudState, NotificationItem, OutcomeView, SelectedProvinceView, StartScreenView};
 
 use super::MapGame;
 
 const MAX_NOTIFICATIONS: usize = 4;
-const NOTIFICATION_SECONDS: f32 = 7.0;
+const NOTIFICATION_SECONDS: f32 = 8.0;
+const MAX_GROUP_NAMES: usize = 3;
+
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveNotification {
+    pub text: String,
+    pub focus_pos: Option<[f32; 2]>,
+    pub left: f32,
+}
 
 impl MapGame {
-    pub(super) fn push_notification(&mut self, msg: String) {
-        if self.notifications.iter().any(|(m, _)| m == &msg) {
+    pub(super) fn push_notification(&mut self, text: String, focus_pos: Option<[f32; 2]>) {
+        if self.notifications.iter().any(|n| n.text == text) {
             return;
         }
-        self.notifications.insert(0, (msg, NOTIFICATION_SECONDS));
+        self.notifications.insert(0, ActiveNotification { text, focus_pos, left: NOTIFICATION_SECONDS });
         self.notifications.truncate(MAX_NOTIFICATIONS);
         self.hud_dirty = true;
     }
 
     pub(super) fn tick_notifications(&mut self, dt: f32) {
         let prev_len = self.notifications.len();
-        for (_, left) in &mut self.notifications {
-            *left -= dt;
+        for n in &mut self.notifications {
+            n.left -= dt;
         }
-        self.notifications.retain(|(_, left)| *left > 0.0);
+        self.notifications.retain(|n| n.left > 0.0);
         if self.notifications.len() != prev_len {
             self.hud_dirty = true;
         }
     }
 
-    /// Converts simulation events relevant to the player into concise notifications (no AI spam).
+    fn country_focus_pos(&self, country: u16) -> Option<[f32; 2]> {
+        let b = main_component_bounds(self.sim.world().map(), self.sim.world().owners(), country)?;
+        Some([(b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5])
+    }
+
+    fn province_focus_pos(&self, prov: u16) -> Option<[f32; 2]> {
+        self.sim.world().map().provinces.get(prov as usize).map(|p| p.center)
+    }
+
+    /// Converts simulation events relevant to the player into concise, grouped notifications.
     pub(super) fn handle_sim_events(&mut self, events: &[SimEvent]) -> bool {
         let player = self.sim.player();
         let mut saw_month = false;
         let mut dirty_world = false;
+        let mut won_provs: Vec<u16> = Vec::new();
+        let mut lost_provs: Vec<u16> = Vec::new();
+        let mut capitulated: Vec<u16> = Vec::new();
+        let mut cap_focus: Option<[f32; 2]> = None;
+
         for &ev in events {
             match ev {
                 SimEvent::WarDeclared { attacker, defender, via_alliance } => {
                     if attacker == player || defender == player {
                         let a = self.country_name(attacker).to_string();
                         let b = self.country_name(defender).to_string();
-                        self.push_notification(self.lang.msg_war_declared_ev(&a, &b, via_alliance));
+                        let other = if attacker == player { defender } else { attacker };
+                        let pos = self.country_focus_pos(other);
+                        self.push_notification(self.lang.msg_war_declared_ev(&a, &b, via_alliance), pos);
                     }
                 }
                 SimEvent::PeaceSigned { by, target, annexed, .. } => {
@@ -50,40 +75,41 @@ impl MapGame {
                     if by == player || target == player {
                         let a = self.country_name(by).to_string();
                         let b = self.country_name(target).to_string();
-                        self.push_notification(self.lang.msg_peace_signed_ev(&a, &b, annexed));
+                        let other = if by == player { target } else { by };
+                        let pos = self.country_focus_pos(other);
+                        self.push_notification(self.lang.msg_peace_signed_ev(&a, &b, annexed), pos);
                     }
                 }
                 SimEvent::PeaceOffered { by, target, .. } => {
                     if target == player {
                         let a = self.country_name(by).to_string();
-                        self.push_notification(self.lang.msg_peace_offered_ev(&a));
+                        let pos = self.country_focus_pos(by);
+                        self.push_notification(self.lang.msg_peace_offered_ev(&a), pos);
                     }
                 }
                 SimEvent::ProvinceOccupied { province, attacker, owner } => {
                     dirty_world = true;
                     if attacker == player {
-                        let p = self.province_name(province).to_string();
-                        self.push_notification(self.lang.msg_prov_won(&p));
+                        won_provs.push(province);
                     } else if owner == player {
-                        let p = self.province_name(province).to_string();
-                        self.push_notification(self.lang.msg_prov_lost(&p));
+                        lost_provs.push(province);
                     }
                 }
                 SimEvent::ProvinceLiberated { province, liberator, previous_occupier } => {
                     dirty_world = true;
                     if liberator == player {
-                        let p = self.province_name(province).to_string();
-                        self.push_notification(self.lang.msg_prov_won(&p));
+                        won_provs.push(province);
                     } else if previous_occupier == player {
-                        let p = self.province_name(province).to_string();
-                        self.push_notification(self.lang.msg_prov_lost(&p));
+                        lost_provs.push(province);
                     }
                 }
                 SimEvent::CountryCapitulated { country } => {
                     dirty_world = true;
                     if self.capitulation_concerns_player(country) {
-                        let c = self.country_name(country).to_string();
-                        self.push_notification(self.lang.msg_capitulated(&c));
+                        if cap_focus.is_none() {
+                            cap_focus = self.sim.world().map().provinces.iter().find(|p| p.country == country).map(|p| p.center);
+                        }
+                        capitulated.push(country);
                     }
                 }
                 SimEvent::CoalitionFormed { a, b } => {
@@ -91,7 +117,9 @@ impl MapGame {
                     if a == player || b == player || diplo.aggressiveness[player as usize] >= 30 {
                         let na = self.country_name(a).to_string();
                         let nb = self.country_name(b).to_string();
-                        self.push_notification(self.lang.msg_coalition(&na, &nb));
+                        let other = if a == player { b } else { a };
+                        let pos = self.country_focus_pos(other);
+                        self.push_notification(self.lang.msg_coalition(&na, &nb), pos);
                     }
                 }
                 SimEvent::MonthChanged { .. } => {
@@ -102,6 +130,25 @@ impl MapGame {
                 }
             }
         }
+
+        if !won_provs.is_empty() {
+            let names: Vec<String> = won_provs.iter().take(MAX_GROUP_NAMES).map(|&p| self.province_name(p).to_string()).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let pos = self.province_focus_pos(won_provs[0]);
+            self.push_notification(self.lang.msg_provs_won_group(&refs, won_provs.len()), pos);
+        }
+        if !lost_provs.is_empty() {
+            let names: Vec<String> = lost_provs.iter().take(MAX_GROUP_NAMES).map(|&p| self.province_name(p).to_string()).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let pos = self.province_focus_pos(lost_provs[0]);
+            self.push_notification(self.lang.msg_provs_lost_group(&refs, lost_provs.len()), pos);
+        }
+        if !capitulated.is_empty() {
+            let names: Vec<String> = capitulated.iter().take(MAX_GROUP_NAMES).map(|&c| self.country_name(c).to_string()).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            self.push_notification(self.lang.msg_capitulated_group(&refs, capitulated.len()), cap_focus);
+        }
+
         if dirty_world || self.sim.world().dirty_count() > 0 {
             self.flush_world(true);
         }
@@ -163,6 +210,14 @@ impl MapGame {
             }),
         };
 
+        let show_paused_hint = !self.in_start_screen
+            && self.paused
+            && !self.has_unpaused
+            && self.sim.outcome() == GameOutcome::Playing
+            && selected.is_none()
+            && !self.show_help;
+        let occupied_lost_count = self.sim.world().country_totals(player).lost_to_occupation;
+
         HudState {
             lang: self.lang,
             is_touch: self.is_touch,
@@ -174,7 +229,11 @@ impl MapGame {
             date: self.lang.format_date(self.sim.date()),
             paused: self.paused,
             speed: self.speed,
-            show_paused_hint: !self.in_start_screen && self.paused && !self.has_unpaused && self.sim.outcome() == GameOutcome::Playing,
+            auto_defense: self.sim.auto_defense(),
+            occupied_lost_count,
+            show_paused_hint,
+            show_help: self.show_help,
+            show_autosave_sign: !self.in_start_screen && self.autosave_sign_left > 0.0,
             player_name: p_country.map_or_else(|| "—".into(), |c| country_display_name(self.lang, &c.code, &c.name).to_string()),
             player_code: p_country.map_or_default(|c| c.code.clone()),
             player_color: p_country.map_or([90, 90, 90], |c| c.color),
@@ -190,7 +249,7 @@ impl MapGame {
             selected,
             start_screen,
             outcome,
-            notifications: self.notifications.iter().map(|(m, _)| m.clone()).collect(),
+            notifications: self.notifications.iter().map(|n| NotificationItem { text: n.text.clone(), focus_pos: n.focus_pos }).collect(),
             toast: self.toast.as_ref().map(|(m, _)| m.clone()),
             action_error: self.action_error.clone(),
         }
@@ -257,6 +316,9 @@ impl MapGame {
                 accepts_annex_peace: at_war && self.sim.would_accept_peace(player, target, PeaceKind::AnnexOccupied, armies),
                 can_declare_war,
                 incoming_offer_is_annex,
+                border_recruit_provinces: self.sim.border_recruit_provinces(player, target).len(),
+                max_recruit_for_player: self.sim.max_affordable_recruit(player),
+                front_attack_ready: if at_war { self.sim.count_front_attacks(player, target) } else { 0 },
             })
         });
 
