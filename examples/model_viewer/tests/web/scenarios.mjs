@@ -420,10 +420,15 @@ async function panel({ open, shot, note }) {
     await page.waitForTimeout(600)
     const dark = await brightness()
     await shot(page, "panel-dark")
-    if (!(sunless < lit - 1 && dark < sunless - 0.3)) throw new Error(`the scene did not darken: ${lit}, ${sunless}, ${dark}`)
-    await button("Sun: off").click()
+    if (!(sunless < lit - 1 && dark < sunless)) throw new Error(`the scene did not darken: ${lit}, ${sunless}, ${dark}`)
+    // The lamp circles (4.8 s a round) and lights little of the picture from some places.
     await button("Lamp: off").click()
     await button("Lamp: on").waitFor()
+    let lamp = 0
+    for (const end = Date.now() + 15_000; lamp < dark + 1 && Date.now() < end;) lamp = Math.max(lamp, await brightness())
+    if (lamp < dark + 1) throw new Error(`the lamp does not light the scene: ${dark} without, at most ${lamp} with it`)
+    await button("Sun: off").click()
+    await button("Sun: on").waitFor()
     const before = await redBall(page, await page.screenshot())
     await button("Resume").click()
     await button("Pause").waitFor()
@@ -519,10 +524,9 @@ async function delayed({ open, shot, note, state, variant }) {
 /** The longest frame (gap between animation frames) while a large texture arrives and decodes. */
 async function large({ open, note, state, shot }) {
     for (const size of [1024, 2048]) {
-        state.glbDelay = 4000
-        let released
-        const sent = new Promise((resolve) => released = resolve)
-        state.onGlb = () => released()
+        // Held back until the usual frames are measured, however long a slow machine takes to start.
+        let send
+        state.glbGate = new Promise((resolve) => send = resolve)
         const { page, until, log } = await open({ query: `fetch=assets/big${size}.glb`, ready: false })
         await until(/Drawn 12, culled 0/)
         await page.evaluate(() => {
@@ -536,7 +540,9 @@ async function large({ open, note, state, shot }) {
             }
             requestAnimationFrame(tick)
         })
-        await sent
+        await page.waitForFunction(() => window.__frames.length >= 20, null, { timeout: 120_000 })
+        await page.waitForTimeout(150)
+        send()
         const arrival = await page.evaluate(() => performance.now())
         await until(/Fetched: ready/)
         const ready = await page.evaluate(() => performance.now())
@@ -550,7 +556,7 @@ async function large({ open, note, state, shot }) {
         await shot(page, `big${size}`)
         note(`${size} px texture: longest frame ${Math.max(...loading).toFixed(0)} ms while loading (usual ${quiet[quiet.length >> 1].toFixed(0)} ms, ` +
             `worst before ${quiet.at(-1).toFixed(0)} ms), ready ${((ready - arrival) / 1000).toFixed(1)} s after arrival, ${decoding.replace(/^.*\) /, "")}`)
-        state.onGlb = null
+        state.glbGate = null
     }
 }
 

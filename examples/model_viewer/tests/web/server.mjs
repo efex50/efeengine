@@ -1,6 +1,6 @@
 // The site of dist/model_viewer, as each scenario wants it: graphics backend, with or without the
 // cross-origin isolation headers (which decide between the mt and st package), a late .glb, and
-// extra assets that are not in the build.
+// extra assets that are not in the build. `glbGate` is a promise that holds a .glb back.
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
@@ -11,7 +11,7 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "applic
 
 export async function serve(dist) {
     /** What the next requests get. */
-    const state = { graphicsBackend: "auto", isolated: true, glbDelay: 0, onGlb: null, extra: new Map(), requests: [] }
+    const state = { graphicsBackend: "auto", isolated: true, glbDelay: 0, glbGate: null, extra: new Map(), requests: [] }
     const patched = (path, body) => {
         const patch = (from, to) => {
             const s = body.toString()
@@ -46,7 +46,8 @@ export async function serve(dist) {
             headers["Cross-Origin-Embedder-Policy"] = "require-corp"
         }
         const send = () => res.writeHead(200, headers).end(patched(path, body))
-        if (path.endsWith(".glb") && state.glbDelay) setTimeout(() => { send(); state.onGlb?.() }, state.glbDelay)
+        if (path.endsWith(".glb") && state.glbGate) state.glbGate.then(send)
+        else if (path.endsWith(".glb") && state.glbDelay) setTimeout(send, state.glbDelay)
         else send()
     })
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))

@@ -89,7 +89,7 @@ for (const name of wantedTargets.length ? wantedTargets : Object.keys(TARGETS)) 
             site.state.graphicsBackend = spec.graphicsBackend
             site.state.isolated = variant === "mt"
             site.state.glbDelay = 0
-            site.state.onGlb = null
+            site.state.glbGate = null
             const contexts = []
             const extra = []
             const logs = []
