@@ -413,6 +413,12 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - [ ] Then decide whether our UDP transport stays. Update `docs/MULTIPLAYER.md` and `docs/gamewiki/rust/online/multiplayer.md`.
   - _Done when_ `examples/net_game` runs over renet with encryption on, and a client without a valid token is refused.
 
+## Later: navigation meshes
+
+- [ ] **[S] 3D navmesh, opt-in crate** ([#19](https://github.com/efex50/efeengine/issues/19)): bake from static scene geometry or `efeengine-physics3d` colliders (agent radius, height, step, slope); nearest point, A* with area costs, funnel smoothing, off-mesh links, moving obstacles; bake at load time or as an asset; debug drawing; Rust and Büke; native, headless and wasm32.
+- [ ] **[S] 2D navmesh** ([#20](https://github.com/efex50/efeengine/issues/20)): top-down polygons with holes, and platformer surfaces with jump, drop and ladder links computed from the agent's jump; the same query API, debug drawing, Rust and Büke.
+  - Design first, for both together: what they share (graph, A*, funnel, path type), own code or an existing crate (check licence, wasm32 and maintenance), file format.
+
 ## Later: mod support
 
 - [ ] **Multiplayer system sides in mods.** Let mod authors, including Büke authors, mark each system as `Server`, `Client` or `Hybrid` within the same mod. Follow the [Rust side model](docs/MULTIPLAYER.md#the-side-model).
@@ -439,6 +445,14 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
   - Safety. JavaScript in the page can reach the whole page (cookies, storage, network), whatever permissions the mod has, and an endless loop hangs the tab: EFVM's budget does not apply. So: plugins of the game's own author in the page; foreign ones only in a Worker or a sandboxed iframe, where every call is asynchronous (commands and events, not direct reads). A bare `.wasm` reaches only what it imports, so it is the safer form, but it has no budget either.
   - Content rules (CSP, `wasm-unsafe-eval`), hot reload and unload, and the same mod natively: JavaScript has no counterpart there, a `.wasm` can fall back to EFVM.
 - First step: a prototype with five functions (`log`, `input`, read and write one component, one event), one JavaScript plugin and one `.wasm` mod, with measured call cost against EFVM.
+
+**Idea, to research (2026-12-31, not decided): the editor as mods in Büke.** The in-game editor (`crates/ui/src/editor`, about 7,400 lines of Rust) becomes a set of `.efmod` packages on a small Rust core.
+
+- For it: panels change without a compile (hot reload), a game or a user adds or replaces a panel like any mod, and the editor becomes the hardest test of the mod API; what the editor needs, large mods need too.
+- Missing in the script API today: a list of the entities, components and fields with names and types at run time (`engine.world` works with a component the script already knows), reading and writing any field by that list; undo groups; scene, prefab and asset files; pause and step; editor camera, picking and gizmo lines; UI: tree and list with scrolling, tabs, docking, drop-down, colour field, drag and drop.
+- To research: speed with thousands of entities in the hierarchy (budget, only visible rows); an error in an editor mod must not lose unsaved work; an own permission (`editor.*`), because these functions can change everything and write files.
+- Recommendation: a hybrid. Rust keeps the core (undo log, scene files, picking, gizmos, field access) and offers it as the `editor` namespace; the panels are Büke mods. All in Büke would move time-critical and data-critical code into scripts without a gain.
+- First step, when editor work starts again: add the run-time type list and write one panel, the inspector, as a mod; compare lines, speed and reload time with the Rust one, then decide.
 
 ## Bugs to fix along the way
 
