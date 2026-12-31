@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use efe_net_protocol::{Header, Message, Reason, Snapshot, seq_diff, seq_newer};
+use efe_net_protocol::{Header, Message, PROTOCOL_VERSION, Reason, Snapshot, WireError, seq_diff, seq_newer};
 use efeengine_core::bytemuck;
 use efeengine_core::engine::Engine;
 use efeengine_core::engine::EngineState;
@@ -16,14 +16,14 @@ use efeengine_core::hecs::{Component, Entity, World};
 use crate::history::{History, State, read_state, restore_resources, save_resources};
 use crate::input::{NetInput, from_bytes, to_bytes};
 use crate::interpolation::Interpolation;
-use crate::link::{Link, Refused};
+use crate::link::{Link, LinkError, Refused};
 use crate::plugin::Config;
 use crate::replication::Replication;
 use crate::replication::mirror::Mirror;
 use crate::server::tick_rate;
 use crate::sim::{SimFn, SimStep};
 use crate::smoothing::Corrections;
-use crate::transport::{Channel, PeerId, Transport, TransportEvent};
+use crate::transport::{Channel, PeerId, Transport, TransportError, TransportEvent};
 
 /// The game writes its current input here; each fixed step samples it.
 #[derive(Debug, Clone, Default)]
@@ -65,6 +65,7 @@ pub struct ClientSession<I> {
     pub(crate) transport: Mutex<Box<dyn Transport>>,
     pub(crate) config: Config,
     link: Option<Link>,
+    last_tick: Option<Duration>,
     status: ClientStatus,
     started: Option<Duration>,
     pub(crate) mirror: Mirror,
@@ -109,6 +110,7 @@ impl<I: NetInput> ClientSession<I> {
             transport: Mutex::new(transport),
             config,
             link: None,
+            last_tick: None,
             status: ClientStatus::Connecting,
             started: None,
             mirror: Mirror::default(),
@@ -186,6 +188,7 @@ impl<I: NetInput> ClientSession<I> {
     /// sent is despawned from `world`.
     pub fn reconnect(&mut self, world: &mut World, new: Box<dyn Transport>) {
         self.transport = Mutex::new(new);
+        self.last_tick = None;
         self.reset(world, ClientStatus::Connecting);
         self.stats = ClientStats::default();
     }
@@ -195,9 +198,10 @@ impl<I: NetInput> ClientSession<I> {
         if let Some(mut link) = self.link.take() {
             let header = Header { tick: self.tick, ..Header::default() };
             let t = transport(&mut self.transport);
-            let max = t.max_packet_len();
-            link.send(Channel::Control, header, &Message::Disconnect { reason: Reason::Quit }, max, &self.config.limits);
-            link.flush(t, &self.config.limits);
+            let framing = t.framing(link.peer);
+            if link.send(framing, Channel::Control, header, &Message::Disconnect { reason: Reason::Quit }, &self.config.limits).is_ok() {
+                link.flush_final(t, &self.config.limits);
+            }
             let _ = t.disconnect(link.peer);
         }
         self.status = ClientStatus::Disconnected(Reason::Quit);
@@ -232,15 +236,65 @@ impl<I: NetInput> ClientSession<I> {
         }
     }
 
-    fn send(&mut self, channel: Channel, header: Header, message: &Message) {
-        let Some(link) = &mut self.link else { return };
-        let t = transport(&mut self.transport);
-        let max = t.max_packet_len();
-        link.send(channel, header, message, max, &self.config.limits);
-        link.flush(t, &self.config.limits);
-        if let Err(e) = t.flush() {
-            log::warn!("client transport: {e}");
+    fn fail_link(&mut self, err: &LinkError) {
+        let reason = match err {
+            LinkError::Framing(_) | LinkError::Transport(TransportError::TooLarge) => {
+                log::error!("client link failed: {err}");
+                Reason::Protocol
+            }
+            // The transport reports `Disconnected` after what it has already received, and that may
+            // hold the server's reason (`Reject` when it is full). The timeouts end it otherwise.
+            LinkError::Transport(TransportError::NotConnected) => return,
+            _ => {
+                log::warn!("client link failed: {err}");
+                Reason::Timeout
+            }
+        };
+        self.end(ClientStatus::Disconnected(reason));
+    }
+
+    fn flush_link(&mut self, now: Duration) {
+        let failed = if let Some(link) = &mut self.link {
+            let t = transport(&mut self.transport);
+            let res = link.flush(t, now, &self.config.limits, self.config.idle_timeout);
+            if let Err(e) = t.flush() {
+                log::warn!("client transport: {e}");
+            }
+            res.err()
+        } else {
+            None
+        };
+        if let Some(err) = failed {
+            self.fail_link(&err);
         }
+    }
+
+    fn send(&mut self, channel: Channel, header: Header, message: &Message, now: Duration) {
+        let failed = if let Some(link) = &mut self.link {
+            let t = transport(&mut self.transport);
+            let framing = t.framing(link.peer);
+            link.send(framing, channel, header, message, &self.config.limits).err()
+        } else {
+            return;
+        };
+        if let Some(err) = failed {
+            return self.fail_link(&err);
+        }
+        self.flush_link(now);
+    }
+
+    fn send_inputs(&mut self, header: Header, inputs: Vec<Vec<u8>>, now: Duration) {
+        let failed = if let Some(link) = &mut self.link {
+            let t = transport(&mut self.transport);
+            let framing = t.framing(link.peer);
+            link.send_input(framing, header, inputs, &self.config.limits).err()
+        } else {
+            return;
+        };
+        if let Some(err) = failed {
+            return self.fail_link(&err);
+        }
+        self.flush_link(now);
     }
 
     fn end(&mut self, status: ClientStatus) {
@@ -255,11 +309,15 @@ impl<I: NetInput> ClientSession<I> {
         self.started = Some(now);
         let schema_hash = engine.resources().get::<Replication>().map_or(0, |r| r.schema_hash());
         let hello = Message::Hello { schema_hash, game: self.config.game.clone() };
-        self.send(Channel::Control, Header::default(), &hello);
+        self.send(Channel::Control, Header::default(), &hello, now);
     }
 
     pub(crate) fn receive(&mut self, engine: &mut Engine) {
         let now = Duration::from_secs_f64(engine.time().elapsed());
+        let elapsed = self.last_tick.replace(now).map_or(Duration::ZERO, |prev| now.saturating_sub(prev));
+        if let Err(e) = transport(&mut self.transport).begin_tick(elapsed) {
+            log::warn!("client transport begin_tick: {e}");
+        }
         let waiting_since = *self.started.get_or_insert(now);
         let echoed = self.echoed;
         while !matches!(self.status, ClientStatus::Rejected(_) | ClientStatus::Disconnected(_)) {
@@ -276,6 +334,9 @@ impl<I: NetInput> ClientSession<I> {
                 TransportEvent::Packet(_, channel, data) => self.packet(engine, channel, &data, now),
                 TransportEvent::Disconnected(_) => self.end(ClientStatus::Disconnected(Reason::Quit)),
             }
+        }
+        if !matches!(self.status, ClientStatus::Rejected(_) | ClientStatus::Disconnected(_)) {
+            self.flush_link(now);
         }
         if self.status == ClientStatus::Playing && self.applied.is_some_and(|a| !seq_newer(self.tick, a)) {
             self.catch_up(engine.time().frame(), engine.time().fixed_delta_f64());
@@ -296,11 +357,17 @@ impl<I: NetInput> ClientSession<I> {
     }
 
     fn packet(&mut self, engine: &mut Engine, channel: Channel, data: &[u8], now: Duration) {
-        let max_packet = transport(&mut self.transport).max_packet_len();
+        let Some(peer) = self.link.as_ref().map(|l| l.peer) else { return };
+        let framing = transport(&mut self.transport).framing(peer);
         let Some(link) = &mut self.link else { return };
-        let (header, message) = match link.receive(channel, data, now, max_packet, &self.config.limits) {
+        let (header, message) = match link.receive(channel, data, now, framing, &self.config.limits) {
             Ok(Some(m)) => m,
             Ok(None) => return,
+            Err(Refused::Bad(WireError::UnsupportedVersion(v))) => {
+                log::warn!("server uses unsupported protocol version {v} (expected {PROTOCOL_VERSION})");
+                self.stats.bad_packets += 1;
+                return self.end(ClientStatus::Rejected(Reason::Version));
+            }
             Err(e) => {
                 if let Refused::Bad(e) = e {
                     log::warn!("bad packet from the server: {e}");
@@ -615,7 +682,7 @@ impl<I: NetInput> ClientSession<I> {
                 .map(|(_, f)| to_bytes(&f.input))
                 .collect();
             let header = Header { tick: self.tick, ack: self.applied.unwrap_or(0), baseline: self.applied_before, ..Header::default() };
-            self.send(Channel::Input, header, &Message::Input { inputs });
+            self.send_inputs(header, inputs, now);
             self.sent.push_back((self.tick, now));
             if self.sent.len() > MAX_SENT {
                 self.sent.pop_front();

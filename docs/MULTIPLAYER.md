@@ -1,8 +1,10 @@
 # Multiplayer: design and roadmap
 
 Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP and
-WebSocket transports). Its `structure.md` describes what exists. The rest of this document is the original
-plan: the roadmap boxes and "what the engine lacks" were not revised item by item.
+WebSocket transports, per-peer `Framing` with `LinkFragments`/`Whole`, bounded outbox with a
+reserved large-message slot, `Transport::begin_tick`, and the reusable `tests/transport_contract/`
+suite). Its `structure.md` describes what exists. The rest of this document is the original plan:
+the roadmap boxes and "what the engine lacks" were not revised item by item.
 
 ## The example
 
