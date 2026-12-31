@@ -24,6 +24,7 @@
 
 use efeengine_core::prelude::*;
 use efeengine_particles::{ParticleEmitter2D, Particles2D, Particles2DPlugin};
+use efeengine_text2d::{Text2DPlugin, WorldText};
 use efeengine_world_ui::{Anchor2D, Floating2D, Text2D};
 
 pub mod menu;
@@ -415,11 +416,16 @@ fn load_assets(engine: &mut Engine) -> Assets {
 /// Build the world and the systems. Also used by tests.
 pub fn setup(engine: &mut Engine) {
     let _ = engine.add_plugin(Particles2DPlugin);
+    let _ = engine.add_plugin(Text2DPlugin);
     let assets = load_assets(engine);
     let world = engine.world_mut();
     let camera =
         world.spawn((Camera { zoom: ZOOM, clear_color: [0.02, 0.03, 0.05, 1.0], ..Camera::orthographic_2d() }, Transform::default()));
     spawn_ground(world, assets.tiles);
+    world.spawn((
+        Transform::from_position(Vec2::new(0.0, 26.0)),
+        WorldText::new("COIN DASH", 10.0).with_color([1.0, 0.9, 0.4, 0.85]).with_bold(true).with_layer(LAYER_GROUND + 1),
+    ));
     let player = spawn_player(world, assets);
     spawn_enemies(world, assets.enemy);
 

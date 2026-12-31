@@ -12,6 +12,7 @@ pub fn engine_api() -> ApiIndex {
     let mut e = Engine::with_config(EngineConfig::headless()).expect("headless engine");
     e.add_plugin(efeengine_audio::AudioPlugin::headless()).expect("audio");
     e.add_plugin(efeengine_particles::Particles2DPlugin).expect("particles2d");
+    e.add_plugin(efeengine_text2d::Text2DPlugin).expect("text2d");
     e.add_plugin(efeengine_physics2d::Physics2DPlugin::new()).expect("physics2d");
     e.add_plugin(efeengine_physics3d::Physics3DPlugin::new()).expect("physics3d");
     e.add_plugin(efeengine_ui::UiPlugin::headless()).expect("ui");
