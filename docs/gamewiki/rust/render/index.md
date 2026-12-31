@@ -9,6 +9,7 @@ installed renderers draw them.
 | Load or generate textures, change them at run time | [textures.md](textures.md) |
 | Draw lines and shapes, your own 2D overlay | [draw2d.md](draw2d.md) |
 | Emit 2D CPU particles | [particles.md](particles.md) |
+| Draw world-space 2D text that zooms and rotates with the scene | [text.md](text.md) |
 | Draw 3D models, lights, shadows, sky, animations | [render3d.md](render3d.md) |
 | Write sprite, material or effect shaders | [shaders.md](shaders.md) |
 | Replace the renderer with your own wgpu code | [custom.md](custom.md) |
