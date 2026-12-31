@@ -6,8 +6,8 @@ use std::sync::Arc;
 use buke::metadata::RuntimeMeta;
 use efevm::Module;
 
-use super::packages::ModError;
-use super::{ModuleId, ScriptError, Scripting};
+use super::Scripting;
+use super::types::{ModError, ModuleId, ScriptError};
 
 /// Validated Buke metadata ready to attach to a module slot.
 pub(crate) struct LoadedBukeMeta {

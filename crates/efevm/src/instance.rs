@@ -56,10 +56,39 @@ fn val_mask(t: ValType) -> u64 {
     }
 }
 
+/// Takes a recycled register buffer that can already hold `need` slots if one is pooled,
+/// otherwise takes the most recently recycled buffer (or an empty one).
+fn take_spare_with_cap(pool: &mut Vec<Vec<u64>>, need: usize) -> Vec<u64> {
+    if let Some(pos) = pool.iter().rposition(|v| v.capacity() >= need) {
+        return pool.swap_remove(pos);
+    }
+    pool.pop().unwrap_or_default()
+}
+
+/// Returns a cleared buffer to `pool` unless the pool is full, it is empty, or its capacity
+/// exceeds `max_cap`.
+fn push_spare<T>(pool: &mut Vec<Vec<T>>, mut buf: Vec<T>, max_cap: usize) {
+    let cap = buf.capacity();
+    if cap == 0 || cap > max_cap || pool.len() >= MAX_SPARE_BUFFERS {
+        return;
+    }
+    buf.clear();
+    pool.push(buf);
+}
+
 struct Slot {
     generation: u32,
     fiber: Option<Fiber>,
 }
+
+/// Maximum number of finished/removed fiber buffer sets retained per instance for reuse.
+const MAX_SPARE_BUFFERS: usize = 8;
+/// Maximum retained capacity (elements) of a pooled register/scratch buffer.
+const MAX_SPARE_REG_CAP: usize = 4096;
+/// Maximum retained capacity (entries) of a pooled frame buffer.
+const MAX_SPARE_FRAME_CAP: usize = 256;
+/// Maximum retained capacity (elements) of a pooled result buffer.
+const MAX_SPARE_RESULT_CAP: usize = 64;
 
 /// A module instance: memory, globals and fibers, parameterised by the embedder's host state.
 pub struct Instance<H> {
@@ -75,6 +104,10 @@ pub struct Instance<H> {
     limits: Limits,
     slots: Vec<Slot>,
     free: Vec<u32>,
+    spare_regs: Vec<Vec<u64>>,
+    spare_frames: Vec<Vec<Frame>>,
+    spare_scratch: Vec<Vec<u64>>,
+    spare_results: Vec<Vec<u64>>,
     live: u32,
     backend: Option<Box<dyn Backend<H>>>,
 }
@@ -143,6 +176,10 @@ impl<H> Instance<H> {
             limits,
             slots: Vec::new(),
             free: Vec::new(),
+            spare_regs: Vec::new(),
+            spare_frames: Vec::new(),
+            spare_scratch: Vec::new(),
+            spare_results: Vec::new(),
             live: 0,
             backend: None,
         })
@@ -192,11 +229,19 @@ impl<H> Instance<H> {
         if wide(size) > u64::from(self.limits.max_registers) || self.limits.max_call_depth < 1 {
             return Err(SpawnError::StackOverflow);
         }
-        let mut stack = FiberStack { func, ..FiberStack::default() };
-        if stack.regs.try_reserve_exact(size).is_err() {
+        let mut regs = take_spare_with_cap(&mut self.spare_regs, size);
+        regs.clear();
+        if regs.capacity() < size && regs.try_reserve_exact(size).is_err() {
             return Err(SpawnError::StackOverflow);
         }
-        stack.regs.resize(size, 0);
+        regs.resize(size, 0);
+        let mut frames = self.spare_frames.pop().unwrap_or_default();
+        frames.clear();
+        let mut scratch = self.spare_scratch.pop().unwrap_or_default();
+        scratch.clear();
+        let mut results = self.spare_results.pop().unwrap_or_default();
+        results.clear();
+        let mut stack = FiberStack { regs, frames, scratch, func, results, ..FiberStack::default() };
         if let Some(t) = self.module.data().func_type(func) {
             for ((d, s), p) in stack.regs.iter_mut().zip(args).zip(&t.params) {
                 *d = *s & val_mask(*p);
@@ -292,7 +337,24 @@ impl<H> Instance<H> {
 
     /// Returns `(exit, budget units consumed)`.
     fn resume_inner(&mut self, fiber: FiberId, host: &mut H, budget: u64, step: bool) -> (Exit, u64) {
-        let Instance { module, memory, globals, gmut, gmask, res_masks, infos, type_canon, hosts, limits, slots, backend, .. } = self;
+        let Instance {
+            module,
+            memory,
+            globals,
+            gmut,
+            gmask,
+            res_masks,
+            infos,
+            type_canon,
+            hosts,
+            limits,
+            slots,
+            spare_regs,
+            spare_frames,
+            spare_scratch,
+            backend,
+            ..
+        } = self;
         let fib = match slots.get_mut(index(fiber.index)) {
             Some(s) if s.generation == fiber.generation => s.fiber.as_mut(),
             _ => None,
@@ -353,10 +415,11 @@ impl<H> Instance<H> {
             }
         }
         if matches!(exit, Exit::Done | Exit::Trap(_)) {
-            // Free the register stack; results stay.
-            fib.stack.regs = Vec::new();
-            fib.stack.frames = Vec::new();
-            fib.stack.scratch = Vec::new();
+            // Recycle the execution buffers while keeping the finished fiber's capacity at 0;
+            // `results` stays until `remove_fiber`.
+            push_spare(spare_regs, std::mem::take(&mut fib.stack.regs), MAX_SPARE_REG_CAP);
+            push_spare(spare_frames, std::mem::take(&mut fib.stack.frames), MAX_SPARE_FRAME_CAP);
+            push_spare(spare_scratch, std::mem::take(&mut fib.stack.scratch), MAX_SPARE_REG_CAP);
         }
         // Together at most the caller's `budget`.
         (exit, paid.saturating_add(used))
@@ -468,7 +531,12 @@ impl<H> Instance<H> {
             return false;
         }
         let Some(slot) = self.slots.get_mut(index(fiber.index)) else { return false };
-        slot.fiber = None;
+        if let Some(mut old) = slot.fiber.take() {
+            push_spare(&mut self.spare_regs, std::mem::take(&mut old.stack.regs), MAX_SPARE_REG_CAP);
+            push_spare(&mut self.spare_frames, std::mem::take(&mut old.stack.frames), MAX_SPARE_FRAME_CAP);
+            push_spare(&mut self.spare_scratch, std::mem::take(&mut old.stack.scratch), MAX_SPARE_REG_CAP);
+            push_spare(&mut self.spare_results, std::mem::take(&mut old.stack.results), MAX_SPARE_RESULT_CAP);
+        }
         slot.generation = slot.generation.wrapping_add(1);
         self.free.push(fiber.index);
         self.live = self.live.saturating_sub(1);
@@ -873,6 +941,32 @@ mod tests {
         assert_eq!(trunc(Op::I32TruncSatF64U, f64b(1e20)), Ok(0xFFFF_FFFF));
         assert_eq!(trunc(Op::I64TruncSatF64S, f64b(1e30)), Ok(i64::MAX as u64));
         let _ = (F32, F64);
+    }
+
+    #[test]
+    fn finished_fiber_buffers_are_reused_and_capacity_stays_zero() {
+        let mut i = single(&[I64], &[I64], 4, |fb| {
+            fb.ret(0);
+        });
+        let f1 = i.spawn("main", &[42]).unwrap();
+        assert_eq!(i.resume(f1, &mut (), 100), Exit::Done);
+        assert_eq!(i.results(f1), Some([42u64].as_slice()));
+        assert_eq!(i.fiber_stack_capacity(f1), Some(0));
+        assert_eq!(i.spare_regs.len(), 1);
+        assert!(i.remove_fiber(f1));
+        assert_eq!(i.spare_results.len(), 1);
+        let ptr_regs = i.spare_regs[0].as_ptr();
+        let ptr_results = i.spare_results[0].as_ptr();
+
+        let f2 = i.spawn("main", &[99]).unwrap();
+        assert_eq!(i.resume(f2, &mut (), 100), Exit::Done);
+        assert_eq!(i.results(f2), Some([99u64].as_slice()));
+        assert_eq!(i.fiber_stack_capacity(f2), Some(0));
+        assert_eq!(i.spare_regs.len(), 1);
+        assert_eq!(i.spare_regs[0].as_ptr(), ptr_regs);
+        assert!(i.remove_fiber(f2));
+        assert_eq!(i.spare_results.len(), 1);
+        assert_eq!(i.spare_results[0].as_ptr(), ptr_results);
     }
 
     #[test]
