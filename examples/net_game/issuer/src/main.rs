@@ -11,20 +11,16 @@ use std::time::Duration;
 use efeengine_multiplayer::transport::admission::{DEFAULT_TOKEN_TTL_SECS, SharedTicketStore};
 use efeengine_multiplayer::transport::renet::ServerKey;
 use efeengine_platform::env;
-use net_game_issuer::{DEFAULT_BIND, DevIssuer, DevIssuerConfig, PLACEHOLDER_WARNING};
+use net_game_issuer::{DEFAULT_BIND, DEFAULT_PROTOCOL_ID, DevIssuer, DevIssuerConfig, PLACEHOLDER_WARNING, parse_hex_key};
 
-fn parse_hex_key(raw: &str) -> Result<ServerKey, String> {
-    let trimmed = raw.trim();
-    if trimmed.len() != ServerKey::LEN * 2 {
-        return Err("server key env var must contain 64 hex characters (32 bytes)".into());
+fn zero_string(s: &mut String) {
+    // SAFETY: zeroing initialized bytes leaves valid UTF-8 (`0x00` bytes).
+    let bytes = unsafe { s.as_bytes_mut() };
+    for b in bytes {
+        // SAFETY: `b` points to uniquely owned, initialized memory inside `s`.
+        unsafe { std::ptr::write_volatile(b, 0) };
     }
-    let mut bytes = [0u8; ServerKey::LEN];
-    let src = trimmed.as_bytes();
-    for (i, slot) in bytes.iter_mut().enumerate() {
-        let pair = std::str::from_utf8(&src[i * 2..i * 2 + 2]).map_err(|_| "server key env var must be valid hex")?;
-        *slot = u8::from_str_radix(pair, 16).map_err(|_| "server key env var must be valid hex")?;
-    }
-    Ok(ServerKey::from_bytes(bytes))
+    s.clear();
 }
 
 fn usage() {
@@ -51,7 +47,7 @@ fn run() -> Result<(), String> {
     let mut udp_addrs: Vec<SocketAddr> = Vec::new();
     let mut origins: Vec<String> = Vec::new();
     let mut allow_missing_origin = true;
-    let mut protocol_id: u64 = 0x4546_454E_4741_4D45;
+    let mut protocol_id: u64 = DEFAULT_PROTOCOL_ID;
     let mut ttl_secs: u64 = DEFAULT_TOKEN_TTL_SECS;
     let mut key_env: Option<String> = None;
 
@@ -99,10 +95,12 @@ fn run() -> Result<(), String> {
     }
     let private_key = match key_env {
         Some(name) => {
-            let raw = env::var(&name)
+            let mut raw = env::var(&name)
                 .map_err(|_| format!("failed to read environment variable {name}"))?
                 .ok_or_else(|| format!("environment variable {name} is not set"))?;
-            parse_hex_key(&raw)?
+            let parsed = parse_hex_key(&raw);
+            zero_string(&mut raw);
+            parsed.map_err(|e| format!("environment variable {name}: {e}"))?
         }
         None => {
             eprintln!("WARNING: --key-env unset; generating an ephemeral development ServerKey.");

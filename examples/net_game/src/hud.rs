@@ -10,7 +10,7 @@ use efeengine_multiplayer::{ClientSession, ClientStatus, client_system};
 use efeengine_ui::view::*;
 use efeengine_ui::{Align, Color, Justify, Layer, Size, TextAlign, UiPlugin, column, row};
 
-use crate::client::{Retry, Seen, Settings, message};
+use crate::client::{AdmissionDriver, Retry, Seen, Settings, message_with_failure};
 use crate::{Input, Player};
 
 /// Seconds between two updates of the status line: it is for reading.
@@ -178,8 +178,10 @@ pub(crate) struct Status {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Message {
     text: String,
-    /// The connection failed and is retried: say so and offer to try now.
-    offline: bool,
+    /// Show the "Retry now" button.
+    retry: bool,
+    /// Retrying runs automatically on a timer (false for explicit admission refusals).
+    auto_retry: bool,
     width: f32,
     size: f32,
 }
@@ -280,15 +282,16 @@ fn message_view(message: &Message) -> El<HudMsg> {
     let mut said = column().key("live").class("hud-live").gap(4.0).align(Align::Center);
     if !message.text.is_empty() {
         said = said.child(line("text", &message.text, message.size));
-        if message.offline {
-            said = said.child(line("hint", "Retrying every few seconds.", message.size * 0.75));
+        if message.retry {
+            let hint = if message.auto_retry { "Retrying every few seconds." } else { "Press Retry now to request a fresh ticket." };
+            said = said.child(line("hint", hint, message.size * 0.75));
         }
     }
     let mut panel = column![said].key("panel").class("hud-pass").gap(8.0).align(Align::Center);
     if !message.text.is_empty() {
         panel = panel.padding(2.0 * PAD).background(BACK);
     }
-    if message.offline {
+    if message.retry {
         panel = panel.child(
             button("Retry now")
                 .key("retry")
@@ -339,20 +342,27 @@ pub fn update_hud(cx: &mut Ctx<'_>) {
     let own = avatar.and_then(|e| cx.world.get::<&Player>(e).ok().map(|p| p.slot));
     let board = Board::new(players, own, look);
 
-    let offline =
-        cx.resources.get::<Retry>().is_some_and(|r| r.offline) && !matches!(status, ClientStatus::Playing | ClientStatus::Rejected(_));
-    let text = if offline {
+    let failure = cx.resources.get::<AdmissionDriver>().and_then(|d| d.current_failure());
+    let fetching = cx.resources.get::<AdmissionDriver>().is_some_and(|d| d.is_fetching());
+    let retry_res = cx.resources.get::<Retry>().map(|r| (r.offline, r.auto_retry));
+    let retry = retry_res.is_some_and(|(offline, _)| offline) && !matches!(status, ClientStatus::Playing | ClientStatus::Rejected(_));
+    let auto_retry = retry_res.is_some_and(|(_, auto)| auto);
+    let text = if retry && auto_retry && failure.is_none() {
         OFFLINE.to_owned()
+    } else if retry && let Some(f) = &failure {
+        f.message.clone()
     } else {
         cx.resources
             .get::<Seen>()
-            .and_then(|seen| message(status, seen.played, &cx.resources.get::<Settings>()?.address))
+            .and_then(|seen| {
+                message_with_failure(status, seen.played, &cx.resources.get::<Settings>()?.address, failure.as_ref(), fetching)
+            })
             .unwrap_or_default()
     };
     let size = if look.size < 15.0 { 14.0 } else { 22.0 };
     let width = message_width(look, board.size());
     publish(cx, board);
-    publish(cx, Message { text, offline, width, size });
+    publish(cx, Message { text, retry, auto_retry, width, size });
 
     let now = cx.time.elapsed();
     if cx.resources.get::<StatusAt>().is_none_or(|at| now - at.0 >= STATUS_EVERY) {

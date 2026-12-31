@@ -1,10 +1,13 @@
-//! The browser client: `?server=ws://host:port&name=alice`. The page calls [`main`].
+//! The browser client: `?server=ws://host:port&name=alice` (local), or
+//! `?server=ws://host:port&issuer=http://host:port&room=1&name=alice` (ticket admission).
+//! The page calls [`main`].
 
 use efeengine_core::prelude::wasm_bindgen::JsCast;
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::{ClientSession, client_system, register_systems};
 
 use crate::address::default_server;
+use crate::admission::{DEFAULT_ROOM_ID, has_query_secret};
 use crate::client::{Options, WINDOW, setup};
 use crate::hud::{Board, Message};
 use crate::{Coin, Input, Player};
@@ -15,16 +18,33 @@ const LOG_EVERY: f64 = 0.5;
 #[derive(Default)]
 struct Logged(f64);
 
-/// `server` and `name` from the page's address; see [`default_server`] for the fallback.
+/// `server`, `issuer`, `room` and `name` from the page's address; see [`default_server`] for the fallback.
+/// Refuses secret-bearing query parameters such as `ticket=` or `token=`.
 fn options() -> Options {
     let location = web_sys::window().expect("window").location();
-    let query = location.search().ok().and_then(|q| web_sys::UrlSearchParams::new_with_str(&q).ok());
+    let search = location.search().unwrap_or_default();
+    if has_query_secret(&search) {
+        panic!("net_game: credentials must not be passed in URL query parameters; use ?issuer=URL instead");
+    }
+    let query = web_sys::UrlSearchParams::new_with_str(&search).ok();
     let param = |name: &str| query.as_ref().and_then(|q| q.get(name)).filter(|v| !v.is_empty());
     let server = param("server").unwrap_or_else(|| {
         let part = |value: Result<String, _>| value.unwrap_or_default();
         default_server(&part(location.protocol()), &part(location.host()), &part(location.hostname()), &part(location.pathname()))
     });
-    Options { transport: "ws".into(), connect: server, name: param("name").unwrap_or_default(), bot: false, until_coins: 0, seconds: 0.0 }
+    let issuer = param("issuer");
+    let room_id = param("room").and_then(|v| v.parse::<u64>().ok()).filter(|&id| id > 0).unwrap_or(DEFAULT_ROOM_ID);
+    let transport = if issuer.is_some() { "admitted-ws" } else { "ws" };
+    Options {
+        transport: transport.into(),
+        connect: server,
+        name: param("name").unwrap_or_default(),
+        bot: false,
+        until_coins: 0,
+        seconds: 0.0,
+        issuer,
+        room_id,
+    }
 }
 
 /// What the canvas shows, as text: for the browser's console and `tests/web/run.mjs`.

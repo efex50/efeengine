@@ -70,6 +70,8 @@ fn the_client_has_no_server_systems() {
         bot: false,
         until_coins: 0,
         seconds: 0.0,
+        issuer: None,
+        room_id: 1,
     };
     client::setup(&mut engine, &options, false).unwrap();
 

@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["client", "server", "iced", "fallback"]
 # Window, input, rendering and HUD. The system macros expand to `cfg(feature = ..)` in this crate.
 client = ["efeengine-core/client", "efeengine-multiplayer/client", "dep:efeengine-ui", "dep:efeengine-world-ui"]
-server = ["efeengine-core/server", "efeengine-multiplayer/server"]
+server = ["efeengine-core/server", "efeengine-multiplayer/server", "dep:net_game_issuer"]
 # Native HUD backends; in the browser the HUD is HTML either way.
 iced = ["efeengine-ui?/iced"]
 fallback = ["efeengine-ui?/fallback"]
@@ -26,11 +26,17 @@ name = "net_game_client"
 required-features = ["client"]
 
 [dependencies]
+base64 = "0.22.1"
 efeengine-core = { path = "../../crates/core", default-features = false }
-efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false, features = ["websocket"] }
+efeengine-multiplayer = { path = "../../crates/multiplayer", default-features = false, features = ["websocket", "renet"] }
 efeengine-platform = { path = "../../crates/platform" }
 efeengine-ui = { path = "../../crates/ui", default-features = false, optional = true }
 efeengine-world-ui = { path = "../../crates/world-ui", optional = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.157"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+net_game_issuer = { path = "issuer", optional = true }
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]
@@ -38,4 +44,6 @@ disallowed_methods = "allow"
 disallowed_types = "allow"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-web-sys = { version = "0.3.107", features = ["Window", "Location", "UrlSearchParams", "Document", "Element", "HtmlHeadElement", "Node", "NodeList"] }
+js-sys = "0.3.107"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = ["Window", "Location", "UrlSearchParams", "Document", "Element", "HtmlHeadElement", "Node", "NodeList", "Headers", "Request", "RequestCache", "RequestInit", "RequestMode", "Response"] }

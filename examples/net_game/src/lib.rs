@@ -12,12 +12,15 @@ use efeengine_multiplayer::{
 };
 
 pub mod address;
+pub mod admission;
 #[cfg(not(target_family = "wasm"))]
 pub mod cli;
 #[cfg(feature = "client")]
 pub mod client;
 #[cfg(feature = "client")]
 mod hud;
+#[cfg(all(feature = "server", not(target_family = "wasm")))]
+pub mod public;
 #[cfg(all(feature = "server", not(target_family = "wasm")))]
 pub mod server;
 #[cfg(feature = "client")]

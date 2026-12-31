@@ -110,8 +110,16 @@ fn headless() -> Engine {
 
 fn connect(addr: SocketAddr, name: &str) -> Engine {
     let mut engine = headless();
-    let options =
-        client::Options { transport: "udp".into(), connect: addr.to_string(), name: name.into(), bot: false, until_coins: 0, seconds: 0.0 };
+    let options = client::Options {
+        transport: "udp".into(),
+        connect: addr.to_string(),
+        name: name.into(),
+        bot: false,
+        until_coins: 0,
+        seconds: 0.0,
+        issuer: None,
+        room_id: 1,
+    };
     client::setup(&mut engine, &options, true).unwrap();
     engine.insert_resource(Steer(Vec2::ZERO));
     engine

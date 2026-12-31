@@ -19,8 +19,14 @@ was measured with it, on one machine:
 - 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
 - A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
 
-Not built: server-side TLS termination, mixed-transport server integration in `examples/net_game`
-(B6), rough-network/load comparisons across transports (B7), WebTransport.
+Not built: server-side TLS termination, rough-network/load comparisons across transports (B7), WebTransport.
+Mixed-transport server integration in `examples/net_game` (B6) is built: `net_game_server --public` binds
+encrypted `renet` and `AdmittedWebSocketServer` together through `TransportMux` with one shared
+`SharedAdmissionLedger`, `require_admission` defense-in-depth, env/file-only keys, and an optional embedded
+development issuer (`--issuer-listen`) sharing the in-process `SharedTicketStore` (while keeping local
+`tcp`, `udp`, and `ws` modes for LAN/tests). Clients fetch fresh credentials over HTTP (`std::net::TcpStream`
+natively since the workspace has no HTTP client crate; `window.fetch` in the browser), show readable refusal
+messages, and always fetch a new ticket/token when retrying or reconnecting.
 The optional native `renet` feature adds encrypted, token-authenticated UDP (`transport::renet`,
 using `renet` 2.0.1 and `renet_netcode` 2.0.1; `local_connect_token` is for tests and LAN, while
 `transport::renet::issuer::issue_connect_token` embeds `EFAD` admission records). The native
@@ -66,6 +72,10 @@ enable admission on both transports and share one `SharedAdmissionLedger` across
   CI, or `examples/net_game/issuer/`. The development issuer uses a placeholder login that accepts
   any ASCII account name without authentication, binds to loopback (`127.0.0.1:8788`) by default,
   and reads its key from an environment variable (`--key-env`), never CLI arguments.
+  `net_game_server --public` accepts keys from `--key-env` or `--key-file` only. Because
+  `SharedTicketStore` is in-process (`Arc<Mutex<TicketStore>>`), `net_game_server --public --issuer-listen`
+  embeds the dev issuer for local testing; a separate-process issuer in production must call
+  `TicketStore::register_hash` over a private authenticated control channel (or share an atomic backing store).
 - **Key rotation**: `renet_netcode` binds one active `ServerKey` per UDP listener. To rotate a key
   with minimal disruption, stop issuing tokens under the old key, wait at least one token TTL
   (default 30 s) plus handshake timeout for in-flight tokens to expire, or bring up a second UDP

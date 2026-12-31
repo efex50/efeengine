@@ -6,7 +6,7 @@
 
 All three crates are already present in the workspace `Cargo.lock` (`tiny_http` is used by `xtask/src/serve.rs`). Reusing them avoids adding a new HTTP stack dependency and keeps `efeengine-multiplayer` free of HTTP dependencies.
 
-Note: `tiny_http` is a synchronous development-only server without TLS. Production deployments must replace the login handler with real account authentication, terminate HTTPS at a reverse proxy or proper async HTTP stack, and deliver WebSocket ticket hashes to the game server over a private authenticated control channel (never exposing raw keys or tickets in logs, URLs, or query strings).
+Note: `tiny_http` is a synchronous development-only server without TLS. `SharedTicketStore` is in-process (`Arc<Mutex<TicketStore>>`), so running `net_game_issuer` as a separate process works for `renet` connect tokens (self-contained, signed with `ServerKey`) but cannot share browser WebSocket tickets with `net_game_server`. For local browser+desktop testing, pass `--issuer-listen ADDR` to `net_game_server --public` to embed this issuer in the same process. Production deployments must replace the login handler with real account authentication, terminate HTTPS at a reverse proxy or proper async HTTP stack, and deliver WebSocket ticket hashes to the game server via `TicketStore::register_hash` over a private authenticated control channel (never exposing raw keys or tickets in logs, URLs, or query strings).
 
 ## Endpoints
 

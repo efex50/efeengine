@@ -1,20 +1,30 @@
 //! The client: input (keyboard or bot), sprites for what the server sends, and the HUD.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use efeengine_core::input::{InputEventKind, TouchPhase};
 use efeengine_core::prelude::*;
 use efeengine_multiplayer::protocol::Reason;
+use efeengine_multiplayer::transport::admission::ws::AdmittedWebSocketClient;
+#[cfg(not(target_arch = "wasm32"))]
+use efeengine_multiplayer::transport::renet::{RenetClientConfig, RenetClientTransport, RenetLimits};
 #[cfg(not(target_family = "wasm"))]
 use efeengine_multiplayer::transport::tcp::TcpClient;
 #[cfg(not(target_family = "wasm"))]
 use efeengine_multiplayer::transport::udp::{UdpConfig, UdpTransport};
-use efeengine_multiplayer::transport::websocket::WebSocketClient;
-use efeengine_multiplayer::{ClientSession, ClientStatus, LocalInput, MultiplayerPlugin, Transport, client_system, register_systems};
+use efeengine_multiplayer::transport::websocket::{WebSocketClient, WebSocketConfig};
+use efeengine_multiplayer::{
+    ClientSession, ClientStatus, LocalInput, MultiplayerPlugin, NET_RECEIVE, Transport, client_system, register_systems,
+};
+use efeengine_platform::Request;
 use efeengine_world_ui::{Anchor2D, Text2D, WorldUiPlugin};
 
+use crate::admission::{
+    AdmissionFailure, CredentialKind, IssuedCredential, ObservedTransport, WaitingTransport, fetch_credential, fetch_error_failure,
+    normalize_issue_url,
+};
 use crate::hud::HudMsg;
 use crate::stick::Stick;
 use crate::tags::{TAG_LIFT, TAG_SIZE, name_tags};
@@ -33,9 +43,9 @@ const LINGER: f64 = 1.0;
 const COLOURS: [[f32; 4]; 4] = [[1.0, 1.0, 1.0, 1.0], [1.0, 0.55, 0.45, 1.0], [0.55, 1.0, 0.55, 1.0], [1.0, 0.85, 0.3, 1.0]];
 
 pub struct Options {
-    /// `tcp`, `udp` or `ws`; only `ws` in the browser.
+    /// `tcp`, `udp`, `ws`, `admitted-ws`, or native `renet`; browsers use `ws` or `admitted-ws`.
     pub transport: String,
-    /// `host:port`, or a `ws://` URL for `ws`.
+    /// `host:port`, or a `ws://` / `wss://` URL for `ws` and `admitted-ws`; unused for `renet`.
     pub connect: String,
     pub name: String,
     /// Walk to the coins by itself.
@@ -44,6 +54,10 @@ pub struct Options {
     pub until_coins: u32,
     /// Quit after this long; 0 = never.
     pub seconds: f64,
+    /// HTTP issuer URL for `admitted-ws` and `renet`.
+    pub issuer: Option<String>,
+    /// Room id requested from the issuer (defaults to 1).
+    pub room_id: u64,
 }
 
 /// A direction that replaces the keyboard and the bot while this resource exists (tests).
@@ -99,16 +113,112 @@ fn add<T: Transport + 'static>(engine: &mut Engine, transport: T) -> Result<(), 
     Ok(())
 }
 
-fn connect(engine: &mut Engine, options: &Options) -> Result<(), String> {
+/// Drives HTTP credential fetches for `admitted-ws` and `renet` without blocking frames.
+pub(crate) struct AdmissionDriver {
+    issuer_url: String,
+    ws_url: String,
+    kind: CredentialKind,
+    account: String,
+    room_id: u64,
+    pending: Option<Request<IssuedCredential>>,
+    waiting_failed: Option<Arc<AtomicBool>>,
+    failure: Arc<Mutex<Option<AdmissionFailure>>>,
+}
+
+impl AdmissionDriver {
+    fn new(issuer_url: String, ws_url: String, kind: CredentialKind, account: String, room_id: u64) -> Self {
+        Self { issuer_url, ws_url, kind, account, room_id, pending: None, waiting_failed: None, failure: Arc::new(Mutex::new(None)) }
+    }
+
+    pub(crate) fn current_failure(&self) -> Option<AdmissionFailure> {
+        self.failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn is_fetching(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn set_failure(&self, failure: AdmissionFailure) {
+        *self.failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(failure);
+    }
+
+    fn clear_failure(&self) {
+        *self.failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    fn begin_fetch(&mut self) -> WaitingTransport {
+        self.clear_failure();
+        if let Some(mut old) = self.pending.take() {
+            old.cancel();
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        self.waiting_failed = Some(Arc::clone(&flag));
+        self.pending = Some(fetch_credential(&self.issuer_url, &self.account, self.room_id, self.kind));
+        WaitingTransport::new(flag)
+    }
+
+    fn fail_pending(&mut self, failure: AdmissionFailure) {
+        self.set_failure(failure);
+        if let Some(flag) = self.waiting_failed.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn connect_with(&self, credential: IssuedCredential) -> Result<Box<dyn Transport>, AdmissionFailure> {
+        match credential {
+            IssuedCredential::Ws(ticket) => {
+                let client = AdmittedWebSocketClient::connect(&self.ws_url, ticket, WebSocketConfig::default())
+                    .map_err(|e| AdmissionFailure { message: format!("Cannot connect to {}: {e}", self.ws_url), auto_retry: false })?;
+                Ok(Box::new(ObservedTransport::new(client, Arc::clone(&self.failure))))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            IssuedCredential::Renet(token) => {
+                let bind = "0.0.0.0:0".parse().expect("valid ephemeral bind");
+                let client = RenetClientTransport::connect(RenetClientConfig { bind, token, limits: RenetLimits::default() })
+                    .map_err(|e| AdmissionFailure { message: format!("Cannot start encrypted connection: {e}"), auto_retry: false })?;
+                Ok(Box::new(ObservedTransport::new(client, Arc::clone(&self.failure))))
+            }
+        }
+    }
+}
+
+fn connect(engine: &mut Engine, options: &Options) -> Result<Option<AdmissionDriver>, String> {
     let server = &options.connect;
     let failed = |e: &dyn std::fmt::Display| format!("cannot connect to {server}: {e}");
     match options.transport.as_str() {
-        "ws" => add(engine, WebSocketClient::connect(&ws_url(server)).map_err(|e| failed(&e))?),
+        "ws" => {
+            add(engine, WebSocketClient::connect(&ws_url(server)).map_err(|e| failed(&e))?)?;
+            Ok(None)
+        }
+        "admitted-ws" => {
+            let issuer = options.issuer.as_deref().ok_or("--transport admitted-ws requires --issuer URL")?;
+            let issuer_url = normalize_issue_url(issuer)?;
+            let url = ws_url(server);
+            let mut driver = AdmissionDriver::new(issuer_url, url, CredentialKind::Ws, options.name.clone(), options.room_id);
+            let waiting = driver.begin_fetch();
+            add(engine, waiting)?;
+            Ok(Some(driver))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        "renet" => {
+            let issuer = options.issuer.as_deref().ok_or("--transport renet requires --issuer URL")?;
+            let issuer_url = normalize_issue_url(issuer)?;
+            let mut driver = AdmissionDriver::new(issuer_url, String::new(), CredentialKind::Renet, options.name.clone(), options.room_id);
+            let waiting = driver.begin_fetch();
+            add(engine, waiting)?;
+            Ok(Some(driver))
+        }
         #[cfg(not(target_family = "wasm"))]
-        "tcp" => add(engine, TcpClient::connect(resolve(server)?).map_err(|e| failed(&e))?),
+        "tcp" => {
+            add(engine, TcpClient::connect(resolve(server)?).map_err(|e| failed(&e))?)?;
+            Ok(None)
+        }
         #[cfg(not(target_family = "wasm"))]
-        "udp" => add(engine, UdpTransport::connect(resolve(server)?, UdpConfig::default()).map_err(|e| failed(&e))?),
-        other => Err(format!("unknown transport {other:?} (available: tcp, udp, ws)")),
+        "udp" => {
+            add(engine, UdpTransport::connect(resolve(server)?, UdpConfig::default()).map_err(|e| failed(&e))?)?;
+            Ok(None)
+        }
+        other => Err(format!("unknown transport {other:?} (available: tcp, udp, ws, admitted-ws, renet)")),
     }
 }
 
@@ -118,11 +228,17 @@ fn ws_url(server: &str) -> String {
 
 /// Set up a client engine, windowed or headless.
 pub fn setup(engine: &mut Engine, options: &Options, headless: bool) -> Result<Failed, String> {
-    connect(engine, options)?;
+    let driver = connect(engine, options)?;
+    let admitted = driver.is_some();
+    let display_addr = if options.transport == "renet" {
+        options.issuer.as_deref().map_or_else(|| "renet".into(), |url| format!("renet via {url}"))
+    } else {
+        options.connect.clone()
+    };
     crate::register(engine).map_err(|e| e.to_string())?;
     let failed = Failed::default();
     engine.insert_resource(Settings {
-        address: options.connect.clone(),
+        address: display_addr,
         name: crate::name_bytes(&options.name),
         bot: options.bot,
         headless,
@@ -131,13 +247,17 @@ pub fn setup(engine: &mut Engine, options: &Options, headless: bool) -> Result<F
         failed: failed.clone(),
     });
     engine.insert_resource(Seen::default());
+    if let Some(driver) = driver {
+        engine.insert_resource(driver);
+        register_systems!(engine, [poll_admission]);
+    }
     register_systems!(engine, [read_input, report, quit_on_escape]);
     if !headless {
         setup_scene(engine)?;
         engine.insert_resource(Stick::default());
         register_systems!(engine, [dress, crate::hud::update_hud, fit_camera, crate::stick::read_stick, crate::stick::draw_stick]);
-        if options.transport == "ws" {
-            engine.insert_resource(Retry::new(ws_url(&options.connect)));
+        if options.transport == "ws" || admitted {
+            engine.insert_resource(Retry::new(ws_url(&options.connect), admitted));
             register_systems!(engine, [retry]);
         }
     }
@@ -187,31 +307,42 @@ const RETRY_AFTER: f64 = 5.0;
 /// had stopped running (a hidden tab).
 pub(crate) struct Retry {
     url: String,
+    admitted: bool,
     at: Option<f64>,
     /// The last connection failed and no new one is playing yet.
     pub(crate) offline: bool,
+    /// Whether retrying runs automatically on a timer (false for explicit admission refusals).
+    pub(crate) auto_retry: bool,
     /// The current connection got as far as playing.
     played: bool,
 }
 
 impl Retry {
-    fn new(url: String) -> Self {
-        Self { url, at: None, offline: false, played: false }
+    fn new(url: String, admitted: bool) -> Self {
+        Self { url, admitted, at: None, offline: false, auto_retry: true, played: false }
     }
 
     /// Whether to open a new connection now.
+    #[cfg(test)]
     fn due(&mut self, status: ClientStatus, now: f64, asked: bool) -> bool {
+        self.due_with(status, now, asked, true)
+    }
+
+    /// Like [`due`](Self::due), allowing explicit admission refusals to wait for manual retry.
+    fn due_with(&mut self, status: ClientStatus, now: f64, asked: bool, auto_retry: bool) -> bool {
         match status {
             ClientStatus::Playing => {
-                (self.at, self.offline, self.played) = (None, false, true);
+                (self.at, self.offline, self.auto_retry, self.played) = (None, false, true, true);
                 false
             }
             ClientStatus::Disconnected(_) => {
                 if std::mem::take(&mut self.played) {
+                    self.auto_retry = true;
                     return true;
                 }
                 self.offline = true;
-                let due = asked || now >= *self.at.get_or_insert(now + RETRY_AFTER);
+                self.auto_retry = auto_retry;
+                let due = asked || (auto_retry && now >= *self.at.get_or_insert(now + RETRY_AFTER));
                 if due {
                     self.at = None;
                 }
@@ -219,6 +350,42 @@ impl Retry {
             }
             _ => false,
         }
+    }
+}
+
+/// Polls an in-flight HTTP credential fetch and swaps in the admitted transport once ready.
+#[client_system(stage = PreUpdate, order = NET_RECEIVE - 1)]
+pub fn poll_admission(cx: &mut Ctx<'_>) {
+    let status = cx.resources.get::<ClientSession<Input>>().map(|s| s.status());
+    let mut ready_transport: Option<Box<dyn Transport>> = None;
+    if let Some(driver) = cx.resources.get_mut::<AdmissionDriver>() {
+        if driver.pending.is_some() && matches!(status, Some(ClientStatus::Disconnected(_))) {
+            if let Some(mut pending) = driver.pending.take() {
+                pending.cancel();
+            }
+            driver.waiting_failed = None;
+            if driver.current_failure().is_none() {
+                driver.set_failure(AdmissionFailure { message: "Ticket server timed out".into(), auto_retry: true });
+            }
+            return;
+        }
+        let outcome = driver.pending.as_mut().and_then(Request::try_take);
+        if let Some(outcome) = outcome {
+            driver.pending = None;
+            match outcome {
+                Ok(credential) => match driver.connect_with(credential) {
+                    Ok(transport) => {
+                        driver.waiting_failed = None;
+                        ready_transport = Some(transport);
+                    }
+                    Err(failure) => driver.fail_pending(failure),
+                },
+                Err(err) => driver.fail_pending(fetch_error_failure(&err)),
+            }
+        }
+    }
+    if let (Some(transport), Some(session)) = (ready_transport, cx.resources.get_mut::<ClientSession<Input>>()) {
+        session.reconnect(cx.world, transport);
     }
 }
 
@@ -231,8 +398,23 @@ pub fn retry(cx: &mut Ctx<'_>) {
         || cx.input.events().iter().any(|e| matches!(e.kind, InputEventKind::Touch { phase: TouchPhase::Started, .. }))
         // the button: in the browser its clicks do not reach the canvas
         || cx.events::<HudMsg>().iter().any(|m| *m == HudMsg::Retry);
+    let (fetching, failure_auto_retry) = cx
+        .resources
+        .get::<AdmissionDriver>()
+        .map_or((false, true), |d| (d.is_fetching(), d.current_failure().is_none_or(|f| f.auto_retry)));
+    if fetching {
+        return;
+    }
     let Some(retry) = cx.resources.get_mut::<Retry>() else { return };
-    if !retry.due(status, now, asked) {
+    let admitted = retry.admitted;
+    if !retry.due_with(status, now, asked, failure_auto_retry) {
+        return;
+    }
+    if admitted {
+        let Some(waiting) = cx.resources.get_mut::<AdmissionDriver>().map(AdmissionDriver::begin_fetch) else { return };
+        if let Some(session) = cx.resources.get_mut::<ClientSession<Input>>() {
+            session.reconnect(cx.world, Box::new(waiting));
+        }
         return;
     }
     match WebSocketClient::connect(&retry.url) {
@@ -362,7 +544,24 @@ pub fn dress(cx: &mut Ctx<'_>) {
 /// reload keeps a PWA's old build while the new one waits.
 const OUTDATED: &str = "The game and its server are different versions. Reload to update it, or close it completely and open it again.";
 
-/// What to tell the player when not playing.
+/// What to tell the player when not playing, preferring a specific admission refusal when present.
+pub(crate) fn message_with_failure(
+    status: ClientStatus,
+    played: bool,
+    address: &str,
+    failure: Option<&AdmissionFailure>,
+    fetching: bool,
+) -> Option<String> {
+    if status == ClientStatus::Connecting && fetching {
+        return Some("Requesting admission ticket ...".into());
+    }
+    if matches!(status, ClientStatus::Disconnected(_))
+        && let Some(failure) = failure
+    {
+        return Some(failure.message.clone());
+    }
+    message(status, played, address)
+}
 pub(crate) fn message(status: ClientStatus, played: bool, address: &str) -> Option<String> {
     match status {
         ClientStatus::Playing => None,
@@ -395,6 +594,8 @@ pub fn report(cx: &mut Ctx<'_>) {
     let own = avatar.and_then(|e| cx.world.get::<&Player>(e).ok().map(|p| p.slot));
     let players: Vec<(u32, String, u32, Vec2)> =
         cx.world.query::<(&Player, &Transform)>().iter().map(|(p, t)| (p.slot, p.display_name(), p.score, t.position)).collect();
+    let failure = cx.resources.get::<AdmissionDriver>().and_then(|d| d.current_failure());
+    let fetching = cx.resources.get::<AdmissionDriver>().is_some_and(|d| d.is_fetching());
     let Some(mut seen) = cx.resources.remove::<Seen>() else { return };
     let Some(settings) = cx.resources.get::<Settings>() else { return };
     if status == ClientStatus::Playing {
@@ -420,7 +621,8 @@ pub fn report(cx: &mut Ctx<'_>) {
             println!("player slot={slot} name={name} score={score} walked={walked:.0} own={}", own == Some(*slot));
         }
         println!("end tick={tick} snapshots={} corrections={}", stats.snapshots, stats.corrections);
-        if let (true, Some(text)) = (cut && !done, message(status, seen.played, &settings.address)) {
+        if let (true, Some(text)) = (cut && !done, message_with_failure(status, seen.played, &settings.address, failure.as_ref(), fetching))
+        {
             println!("error: {text}");
             settings.failed.0.store(true, Ordering::Relaxed);
         }
@@ -437,7 +639,7 @@ mod tests {
     #[test]
     fn a_lost_game_is_rejoined_at_once_and_after_that_every_few_seconds() {
         let lost = ClientStatus::Disconnected(Reason::Timeout);
-        let mut retry = Retry::new(String::new());
+        let mut retry = Retry::new(String::new(), false);
         assert!(!retry.due(ClientStatus::Playing, 0.0, false));
         assert!(retry.due(lost, 1.0, false) && !retry.offline);
         assert!(!retry.due(ClientStatus::Connecting, 1.1, false));
@@ -450,8 +652,28 @@ mod tests {
     }
 
     #[test]
+    fn an_admission_refusal_waits_for_manual_retry_and_shows_its_reason() {
+        let refused = ClientStatus::Disconnected(Reason::Quit);
+        let failure = AdmissionFailure { message: "Admission refused: ticket expired".into(), auto_retry: false };
+        let mut retry = Retry::new(String::new(), true);
+        assert_eq!(
+            message_with_failure(refused, false, "ws://x", Some(&failure), false).as_deref(),
+            Some("Admission refused: ticket expired")
+        );
+        assert!(!retry.due_with(refused, 1.0, false, false));
+        assert!(retry.offline && !retry.auto_retry);
+        // Never retries on timer, only on explicit user action.
+        assert!(!retry.due_with(refused, 100.0, false, false));
+        assert!(retry.due_with(refused, 100.1, true, false));
+        // Playing again resets auto_retry so a later drop rejoins immediately.
+        assert!(!retry.due_with(ClientStatus::Playing, 101.0, false, true));
+        assert!(retry.auto_retry);
+        assert!(retry.due_with(refused, 102.0, false, false));
+    }
+
+    #[test]
     fn a_version_mismatch_says_to_update_and_is_not_retried() {
-        let mut retry = Retry::new(String::new());
+        let mut retry = Retry::new(String::new(), false);
         for reason in [Reason::Schema, Reason::Version] {
             let status = ClientStatus::Rejected(reason);
             assert_eq!(message(status, false, "x").as_deref(), Some(OUTDATED));
