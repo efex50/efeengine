@@ -152,6 +152,9 @@ features = [
     # focus without scrolling, canvas connectivity
     "FocusOptions",
     "Node",
+    # popup windows (OffscreenCanvas transfer, user activation check)
+    "OffscreenCanvas",
+    "UserActivation",
 ]
 
 [lints]

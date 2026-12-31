@@ -1036,7 +1036,10 @@ impl Drop for Inner {
         for l in self.listeners.drain(..) {
             let _ = l.target.remove_event_listener_with_callback_and_bool(l.kind, l.closure.as_ref().unchecked_ref(), l.capture);
         }
-        // The elements and stylesheets stay: the page owns the layer element.
+        // Secondary windows own their generated `div[data-efui-window]`; the page owns window 0's `#ui`.
+        if self.window != 0 {
+            self.root.remove();
+        }
     }
 }
 

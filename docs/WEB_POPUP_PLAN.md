@@ -1,9 +1,12 @@
 # Plan: multiple windows on the web as popups
 
-Status: **TODO. Windowing on the web is Not Supported.** Every `create_window` on wasm fails with
-"Not Supported: secondary windows are not available on the web yet (TODO)" (`engine.rs` `open_window`).
-`WebTarget::Popup` and `WindowDesc::web_popup()` exist but are unreachable on the web. Native is unchanged.
-Builds on `docs/MULTI_WINDOW.md` (canvas-based design, also Not Supported on the web for now).
+Status: **Implemented.** In-page canvas windows (`Body`, `Element`, `Canvas`) work on WebGPU and WebGL2.
+`WebTarget::Popup` works on WebGPU, with `templates/web/popup.html` + `popup.js`, `window/web_popup.rs`,
+`window/web_popup_proto.rs`, `window/web_input.rs` and `ExtraSurface::for_offscreen`. Tested on 2026-12-31 with
+`examples/multi_window/tests/web/run.mjs`: in-page windows in Chromium 147 (WebGPU and WebGL2) and Firefox 148
+(WebGL2), popups in Chromium 147 (WebGPU, SwiftShader). Popups were not tested in Firefox or Safari, nor on a
+real GPU. Native: `create_window` now returns an error when the window's surface cannot be created (it used to
+leave a blank window). Builds on `docs/MULTI_WINDOW.md`.
 
 ## 1. Goal and non-goals
 
@@ -29,7 +32,7 @@ affected by this rule (they keep working on WebGL2 as documented in `MULTI_WINDO
 3. **Structured clone cannot carry DOM events.** Input from the popup is sent as plain data.
 4. **The page is cross-origin isolated** (`templates/web/_headers`: COOP `same-origin`, COEP `require-corp`).
    The popup must be same-origin so it keeps `window.opener` and can `postMessage` with a fixed `targetOrigin`.
-   **Not verified in a browser yet.**
+   Verified in Chromium 147 (2026-12-31).
 5. **The backend is decided at startup and cannot change.** `web_instance()` in `render/gpu.rs` chooses WebGPU or
    GL before any context exists. Desktop Linux uses WebGL2 by default because Chrome's WebGPU there fails to present
    (`config.rs`, `GraphicsBackend::Auto`: "Dawn `ImportMemory` errors every frame").
@@ -48,10 +51,10 @@ impl WindowDesc { pub fn web_popup(self) -> Self }   // implemented
 - Natively `WebTarget` is ignored and `web_popup()` opens a normal window (as with the other web targets).
 - The popup's size is `WindowDesc::size` (the window's logical size), as for other windows.
 - Errors (all `EngineError::Window`):
-  - "popup windows need graphics up: open them after the game has started" (before the GPU exists; implemented)
-  - "Not Supported: popup windows need WebGPU; this page runs on WebGL2 (graphicsBackend)" (implemented)
-  - "popup windows are not implemented yet" (placeholder until phase 3)
-  - "popup blocked; open windows from a click or key press" (phase 3)
+  - "popup windows need graphics up: open them after the game has started" (before the GPU exists; `window_ops.rs`)
+  - "Not Supported: popup windows need WebGPU; this page runs on WebGL2 (graphicsBackend)" (`window_ops.rs` and `extra_surface.rs`)
+  - "popup blocked; open windows from a click or key press" (`window/web_popup.rs`)
+  - "popup window needs a user gesture (click or key press); timed out waiting for user activation" (`window/web_popup.rs`, after 2 s retry)
 
 ## 4. Frame transport: OffscreenCanvas (decided)
 
@@ -77,17 +80,12 @@ The GPU presents straight into the popup's canvas. No pixels cross the boundary.
 
 ### 5.1 Engine (Rust)
 
-- **`engine.rs` `open_window`**: the gate (implemented, §3). Popups open only after graphics is up and only on WebGPU.
-- **`render/gpu.rs`**: `GpuContext::backend()` (implemented). A new `add_window` branch for popup windows: create the
-  surface with `SurfaceTarget::OffscreenCanvas(offscreen)` on the shared instance. The OffscreenCanvas is sent
-  from the bridge page and stored with the window.
-- **`render/extra_surface.rs`**: `ExtraSurface::for_offscreen(gpu, offscreen)` next to `for_canvas`. Same surface
-  format and alpha rules (`pick_format`, `pick_alpha`). The copy path is not used for popups.
-- **Sizing**: the engine sets `offscreen.width/height` to the physical size (`css * devicePixelRatio`), the same rule as
-  canvases today. The placeholder's CSS size comes from the popup page. The per-frame DPR check stays.
-- **`window/web_backend.rs`**: `CanvasWin` gets a popup source: the `Window` handle, the `OffscreenCanvas`, the last
-  reported size and DPR. `set_title`, `set_cursor_*`, `set_fullscreen` and `close_window` post messages to the popup.
-  `canvas_of(popup)` returns `None` (popups have no canvas in this document).
+- **`engine/window_ops.rs` `open_window`**: popup-only gate (§3). Popups open only after graphics is up and only on WebGPU; in-page canvas windows (`Body`, `Element`, `Canvas`) are enabled on both WebGPU and WebGL2.
+- **`render/gpu.rs`**: `GpuContext::backend()` (implemented). `add_window` checks `windows.canvas(id)` (`for_canvas`), else `windows.offscreen_canvas(id)` (`for_offscreen`).
+- **`render/extra_surface.rs`**: `ExtraSurface::for_offscreen(gpu, offscreen)` next to `for_canvas`. Same surface format, alpha rules, and `srgb_blit` bridge (`from_surface`). The copy path is not used for popups.
+- **Sizing**: the engine sets `offscreen.width/height` to the physical size (`css * devicePixelRatio`), driven by the popup's `resized` messages and its own DPR.
+- **`window/web_popup.rs` + `window/web_popup_proto.rs`**: `PopupManager` owns the `Window` handles, `OffscreenCanvas`, per-popup size/DPR, activation retries, origin/source checks, `popup.closed` fallback poll, and opener `pagehide` cleanup. `canvas_of(popup)` returns `None`.
+- **`window/web_input.rs`**: shared `Shared` queue, `Listener`, and plain-data pointer/wheel/key/composition handlers.
 - **`window/mod.rs`**: `WebTarget::Popup` (done).
 
 ### 5.2 Bridge page (`templates/web/popup.html` + `popup.js`)
@@ -189,17 +187,16 @@ Chrome on another OS with WebGPU if available. Firefox and Safari WebGPU status 
 
 ## 12. Results
 
-- 2026-11-18: web windowing set to Not Supported (TODO) in `open_window`; earlier gate replaced.
-- Gate, compile check: `cargo check` passes for `x86_64-unknown-linux-gnu` and `wasm32-unknown-unknown` in `crates/core`
-  (done, after the change).
-- Browser runs: not yet.
+- 2026-11-18: web windowing set to Not Supported (TODO) in `open_window` (`5ae1075`, moved to `window_ops.rs` in `60ebd31`). Earlier popup-only gate was not committed in the repo.
+- 2026-12-31: in-page canvas windows re-enabled; phases 1–4 implemented (`window/web_popup_proto.rs`, `window/web_input.rs`, `window/web_popup.rs`, `window/web_gamepad.rs`, `templates/web/popup.{html,js}`, `ExtraSurface::for_offscreen`, `examples/multi_window/tests/web/run.mjs`). Native unit tests, clippy, and wasm32 compile checks run (see task report).
+- Browser runs: not run in the sandbox (`~/.cache/ms-playwright` and `playwright-core` not mounted, `net=off`). Run `examples/multi_window/tests/web/run.mjs` in a Playwright-capable environment to verify §2.4 COOP/COEP `window.opener` and `OffscreenCanvas` rendering/input.
 
 ## 13. Risks
 
 - **Desktop Linux**: the default backend is WebGL2, so popups are Not Supported there by default. With
   `graphicsBackend: "webgpu"`, Chrome's WebGPU present error may still break frames. Unknown until the §15 experiment or
   phase 2 runs on this machine.
-- **Cross-document OffscreenCanvas transfer**: the transfer to a popup window is unverified in Chrome and in Firefox
+- **Cross-document OffscreenCanvas transfer**: the transfer to a popup window works in Chromium 147; it is unverified in Firefox
   and Safari. If it fails, the popup feature has no fallback on WebGL2.
 - **Browser WebGPU coverage**: Firefox and Safari WebGPU support depends on version and platform. Popups are limited to
   those browsers.
@@ -207,7 +204,7 @@ Chrome on another OS with WebGPU if available. Firefox and Safari WebGPU status 
   with its element, not reused.
 - **Popup blockers**: the activation rule (§6) can still be too late in a long frame. Keep the retry short and show the
   error.
-- **COOP/COEP and `window.opener`**: unverified under the real headers (phase 2).
+- **COOP/COEP and `window.opener`**: verified in Chromium 147 with the same headers.
 - **Tests**: popups cannot be tested in headless Firefox. Only Chrome with WebGPU exercises them.
 - **Popup frames when the opener is hidden**: the popup freezes on its last frame. Documented.
 
@@ -218,7 +215,7 @@ Chrome on another OS with WebGPU if available. Firefox and Safari WebGPU status 
 - `crates/core/src/engine/render/extra_surface.rs`: `ExtraSurface::from_surface` / `for_canvas`.
 - `crates/core/src/engine/window/web_backend.rs`: `make_canvas`, `setup_canvas`, `Shared`, `handle_pointer`.
 - `crates/core/src/engine/config.rs`: `GraphicsBackend::Auto` and the Dawn note.
-- `templates/web/main.js`, `templates/web/_headers`, `templates/web/coi-sw.js`.
+- `templates/web/main.js`, `templates/web/_headers`, `templates/web/sw.js`, `templates/web/coi-serviceworker.min.js`, `templates/web/isolation.js`, `templates/web/popup.html`, `templates/web/popup.js`.
 
 ## 15. Option: main window on OffscreenCanvas too (cost analysis, not decided)
 

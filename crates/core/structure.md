@@ -125,8 +125,12 @@ crates/core
 │       │   ├── headless.rs         `HeadlessWindow` (all targets)
 │       │   ├── sdl_backend.rs      native `SdlWindowManager` (multi-window, event pump, text input, cursors)
 │       │   ├── sdl_impls.rs        SDL scancode/keycode/modifier/button conversions
-│       │   ├── web_backend.rs      wasm `WebWindow` (multi-canvas DOM listeners, DPR & size sync, `canvas_of`, `ResizeObserver`, pointer lock)
-│       │   └── web_impls.rs        DOM `KeyboardEvent` conversions, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`); in a frame (`embedded`) the wheel is left to the host page until the game has focus, and `call_tolerated` swallows refused fullscreen / pointer lock requests
+│       │   ├── web_backend.rs      wasm `WebWindow` (in-page canvas windows, DOM listeners, DPR & size sync, `canvas_of`, pointer lock, delegates popups and gamepads)
+│       │   ├── web_gamepad.rs      wasm `navigator.getGamepads()` standard-mapping polling
+│       │   ├── web_impls.rs        DOM `KeyboardEvent` helpers, `preventDefault` policy, `is_editable_target` (skips inputs and `[data-efui-layer]`), `embedded`, `call_tolerated`
+│       │   ├── web_input.rs        shared wasm input queue (`Shared`), `Listener` guard, plain-data pointer/wheel/key/composition handlers
+│       │   ├── web_popup.rs        wasm `PopupManager` (`WebTarget::Popup` over `OffscreenCanvas` `postMessage`, activation retry, lifecycle polling, origin/source checks)
+│       │   └── web_popup_proto.rs  pure popup protocol, input-data conversions, origin validation, and activation state machine (unit-tested natively)
 │       └── thread_pool.rs          sizing and event-worker adapter over `efeengine_platform::thread`
 └── tests
     ├── api_index.rs                registered host fns/types/events/mods appear in `ApiIndex`
@@ -220,7 +224,7 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 - `InputFilter` (`Engine::add_input_filter`) inspects every raw event before `InputState::apply` and can return `Filter::Captured`. `InputState::game_input()` returns a `GameInput` view respecting `InputCapture` (`pointer`/`keyboard`) and per-press ownership (a captured press never becomes a game press, while a game press always delivers its release).
 - `GamepadState` snapshots connected gamepads once per frame (SDL gamepad subsystem natively; `navigator.getGamepads()` standard mapping on web).
 - `Windows` maintains `WindowState` per `WindowId` (`WindowId::MAIN == 0`, secondary windows created via `Engine::create_window(WindowDesc)` or `Commands::create_window`).
-- `GameWindowManager` wraps `InnerWindow`: `HeadlessWindow` (all targets), `SdlWindowManager` (native), `WebWindow` (wasm, supports `WebTarget::{Body, Element, Canvas}`; `Popup` returns unsupported). `clipboard` provides `clipboard_text` / `set_clipboard_text`.
+- `GameWindowManager` wraps `InnerWindow`: `HeadlessWindow` (all targets), `SdlWindowManager` (native), `WebWindow` (wasm: `WebTarget::{Body, Element, Canvas}` on WebGPU and WebGL2 copy path; `WebTarget::Popup` on WebGPU via `OffscreenCanvas`, returning `"Not Supported"` on WebGL2). `clipboard` provides `clipboard_text` / `set_clipboard_text`.
 
 ### Rendering (`render/`, `transform.rs`)
 - `transform.rs`: `capture_previous_transforms_3d` (`FixedUpdate`, `order::INPUT`) snapshots `Transform3D` and effective 3D parent for entities carrying `PreviousTransform3D`; `velocity_system` (`FixedUpdate`, registered as `VELOCITY_SYSTEM` = `"velocity"`) integrates `Transform` from `Velocity`; `propagate_transforms` (`PostUpdate`, `order::TRANSFORM`, registered as `PROPAGATE_SYSTEM`) computes `GlobalTransform` from `Transform` and `GlobalTransform3D` from `Transform3D` (blending through `interpolate_transform_3d` with `Time::alpha` when `PreviousTransform3D` is valid, the effective parent matches, and any `snap_distance` is respected) along the same `Parent` chains, removes a derived component whose local one is gone, and rebuilds `Children` from the union of both dimensions' edges. The two dimensions are independent: a parent without the dimension's transform makes the child a root there, and an entity may carry both. Stale parents and cycles are handled (cycle and bad quaternion are each warned once, `HierarchyWarnings`). The 3D steps run only when the archetype list has a 3D component.

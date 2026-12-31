@@ -1,7 +1,5 @@
 # Multiple windows (as built)
 
-> **Web: Not Supported (TODO).** `create_window` fails on wasm with "Not Supported". The web sections below describe the previous, canvas-based implementation and stay as reference until it is re-enabled (see `docs/WEB_POPUP_PLAN.md`).
-
 `ROADMAP.md` "Later: multiple windows". One engine, one world, one wgpu device, any number of
 windows: extra SDL windows natively, a canvas mounted in any page element on the web. Cameras
 choose the window they draw to, UI layers choose the window they are shown in, input events say
@@ -111,26 +109,47 @@ events use the SDL window id they carry; touch (SDL gives no window id for finge
 
 ## Web
 
-> **Not Supported (TODO):** Secondary windows are currently disabled on the web. On `wasm32`,
-> `Engine::create_window` returns an error (`"Not Supported: secondary windows are not available on the web yet (TODO)"`;
-> see `crates/core/src/engine/window_ops.rs`). The paragraphs below describe the previous canvas-based
-> implementation and remain as reference until it is re-enabled (see `docs/WEB_POPUP_PLAN.md`).
+In-page canvas targets (`Body`, `Element`, `Canvas`) are enabled on both WebGPU and WebGL2 (copy path).
+`WebTarget::Popup` is enabled on WebGPU only (via a transferred `OffscreenCanvas`); on WebGL2 or before
+graphics is up, `Engine::create_window` returns an explicit error (`crates/core/src/engine/window_ops.rs`).
 
-`WebWindow` keeps a `CanvasWin` per window (canvas, listeners, last size, cursor state) and one `Shared` queue.
+`WebWindow` (`window/web_backend.rs`) keeps a `CanvasWin` per in-page window and delegates popups to
+`PopupManager` (`window/web_popup.rs`), sharing one queue and plain-data input handlers (`window/web_input.rs`,
+pure protocol & conversions in `window/web_popup_proto.rs`, gamepad polling in `window/web_gamepad.rs`).
 Page-wide listeners (keyboard, composition, focus, pointer lock, fullscreen) exist once; keyboard events go to
-`key_window`, which is the canvas the user last pressed on or focused (moving it reports `Focused(false)`
-for the old and `Focused(true)` for the new window). Pointer / wheel / contextmenu listeners and the pointer state
-(last position, button mask, touches) are per canvas. `devicePixelRatio` changes are reported for every window.
-A canvas's drawing buffer follows its CSS size times `devicePixelRatio`, checked every frame (not a
-`ResizeObserver`: the main canvas already worked like this and the result is the same one frame later).
+`in_page_key_window` when the opener document is focused, or to the focused popup. Pointer / wheel /
+contextmenu listeners and the pointer state (last position, button mask, touches) are per canvas.
+`devicePixelRatio` changes are reported for every in-page window from the opener, and per popup from the
+popup's own `resized` messages. A canvas's drawing buffer follows its CSS size times `devicePixelRatio`,
+checked every frame.
 
 `create_window` on the web: `web_element(sel)` makes `<div style="position:relative;width:100%;height:100%">`
 holding the `<canvas style="width:100%;height:100%">` inside the element (a `min-height` of `size.1` is added
-only if the element has no height yet), `web_canvas(sel)` takes an existing canvas (its parent should be a positioning
-context; the UI backend makes it `position: relative` when it is `static`), `Body` appends a `size` box to `<body>`.
-A missing element is an error from `create_window`. Closing removes the wrapper (an existing canvas stays).
+only if the element has no height yet), `web_canvas(sel)` takes an existing canvas (rejecting a canvas already
+used by another open window; its parent should be a positioning context, the UI backend makes it
+`position: relative` when it is `static`), `Body` appends a `size` box to `<body>`. If immediate GPU surface
+creation fails (for example, a canvas that already has an incompatible context), `open_window` cleans up the
+window and returns the error. Closing removes the wrapper (an existing canvas stays) and resets fullscreen
+tracking if that window held it; `efeengine-ui`'s web backend removes its generated `div[data-efui-window]` on
+drop for secondary windows.
 A window's fullscreen request goes to its wrapper (the main window's to the page element, as before).
-`efeengine_core::window::canvas_of(id)` returns the canvas of a window (thread-local registry; used by the UI).
+`efeengine_core::window::canvas_of(id)` returns the canvas of an in-page window (`None` for popups).
+
+### Popups (`WebTarget::Popup`)
+
+`WindowDesc::new("Map").web_popup().size(320, 240)` opens `./popup.html` (`templates/web/popup.html` +
+`popup.js`) with target name `efe-window-<id>` and no `noopener`/`noreferrer` so `window.opener` stays
+usable. `popup.js` calls `canvas.transferControlToOffscreen()` and transfers the `OffscreenCanvas` to the
+opener with `postMessage(..., window.location.origin, [offscreen])`; `ExtraSurface::for_offscreen` wraps it
+on the shared WebGPU device (`srgb_blit.rs` applies automatically when the surface lacks sRGB format/views).
+When `navigator.userActivation.isActive` is false, the request waits up to 2 s and then logs an error and
+emits `Closed`. Blocked popups fail immediately with `"popup blocked; open windows from a click or key press"`.
+Messages are accepted only when `event.origin` matches the opener's exact non-null origin and `event.source`
+is the tracked popup handle. Opener `pagehide` / `WebWindow::drop` closes all popups; `popup.js` also polls
+`window.opener.closed` every 500 ms so reloading or crashing the opener leaves no orphan popups.
+Popup close by the user triggers `CloseRequested` (from `pagehide` or a 500 ms `popup.closed` fallback),
+which drops the surface before closing the handle and emitting `Closed`. UI layers are not mirrored into
+popups yet (see `docs/WEB_POPUP_PLAN.md`).
 
 `templates/web/index.html` is unchanged: a game that wants a host element for a window provides its own
 `examples/<name>/web/index.html` (the existing per-example override); `examples/multi_window/web/index.html`
@@ -160,8 +179,7 @@ adds `<aside id="sidebar">` with `<div id="map-box">`.
   events pass through) next to the window's canvas. The `#ui` element and `uiLayerId` stay the main window's. Style sheets
   are shared (found by id).
 - iced: `Model::build(tree, window)`, one `iced_wgpu` renderer per instance (a `Renderer` per window's surface format).
-- The fallback backend (another work stream) must read `cx.window` in `init` and build its model from
-  `tree.layers_in(window)` to take part; until then it shows its own idea of "all layers" in window 0 only.
+- The fallback backend reads `cx.window` in `init` and builds its model from `tree.layers_in(window)` (`crates/ui/src/fallback/model.rs`).
 - Scripts and mods cannot target a window yet (`ui.layer` from a script is window 0).
 
 ## Not supported / known limits
@@ -170,7 +188,7 @@ adds `<aside id="sidebar">` with `<div id="map-box">`.
 - Touch on native goes to the main window.
 - No window positions, borderless / always-on-top flags or per-window `set_cursor_*` (they follow the focused window).
 - Web `Body` windows are plain page boxes; there is no OS-style dragging or closing (use `close_window`).
-- The WebGPU path of secondary canvases is compile-checked only. WebGL2 secondary windows pay a readback per frame.
+- Browser verification of the re-enabled canvas windows (WebGPU and WebGL2) and popups (WebGPU, COOP/COEP `window.opener` assumption) is scripted in `examples/multi_window/tests/web/run.mjs`; run it in a browser environment with Playwright installed (`~/.cache/ms-playwright`).
 - Resizing a native window below zero pixels (minimise) suspends only the main surface; a zero-sized secondary
   window is simply not acquired.
 - A secondary window on the web is not auto-removed when its element disappears from the DOM (its canvas just stops

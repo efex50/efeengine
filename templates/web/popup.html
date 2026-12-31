@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <title>Window</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; color: #e8e8f0;
+            font: 14px/1.4 system-ui, sans-serif; overscroll-behavior: none; }
+        #canvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none;
+            user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent; }
+        #hint { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+            padding: 8px 14px; border-radius: 6px; background: rgba(16, 16, 30, .88);
+            border: 1px solid #3a3a5c; color: #e8e8f0; pointer-events: none; }
+        #hint[hidden] { display: none; }
+    </style>
+</head>
+<body>
+    <canvas id="canvas" tabindex="0"></canvas>
+    <div id="hint" hidden></div>
+    <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -19,6 +19,7 @@
         #sidebar { position: fixed; top: 0; right: 0; width: 328px; bottom: 0; padding: 4px; background: #0e0e1c;
             border-left: 1px solid #2c2c4a; display: flex; flex-direction: column; gap: 8px; }
         #sidebar .map-box { width: 320px; height: 240px; }
+        #extra-canvas { width: 160px; height: 120px; display: block; outline: none; touch-action: none; }
         #sidebar h2 { font-size: .9rem; font-weight: 600; color: #a8a8c0; }
         #sidebar p { font-size: .8rem; color: #8888a8; }
         #canvas { width: 100%; height: 100%; display: block; outline: none; touch-action: none;
@@ -65,7 +66,12 @@
     <aside id="sidebar">
         <h2>Map window</h2>
         <div id="map-box" class="map-box"></div>
-        <p>A second engine window mounted in this page element. M reopens it after it is closed.</p>
+        <p>A second engine window mounted in this page element. C closes it, M reopens it in-page, P opens it as a popup (WebGPU).</p>
+        <h2>Extra canvas (E)</h2>
+        <div id="extra-wrap" style="position:relative;width:160px;height:120px;">
+            <canvas id="extra-canvas" tabindex="0"></canvas>
+        </div>
+        <p>B toggles a Body window.</p>
     </aside>
     <!-- Switches (also settable in main.js CONFIG): data-click-to-start="off", data-coi-sw="on",
          data-fullscreen-button="off", data-pause-hidden="off". -->

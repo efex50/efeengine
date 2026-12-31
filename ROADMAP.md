@@ -373,6 +373,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 - [x] UI layers per window (`Layer::window`, `UiTree::layer_in`), one backend instance per window (web: a DOM layer element next to each canvas, iced: one renderer per window).
 - [x] Web fullscreen desync fixed (`WindowEvent::FullscreenChanged`, native and web).
 - [x] `examples/multi_window`; headless tests in `crates/core/tests/windows.rs` and `crates/ui/tests/windows.rs`.
+- [x] On the web: windows inside the page (WebGPU, WebGL2) and browser popups (WebGPU only); browser tests in `examples/multi_window/tests/web`.
 - Not supported: SDL mode (`SDL_Renderer`) draws the main window only; a `CustomRenderer` draws the main window only; scripts cannot target a window yet. Design as built: [`docs/MULTI_WINDOW.md`](docs/MULTI_WINDOW.md).
 
 ## Later: missing parts
