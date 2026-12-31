@@ -141,12 +141,8 @@ impl Engine {
             LoadInput::Buke { name, files, root } => {
                 let src = files.read(root).map_err(LoadError::Io)?;
                 let scripting = &mut self.state.scripting;
-                let index = scripting.registry().index();
-                let (module, meta) = scripting.cache.compile_buke_meta(name, &src, &index).map_err(LoadError::Buke)?;
-                // A module with an interface is refused here (`ScriptError::NotAMod`).
-                let id = scripting.load_module_decoded(name, module)?;
-                scripting.set_buke_meta(id, meta);
-                Loaded::Module(id)
+                let compiled = scripting.compile_buke_game(name, &src).map_err(LoadError::Buke)?;
+                Loaded::Module(scripting.install_buke_game(name, &compiled)?)
             }
             LoadInput::Efvm { name, bytes } => Loaded::Module(self.state.scripting.load_module(name, bytes)?),
             LoadInput::Package { label, bytes } => {

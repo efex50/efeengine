@@ -235,18 +235,6 @@ impl ScriptCache {
 #[cfg(feature = "buke")]
 impl ScriptCache {
     /// [`compile_buke_with`](Self::compile_buke_with) for a game script (no mod id): the
-    /// verified module and its complete runtime metadata.
-    pub fn compile_buke_meta(
-        &mut self,
-        name: &str,
-        src: &str,
-        api: &efevm::api::ApiIndex,
-    ) -> Result<(Module, std::sync::Arc<buke::metadata::RuntimeMeta>), buke::BukeError> {
-        let c = self.compile_buke_with(name, src, api, None)?;
-        Ok((c.module.clone(), c.metadata.clone()))
-    }
-
-    /// [`compile_buke_with`](Self::compile_buke_with) for a game script (no mod id): the
     /// verified module and its GC root maps.
     pub fn compile_buke(
         &mut self,

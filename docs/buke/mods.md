@@ -79,7 +79,7 @@ func frame(dt: float):
 | `@component` | data on an entity | fields without `var`, with exact types: `i32`, `u32`, `i64`, `f32`, `f64`, `bool`, `Entity`, `Vec2`, ... |
 | `@event` | a message | the same; an event may have no fields (`pass`) |
 | `@provide` | a function for other mods | needs types; no `await`, no `spawn_task` |
-| `@server_system`, `@client_system`, `@hybrid_system` | the side of a frame function or `@script` class | one `dt: float` (or `Any`) parameter and no return value on free functions; at most one per declaration; no arguments; no `await`. Folder builds and `efescript pack` emit them into format version 2 packages (a `[[system]]` in `mod.toml` for the same export is an error naming both files, even if it matches); role-filtered running comes with package A4 |
+| `@server_system`, `@client_system`, `@hybrid_system` | the side of a frame function or `@script` class | one `dt: float` (or `Any`) parameter and no return value on free functions; at most one per declaration; no arguments; no `await`. Folder builds and `efescript pack` emit them into format version 2 packages (a `[[system]]` in `mod.toml` for the same export is an error naming both files, even if it matches). The engine runs each system only where its side runs ([side model](../MULTIPLAYER.md#the-side-model)) |
 
 `@provide` takes and returns numbers, `bool`, `Entity`, `str`, `bytes`, vectors and engine structs. Lists, dicts and your classes cannot cross between mods.
 

@@ -61,12 +61,8 @@ impl Scripting {
     /// module `name` (trusted: every namespace may be imported), with its runtime metadata (and
     /// GC root maps). `init` runs at the next script-system run; [`Engine::load_buke`] runs it at once.
     pub fn load_buke(&mut self, name: &str, src: &str) -> Result<ModuleId, LoadBukeError> {
-        let index = self.registry.index();
-        let (module, meta) = self.cache.compile_buke_meta(name, src, &index)?;
-        // A module with an interface is refused by `load_module_decoded` (`ScriptError::NotAMod`).
-        let id = self.load_module_decoded(name, module)?;
-        self.set_buke_meta(id, meta);
-        Ok(id)
+        let compiled = self.compile_buke_game(name, src)?;
+        Ok(self.install_buke_game(name, &compiled)?)
     }
 }
 
@@ -79,10 +75,9 @@ impl Scripting {
     pub fn reload_buke(&mut self, id: ModuleId, src: &str) -> Result<(), LoadBukeError> {
         let idx = id.0 as usize;
         let slot = self.modules.get(idx).filter(|m| m.loaded).ok_or(ScriptError::NoSuchModule(id))?;
-        let (name, version) = (slot.name.clone(), slot.version);
-        let index = self.registry.index();
-        let (module, meta) = self.cache.compile_buke_meta(&name, src, &index)?;
-        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)), None)?;
+        let name = slot.name.clone();
+        let compiled = self.compile_buke_game(&name, src)?;
+        self.reload_buke_game(idx, &compiled)?;
         Ok(())
     }
 }

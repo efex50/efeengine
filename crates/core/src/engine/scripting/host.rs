@@ -830,7 +830,9 @@ impl ScriptHost {
                 let saved_ctx = {
                     let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                     let (exec_ctx, origin) = match ctx {
-                        Some((c, o)) => (c, o),
+                        // The code that runs is always the slot's current generation: tasks with another
+                        // one are cancelled as leftovers of a reload.
+                        Some((c, o)) => (c, super::buke_rt::TaskOrigin { module_generation: slot.generation, ..o }),
                         None => (super::buke_rt::ExecutionContext::sync_none(), super::buke_rt::TaskOrigin::default()),
                     };
                     let prev_ctx = slot.buke_tasks.tasks.replace_context(exec_ctx);

@@ -223,7 +223,7 @@ impl Scripting {
     }
 
     #[allow(clippy::too_many_arguments)] // internal plumbing of the load settings
-    fn instantiate(
+    pub(super) fn instantiate(
         &mut self,
         name: &str,
         module: Module,
@@ -901,10 +901,9 @@ impl Scripting {
         let display = path.display().to_string();
         let src = native::read(path, ReadLimits::default().module_size).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
         let src = std::str::from_utf8(&src).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
-        let (name, version) = (self.modules[idx].name.clone(), self.modules[idx].version);
-        let index = self.registry().index();
-        let (module, meta) = self.cache.compile_buke_meta(&name, src, &index).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
-        self.reload_module_buke(idx, module, version, Some(super::buke_meta::LoadedBukeMeta::from_meta(meta)), None)
+        let name = self.modules[idx].name.clone();
+        let compiled = self.compile_buke_game(&name, src).map_err(|e| ScriptError::Io(format!("{display}: {e}")))?;
+        self.reload_buke_game(idx, &compiled)
     }
 
     #[cfg(feature = "efa")]

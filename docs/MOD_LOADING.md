@@ -153,8 +153,8 @@ mods), which produces a format version 2 `.efmod` (`crates/efevm/MOD_PACKAGE.md`
 Untagged folders continue to produce format version 1 packages unchanged. For `.buke` mods, a
 `[[system]]` entry for the same export as a decorator is rejected even when the values match,
 naming both files. `efescript inspect` prints `format_version: 2` and the `systems:` list for
-format 2 packages. Until package A4 lands, the engine refuses to load format 2 packages so
-explicitly sided systems never run as if untagged.
+format 2 packages. The engine runs the declared systems by role (see below); an engine older
+than format 2 refuses such a package.
 
 ## Dependencies
 

@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use efa::asm::MemSource;
 use efa::mod_folder::{BuildLimits, build_mod};
-use efemod::{Package, ReadLimits, Side, SystemDecl, SystemKind};
+use efemod::{Package, ReadLimits, Role, Side, SystemDecl, SystemKind};
 
 use crate::engine::scripting::Scripting;
 use crate::engine::scripting::cache::{CacheConfig, CacheDir};
-use crate::engine::scripting::load::{LoadError, LoadInput};
-use crate::engine::scripting::packages::{Grant, ModError, ModRequest};
+use crate::engine::scripting::load::LoadInput;
+use crate::engine::scripting::packages::{Grant, ModRequest};
 use crate::engine::{Engine, EngineConfig};
 
 struct TempDir(PathBuf);
@@ -206,26 +206,78 @@ class Cam:
     assert_eq!(after.pkg.manifest.systems[0], SystemDecl { export: "tick".into(), kind: SystemKind::Frame, side: Side::Client });
 }
 
+/// Büke source to running systems: the decorators decide which functions run for each role, from
+/// a folder and from the package built out of it.
+#[cfg(feature = "buke")]
 #[test]
-fn engine_still_refuses_format_2_packages_until_a4() {
-    let cfg = EngineConfig { script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() }, ..EngineConfig::headless() };
-    let mut engine = Engine::with_config(cfg).expect("headless engine");
-    engine.set_mod_policy(|_: &ModRequest<'_>| Ok(Grant::default()));
+fn buke_sides_run_by_role_from_folder_and_package() {
+    const SRC: &str = "\
+from engine import log
 
-    let files = MemSource::new()
-        .with(
-            "mod.toml",
-            "[mod]\nid = \"sided\"\nversion = \"1.0.0\"\n[[system]]\nexport = \"tick\"\nkind = \"frame\"\nside = \"Server\"\n",
-        )
-        .with("src/main.efa", "export fn tick(dt: f32) {\n    ret\n}\n");
-    let built = build_mod(&files, None, &[], &BuildLimits::default()).unwrap();
-    let bytes = Package::write_with_roots(&built.manifest, &built.module.encode(), built.roots.as_deref(), &built.assets).unwrap();
+@server_system
+func on_server(dt: float):
+    log.info(\"server\")
 
-    let err = engine.load_input(LoadInput::Package { label: "sided", bytes: &bytes }).unwrap_err();
-    assert!(matches!(err, LoadError::Mod(ModError::Denied { .. })), "{err}");
-    assert!(err.to_string().contains("package A4"), "{err}");
+@client_system
+func on_client(dt: float):
+    log.info(\"client\")
 
-    let err_folder = engine.load_input(LoadInput::Folder { label: "sided", files: &files, assets: &[] }).unwrap_err();
-    assert!(matches!(err_folder, LoadError::Mod(ModError::Denied { .. })), "{err_folder}");
-    assert!(err_folder.to_string().contains("package A4"), "{err_folder}");
+@hybrid_system
+func on_both(dt: float):
+    log.info(\"hybrid\")
+
+func frame(dt: float):
+    log.info(\"untagged\")
+";
+    let toml =
+        "[mod]\nid = \"sided\"\nversion = \"1.0.0\"\n[permissions]\nnamespaces = [\"engine.log\"]\n[build]\nentry = \"src/main.buke\"\n";
+    let files = MemSource::new().with("mod.toml", toml).with("src/main.buke", SRC);
+    for role in [Some(Role::Server), Some(Role::Client), None] {
+        for packed in [false, true] {
+            let cfg = EngineConfig { script_cache: CacheConfig { disk: CacheDir::Off, ..Default::default() }, ..EngineConfig::headless() };
+            let mut engine = Engine::with_config(cfg).expect("headless engine");
+            engine.set_mod_policy(|_: &ModRequest<'_>| Ok(Grant { namespaces: vec!["engine.log".into()], ..Grant::default() }));
+            if let Some(r) = role {
+                engine.insert_resource(r);
+            }
+            let api = engine.scripting().registry().index();
+            let built = build_mod(&files, Some(&api), &[], &BuildLimits::default()).unwrap();
+            let bytes = Package::write_with_roots(&built.manifest, &built.module.encode(), built.roots.as_deref(), &built.assets).unwrap();
+            let input = || {
+                if packed {
+                    LoadInput::Package { label: "sided", bytes: &bytes }
+                } else {
+                    LoadInput::Folder { label: "sided", files: &files, assets: &[] }
+                }
+            };
+            engine.load_input(input()).unwrap();
+            let count = |engine: &Engine, what: &str| engine.scripting().log_lines().filter(|l| l.text.ends_with(what)).count();
+            engine.run_frames(3, 1.0 / 60.0);
+            let runs = |side: Side| if side.runs_on(role) { 3 } else { 0 };
+            let ctx = format!("role {role:?}, packed {packed}");
+            assert_eq!(count(&engine, "server"), runs(Side::Server), "{ctx}");
+            assert_eq!(count(&engine, "client"), runs(Side::Client), "{ctx}");
+            assert_eq!(count(&engine, "hybrid"), 3, "{ctx}");
+            assert_eq!(count(&engine, "untagged"), 3, "{ctx}");
+        }
+    }
+}
+
+/// A game script without a mod package follows its decorators too, and a reload takes the new ones.
+#[cfg(feature = "buke")]
+#[test]
+fn buke_game_script_sides_run_by_role_and_follow_a_reload() {
+    let src = |side: &str| format!("from engine import log\n\n@{side}_system\nfunc tick(dt: float):\n    log.info(\"tick\")\n");
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
+    engine.insert_resource(Role::Server);
+    let count = |engine: &Engine| engine.scripting().log_lines().filter(|l| l.text.ends_with("tick")).count();
+    let id = engine.load_buke("game", &src("client")).unwrap();
+    engine.run_frames(3, 1.0 / 60.0);
+    assert_eq!(count(&engine), 0);
+    engine.scripting_mut().reload_buke(id, &src("server")).unwrap();
+    engine.run_frames(3, 1.0 / 60.0);
+    assert_eq!(count(&engine), 3);
+    engine.scripting_mut().reload_buke(id, &src("client")).unwrap();
+    engine.run_frames(3, 1.0 / 60.0);
+    assert_eq!(count(&engine), 3);
 }
