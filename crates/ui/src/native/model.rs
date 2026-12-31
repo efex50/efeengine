@@ -152,7 +152,7 @@ impl VNode {
 }
 
 fn has_look(s: &Style) -> bool {
-    s.background.is_some_and(|c| c.a > 0.0) || s.border.is_some_and(|Border { width, .. }| width > 0.0)
+    s.background.is_some_and(|c| c.a > 0.0) || s.border.is_some_and(|Border { width, .. }| width > 0.0) || s.nine_slice.is_some()
 }
 
 /// CSS inherits `color`, `font-*` and `text-align` from the parent; the backend does the same

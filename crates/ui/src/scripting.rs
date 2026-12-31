@@ -43,8 +43,11 @@ use efeengine_core::scripting::{LogLevel, ModuleId, ScriptEvent, ScriptHost};
 use crate::id::{Owner, WidgetId};
 use crate::node::{Anchor, ImageFit, ImageId, KindTag, Layer, NodeKind};
 use crate::signal::{UiSignal, UiSignalKind, UiValue};
-use crate::style::{Color, Direction, Edges, Size};
+use crate::style::{Color, Direction, Edges, NineSliceStyle, Size};
 use crate::tree::UiTree;
+
+mod nine;
+pub use nine::nine_flag;
 
 /// Namespace of the host functions and the event.
 pub const NS: &str = "ui";
@@ -178,6 +181,7 @@ enum StyleOp {
     Padding(f32),
     Gap(f32),
     Background(Color),
+    NineSlice(NineSliceStyle),
     TextColor(Color),
     FontSize(f32),
 }
@@ -653,6 +657,7 @@ fn apply_op(tree: &mut UiTree, st: &mut ModState, op: Op, fail: &mut dyn FnMut(&
                     StyleOp::Padding(p) => s.padding = Some(Edges::from(p)),
                     StyleOp::Gap(g) => s.gap = Some(g),
                     StyleOp::Background(c) => s.background = Some(c),
+                    StyleOp::NineSlice(ns) => s.nine_slice = Some(ns),
                     StyleOp::TextColor(c) => s.text_color = Some(c),
                     StyleOp::FontSize(f) => s.font_size = Some(f),
                 });
@@ -1223,6 +1228,7 @@ fn register_all(engine: &mut Engine) -> Result<UiScripts, String> {
         }
     );
 
+    nine::register(engine, &shared)?;
     Ok(UiScripts { shared })
 }
 

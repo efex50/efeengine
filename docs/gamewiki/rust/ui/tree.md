@@ -86,8 +86,12 @@ fn main() {}
 ## Style
 
 Fields: `direction justify align gap padding width height min_width max_width min_height
-max_height background border text_color font_size font bold text_align opacity`.
+max_height background nine_slice border text_color font_size font bold text_align opacity`.
 `width`/`height` take `Size::Auto`, `Size::Px(v)` (or an `f32`), `Size::Fill`, `Size::Portion(n)`.
+`nine_slice` takes `NineSliceStyle` (`image`, `insets` `[left, top, right, bottom]` in texture
+pixels, `scale` logical px per texture pixel, `repeat`, `center`, `pixelated`); it replaces
+`background` (falling back to `background` when the texture is missing or removed), paints under
+`border`, never changes layout, and makes a panel take clicks.
 Units are logical pixels. There is no absolute positioning: use layers and offsets.
 
 ## Owners

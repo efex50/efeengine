@@ -35,6 +35,8 @@ use crate::theme::Theme;
 use crate::tree::UiTree;
 use efeengine_core::render::{ExtraSurface, Gpu};
 
+mod nine;
+
 const ID_ATTR: &str = "data-efui-id";
 /// Marks the layer element; core's key handling ignores events from inside it.
 const LAYER_ATTR: &str = "data-efui-layer";
@@ -108,6 +110,8 @@ struct Inner {
     trunc: HashMap<WidgetId, bool>,
     /// The loaded font faces (kept alive here; also in `document.fonts`), by font id.
     fonts: HashMap<FontId, FontFace>,
+    /// Cached object URLs for 9-slice textures (CSS custom properties on `root`).
+    nine: nine::NineSliceUrls,
     shared: Rc<RefCell<Shared>>,
     listeners: Vec<Listener>,
     painters: Option<UiPainters>,
@@ -213,6 +217,7 @@ impl UiBackend for WebBackend {
             entries: HashMap::new(),
             trunc: HashMap::new(),
             fonts: HashMap::new(),
+            nine: nine::NineSliceUrls::default(),
             shared,
             listeners: Vec::new(),
             painters: None,
@@ -527,6 +532,7 @@ impl Inner {
             self.theme_style.set_text_content(Some(&css::theme_state_stylesheet(theme)));
             self.theme_written = true;
         }
+        self.nine.sync(&self.root, tree, theme, cx);
         let mut dirty_parents: Vec<WidgetId> = Vec::new();
         for ch in changes {
             match *ch {

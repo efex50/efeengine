@@ -1,6 +1,8 @@
 //! The style subset (API.md section 5). Every field is an `Option`: `None` inherits from the
 //! classes, then the theme.
 
+use crate::node::ImageId;
+
 /// Opaque font handle from the font registry ([`UiTree::load_font`](crate::UiTree::load_font)).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FontId(pub u32);
@@ -143,6 +145,59 @@ impl Border {
     }
 }
 
+/// Nine-slice panel image painted instead of `background` on every node that has a box (and under
+/// `border` when set). It never changes layout or hit-box size.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct NineSliceStyle {
+    /// Opaque texture key (mapped by the adapter to its texture handle).
+    pub image: ImageId,
+    /// `[left, top, right, bottom]` border insets in texture pixels.
+    /// Negative, `NaN` or infinite values become `0`; opposite insets that sum past the image
+    /// size are shrunk proportionally.
+    pub insets: [f32; 4],
+    /// Size of one texture pixel in logical pixels (`<= 0` or non-finite becomes `1.0`).
+    pub scale: f32,
+    /// When `true`, tile edge strips and the centre from the start; otherwise stretch them.
+    pub repeat: bool,
+    /// When `true`, paint the centre region; when `false`, leave the centre hollow.
+    pub center: bool,
+    /// When `true`, sample with nearest-neighbour filtering (`image-rendering: pixelated`);
+    /// otherwise bilinear filtering.
+    pub pixelated: bool,
+}
+
+impl NineSliceStyle {
+    /// Creates a stretched, filled, bilinear 9-slice style with `scale = 1.0`.
+    /// `insets` are `[left, top, right, bottom]` in texture pixels.
+    pub const fn new(image: ImageId, insets: [f32; 4]) -> Self {
+        Self { image, insets, scale: 1.0, repeat: false, center: true, pixelated: false }
+    }
+
+    /// Sets logical pixels per texture pixel (`<= 0` or non-finite becomes `1.0`).
+    pub const fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Tiles edge strips and the centre instead of stretching them.
+    pub const fn repeat(mut self, repeat: bool) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    /// Draws the centre region (`false` leaves it hollow).
+    pub const fn center(mut self, center: bool) -> Self {
+        self.center = center;
+        self
+    }
+
+    /// Uses nearest-neighbour filtering (`image-rendering: pixelated`) when `true`.
+    pub const fn pixelated(mut self, pixelated: bool) -> Self {
+        self.pixelated = pixelated;
+        self
+    }
+}
+
 macro_rules! style_fields {
     ($cb:ident) => {
         $cb! {
@@ -158,6 +213,7 @@ macro_rules! style_fields {
             min_height: f32 = f32;
             max_height: f32 = f32;
             background: Color = impl Into<Color>;
+            nine_slice: crate::style::NineSliceStyle = impl Into<crate::style::NineSliceStyle>;
             border: Border = impl Into<Border>;
             text_color: Color = impl Into<Color>;
             font_size: f32 = f32;

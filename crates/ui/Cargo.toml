@@ -74,6 +74,9 @@ features = [
     "WheelEvent",
     "ScrollIntoViewOptions",
     "ScrollLogicalPosition",
+    "Blob",
+    "BlobPropertyBag",
+    "Url",
     "console",
 ]
 

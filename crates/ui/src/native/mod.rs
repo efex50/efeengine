@@ -25,6 +25,7 @@ mod gpuview;
 mod keyed;
 mod keys;
 mod model;
+mod nine;
 pub mod offscreen;
 mod ops;
 mod view;
@@ -607,6 +608,9 @@ impl UiBackend for IcedBackend {
     }
 
     fn sync(&mut self, tree: &UiTree, changes: &[UiChange], _theme: &UiTheme, cx: &mut UiBackendCx) {
+        for h in &cx.removed_images {
+            self.assets.remove_image(*h);
+        }
         for (h, img) in &cx.images {
             self.assets.set_image(*h, img);
         }

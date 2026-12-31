@@ -38,10 +38,12 @@ use crate::backend::{UiBackend, UiBackendCx};
 use crate::bindings::{UiBindings, engine_bind_cx};
 use crate::capture::UiCapture;
 use crate::headless::HeadlessBackend;
+use crate::id::WidgetId;
 use crate::journal::UiChange;
 use crate::node::NodeKind;
 use crate::signal::{UiSignal, filter_signals};
-use crate::theme::Theme;
+use crate::style::Style;
+use crate::theme::{StateStyles, Theme};
 use crate::tree::UiTree;
 #[cfg(not(target_arch = "wasm32"))]
 use efeengine_core::engine::config::GraphicsMode;
@@ -377,15 +379,18 @@ impl Plugin for UiPlugin {
             .order(order::LATE + 10)
             .name("ui_bindings");
 
-        // Sync. Image textures: `seen` remembers the image (by `Arc`) each texture had when it
-        // was last handed to a backend; a texture replaced in `Textures` since then makes
-        // every `Image` node that shows it get a synthesized `UiChange::Kind` plus the new image
-        // in `UiBackendCx::images`, exactly like a node whose image was just set.
+        // Sync. Image textures: `seen` remembers the image (`Some(Arc)`) each texture had when it
+        // was last handed to a backend, or `None` when a node/theme referenced a texture that was
+        // not yet in `Textures` (so late loads appear automatically). A texture replaced or loaded
+        // in `Textures` gives affected `Image` nodes a synthesized `UiChange::Kind`, affected
+        // 9-slice nodes a `UiChange::Style`, and `UiChange::Theme` when the theme references it,
+        // plus the new image in `UiBackendCx::images`. A removed texture is placed in
+        // `UiBackendCx::removed_images` with matching change notifications.
         // Every backend instance gets the whole journal and skips what is not in its window;
         // an instance made this frame (a window's first layer) gets the whole tree instead.
         {
             let backends = backends.clone();
-            let seen: RefCell<HashMap<TextureHandle, Arc<Image>>> = RefCell::new(HashMap::new());
+            let seen: RefCell<HashMap<TextureHandle, Option<Arc<Image>>>> = RefCell::new(HashMap::new());
             engine
                 .add_system(Stage::PostUpdate, move |cx| {
                     let Some(tree) = cx.resources.get_mut::<UiTree>() else { return };
@@ -395,68 +400,116 @@ impl Plugin for UiPlugin {
                     let mut b = backends.borrow_mut();
                     let fresh = b.ensure_slots(&tree, cx.windows);
                     let mut seen = seen.borrow_mut();
-                    // Images of the nodes the given changes created or changed.
-                    let images_of = |changes: &[UiChange]| -> Vec<(TextureHandle, Arc<Image>)> {
-                        let mut images: Vec<(TextureHandle, Arc<Image>)> = Vec::new();
-                        if let Some(textures) = &textures {
-                            for ch in changes {
-                                let (UiChange::Created(id) | UiChange::Kind(id)) = ch else { continue };
-                                if let Some(NodeKind::Image { texture, .. }) = tree.kind(*id)
-                                    && let Some(img) = textures.get(texture.texture())
-                                    && !images.iter().any(|(h, _)| *h == texture.texture())
-                                {
-                                    images.push((texture.texture(), img.clone()));
-                                }
+
+                    let collect_images = |changes: &[UiChange]| -> (Vec<(TextureHandle, Arc<Image>)>, Vec<TextureHandle>) {
+                        let mut refs: Vec<TextureHandle> = Vec::new();
+                        for ch in changes {
+                            match *ch {
+                                UiChange::Created(id) | UiChange::Kind(id) => push_node_images(&tree, id, true, &mut refs),
+                                UiChange::Style(id) | UiChange::Classes(id) => push_node_images(&tree, id, false, &mut refs),
+                                UiChange::Theme => push_theme_images(tree.theme(), &mut refs),
+                                _ => {}
                             }
                         }
-                        images
+                        let mut images: Vec<(TextureHandle, Arc<Image>)> = Vec::new();
+                        let mut missing: Vec<TextureHandle> = Vec::new();
+                        for h in refs {
+                            if let Some(img) = textures.as_ref().and_then(|t| t.get(h)) {
+                                if !images.iter().any(|(t, _)| *t == h) {
+                                    images.push((h, img.clone()));
+                                }
+                            } else if !missing.contains(&h) {
+                                missing.push(h);
+                            }
+                        }
+                        (images, missing)
                     };
-                    let mut images = images_of(&changes);
+
+                    let (mut images, missing) = collect_images(&changes);
+                    let mut removed_images: Vec<TextureHandle> = Vec::new();
+                    for h in &missing {
+                        seen.entry(*h).or_insert(None);
+                    }
                     if let Some(textures) = &textures {
-                        // Replaced (or removed) textures behind existing image nodes.
-                        let stale: Vec<TextureHandle> = seen
+                        let stale: Vec<(TextureHandle, bool)> = seen
                             .iter()
-                            .filter(|(h, old)| textures.get(**h).is_none_or(|now| !Arc::ptr_eq(now, old)))
-                            .map(|(h, _)| *h)
+                            .filter_map(|(h, old)| {
+                                let now = textures.get(*h);
+                                match (old, now) {
+                                    (Some(o), Some(n)) if Arc::ptr_eq(o, n) => None,
+                                    (None, None) => None,
+                                    (Some(_), None) => Some((*h, true)),
+                                    _ => Some((*h, false)),
+                                }
+                            })
                             .collect();
-                        for h in stale {
-                            let _ = seen.remove(&h);
-                            let Some(img) = textures.get(h) else { continue };
+                        for (h, removed) in stale {
+                            let theme_uses = theme_uses_image(tree.theme(), h);
+                            let mut used = theme_uses;
                             for (id, n) in tree.iter() {
                                 if matches!(n.kind(), NodeKind::Image { texture, .. } if texture.texture() == h) {
-                                    if !changes.contains(&UiChange::Kind(id)) && !changes.contains(&UiChange::Created(id)) {
-                                        changes.push(UiChange::Kind(id));
-                                    }
-                                    if !images.iter().any(|(t, _)| *t == h) {
-                                        images.push((h, img.clone()));
+                                    used = true;
+                                    let ch = UiChange::Kind(id);
+                                    if !changes.contains(&ch) && !changes.contains(&UiChange::Created(id)) {
+                                        changes.push(ch);
                                     }
                                 }
+                                if node_style_uses_image(&tree, id, h) {
+                                    used = true;
+                                    let ch = UiChange::Style(id);
+                                    if !changes.contains(&ch) && !changes.contains(&UiChange::Created(id)) {
+                                        changes.push(ch);
+                                    }
+                                }
+                            }
+                            if theme_uses && !changes.contains(&UiChange::Theme) {
+                                changes.push(UiChange::Theme);
+                            }
+                            if removed {
+                                removed_images.push(h);
+                                if used {
+                                    seen.insert(h, None);
+                                } else {
+                                    let _ = seen.remove(&h);
+                                }
+                            } else if let Some(img) = textures.get(h) {
+                                if !images.iter().any(|(t, _)| *t == h) {
+                                    images.push((h, img.clone()));
+                                }
+                                seen.insert(h, Some(img.clone()));
                             }
                         }
                     }
                     // Backends created this frame start from the whole tree.
                     if !fresh.is_empty() {
                         let snapshot = tree.snapshot_changes();
-                        let snap_images = images_of(&snapshot);
+                        let (snap_images, snap_missing) = collect_images(&snapshot);
+                        for h in snap_missing {
+                            seen.entry(h).or_insert(None);
+                        }
                         for (h, img) in &snap_images {
-                            let _ = seen.insert(*h, img.clone());
+                            let _ = seen.insert(*h, Some(img.clone()));
                         }
                         for slot in b.slots.iter_mut().filter(|s| fresh.contains(&s.window)) {
                             slot.bcx.images = snap_images.clone();
+                            slot.bcx.removed_images = removed_images.clone();
                             slot.be.sync(&tree, &snapshot, tree.theme(), &mut slot.bcx);
                             slot.bcx.images.clear();
+                            slot.bcx.removed_images.clear();
                         }
                     }
-                    if changes.is_empty() {
+                    if changes.is_empty() && removed_images.is_empty() {
                         return;
                     }
                     for (h, img) in &images {
-                        let _ = seen.insert(*h, img.clone());
+                        let _ = seen.insert(*h, Some(img.clone()));
                     }
                     for slot in b.slots.iter_mut().filter(|s| !fresh.contains(&s.window)) {
                         slot.bcx.images = images.clone();
+                        slot.bcx.removed_images = removed_images.clone();
                         slot.be.sync(&tree, &changes, tree.theme(), &mut slot.bcx);
                         slot.bcx.images.clear();
+                        slot.bcx.removed_images.clear();
                     }
                 })
                 .order(order::LATE + 20)
@@ -634,4 +687,76 @@ impl efeengine_core::render::GpuPrepare for UiViewPrepare {
         }
         self.host.finish(textures);
     }
+}
+
+fn push_unique(out: &mut Vec<TextureHandle>, h: TextureHandle) {
+    if !out.contains(&h) {
+        out.push(h);
+    }
+}
+
+fn push_style_images(style: &Style, out: &mut Vec<TextureHandle>) {
+    if let Some(ns) = style.nine_slice {
+        push_unique(out, ns.image.texture());
+    }
+}
+
+fn push_state_images(ss: &StateStyles, out: &mut Vec<TextureHandle>) {
+    for s in [&ss.normal, &ss.hovered, &ss.pressed, &ss.focused, &ss.disabled] {
+        push_style_images(s, out);
+    }
+}
+
+fn push_theme_images(theme: &Theme, out: &mut Vec<TextureHandle>) {
+    push_style_images(&theme.base, out);
+    for ss in theme.kinds.values() {
+        push_state_images(ss, out);
+    }
+    for ss in theme.classes.values() {
+        push_state_images(ss, out);
+    }
+}
+
+fn push_node_images(tree: &UiTree, id: WidgetId, include_kind: bool, out: &mut Vec<TextureHandle>) {
+    let Some(node) = tree.get(id) else { return };
+    if include_kind && let NodeKind::Image { texture, .. } = node.kind() {
+        push_unique(out, texture.texture());
+    }
+    push_style_images(node.style(), out);
+    let theme = tree.theme();
+    push_style_images(&theme.base, out);
+    if let Some(ss) = theme.kinds.get(&node.tag()) {
+        push_state_images(ss, out);
+    }
+    for name in tree.class_names(id) {
+        if let Some(ss) = theme.classes.get(name) {
+            push_state_images(ss, out);
+        }
+    }
+}
+
+fn style_uses_image(style: &Style, h: TextureHandle) -> bool {
+    style.nine_slice.is_some_and(|ns| ns.image.texture() == h)
+}
+
+fn state_uses_image(ss: &StateStyles, h: TextureHandle) -> bool {
+    [&ss.normal, &ss.hovered, &ss.pressed, &ss.focused, &ss.disabled].into_iter().any(|s| style_uses_image(s, h))
+}
+
+fn theme_uses_image(theme: &Theme, h: TextureHandle) -> bool {
+    style_uses_image(&theme.base, h)
+        || theme.kinds.values().any(|ss| state_uses_image(ss, h))
+        || theme.classes.values().any(|ss| state_uses_image(ss, h))
+}
+
+fn node_style_uses_image(tree: &UiTree, id: WidgetId, h: TextureHandle) -> bool {
+    let Some(node) = tree.get(id) else { return false };
+    if style_uses_image(node.style(), h) {
+        return true;
+    }
+    let theme = tree.theme();
+    if style_uses_image(&theme.base, h) || theme.kinds.get(&node.tag()).is_some_and(|ss| state_uses_image(ss, h)) {
+        return true;
+    }
+    tree.class_names(id).into_iter().any(|name| theme.classes.get(name).is_some_and(|ss| state_uses_image(ss, h)))
 }

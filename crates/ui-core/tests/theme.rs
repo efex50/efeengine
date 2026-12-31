@@ -170,3 +170,29 @@ fn dark_theme_modern_palette_and_splitter_classes() {
     let wire_panel = theme.resolve(KindTag::Container, ["wire-panel"], &Style::default(), WidgetState::default());
     assert_eq!(wire_panel.padding, Some(Edges::all(1.0)));
 }
+
+#[test]
+fn nine_slice_merges_across_class_inline_and_states() {
+    let mut theme = Theme::empty();
+    let base_ns = NineSliceStyle::new(ImageId(1), [2.0; 4]);
+    let hover_ns = NineSliceStyle::new(ImageId(2), [3.0; 4]).repeat(true).pixelated(true);
+    let inline_ns = NineSliceStyle::new(ImageId(3), [4.0; 4]).center(false);
+    theme.set_class(
+        "card",
+        StateStyles { normal: Style::new().nine_slice(base_ns), hovered: Style::new().nine_slice(hover_ns), ..Default::default() },
+    );
+
+    let normal = theme.resolve(KindTag::Container, ["card"], &Style::default(), WidgetState::default());
+    assert_eq!(normal.nine_slice, Some(base_ns));
+
+    let inline = theme.resolve(KindTag::Container, ["card"], &Style::new().nine_slice(inline_ns), WidgetState::default());
+    assert_eq!(inline.nine_slice, Some(inline_ns));
+
+    let hovered = theme.resolve(
+        KindTag::Container,
+        ["card"],
+        &Style::new().nine_slice(inline_ns),
+        WidgetState { hovered: true, ..Default::default() },
+    );
+    assert_eq!(hovered.nine_slice, Some(hover_ns));
+}
