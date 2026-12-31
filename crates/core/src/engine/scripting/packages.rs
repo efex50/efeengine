@@ -26,6 +26,10 @@
 //! that order. Hot reload of source items is `Scripting::check_sources`.
 
 mod assets;
+mod capabilities;
+mod consent;
+#[cfg(test)]
+mod consent_tests;
 mod fingerprint;
 mod folder;
 #[cfg(test)]
@@ -35,6 +39,11 @@ mod sources;
 #[cfg(all(test, feature = "efa", not(target_family = "wasm")))]
 mod systems_pack_tests;
 
+pub use capabilities::{CapabilityInfo, NATIVE_PERMISSION, RiskLevel, capability_catalog, capability_info};
+pub use consent::{
+    ApprovalPolicy, ApprovedDependency, BoundConsent, ConsentDecision, ConsentError, MAX_CONSENT_BYTES, NativeMode, approve_mod,
+    load_approved_mod,
+};
 pub use preset::{ModOverride, Preset, PresetPolicy};
 pub(crate) use sources::Origin;
 
@@ -84,6 +93,14 @@ pub trait ModPolicy {
     /// over sub-namespaces (so granting `engine.time` does not grant a future `engine.time.wall_clock`).
     fn exact_namespaces(&self) -> bool {
         false
+    }
+
+    /// Optional content-bound approval record for a package.
+    ///
+    /// Returns `None` by default so script-only policies and presets (including
+    /// [`PresetPolicy::trusted`]) never authorize native code execution.
+    fn approval(&mut self, _request: &ModRequest<'_>) -> Option<BoundConsent> {
+        None
     }
 }
 
@@ -197,13 +214,15 @@ struct Negotiated {
     allowed: Vec<String>,
 }
 
-/// Refuses format 3 (native mod) packages until the native loader (D0/D4) is implemented.
+/// Final gate refusing format 3 (native mod) packages until the native loader (D4) is built.
+///
+/// Called only after consent validation and policy negotiation so unapproved or changed native
+/// packages fail with a distinct consent error instead of this message.
 pub(super) fn refuse_format3(manifest: &Manifest, has_native_payload: bool) -> Result<(), ModError> {
-    if manifest.format_version() == 3 || manifest.native.is_some() || manifest.permissions.native || has_native_payload {
+    if consent::is_native_package(manifest, has_native_payload) {
         return Err(ModError::Denied {
             id: manifest.id.clone(),
-            reason: "format_version 3 (native mod) packages cannot be loaded yet; the native loader and consent flow are not implemented"
-                .to_string(),
+            reason: "format_version 3 (native mod) cannot be loaded: this build has no native loader".to_string(),
         });
     }
     Ok(())
@@ -280,12 +299,14 @@ impl Scripting {
     /// the one place a grant comes from.
     fn negotiate(
         &mut self,
-        manifest: &Manifest,
-        module: &efevm::Module,
+        pkg: &Package,
+        package_hash_hex: &str,
         components: &[ModComponent],
         user_provided: bool,
+        override_consent: Option<&BoundConsent>,
+        check_loaded_deps: bool,
     ) -> Result<Negotiated, ModError> {
-        let (res, warnings) = self.negotiate_raw(manifest, module, components, user_provided);
+        let (res, warnings) = self.negotiate_raw(pkg, package_hash_hex, components, user_provided, override_consent, check_loaded_deps);
         for w in warnings {
             self.log(LogLevel::Warn, w);
         }
@@ -294,22 +315,58 @@ impl Scripting {
 
     /// Like [`negotiate`](Self::negotiate), but returns policy warnings instead of logging them
     /// so a skipped dependent rebuild does not re-emit identical warnings.
+    ///
+    /// Checks content-bound consent first for native packages (or when an approval record is
+    /// present) so no preset or policy closure can authorize native execution without explicit
+    /// approval.
+    #[allow(clippy::too_many_arguments)]
     fn negotiate_raw(
         &mut self,
-        manifest: &Manifest,
-        module: &efevm::Module,
+        pkg: &Package,
+        package_hash_hex: &str,
         components: &[ModComponent],
         user_provided: bool,
+        override_consent: Option<&BoundConsent>,
+        check_loaded_deps: bool,
     ) -> (Result<Negotiated, ModError>, Vec<String>) {
+        let manifest = &pkg.manifest;
+        let module = &pkg.module;
         let imports = imports_of(module);
         let events: Vec<String> =
             module.data().event_namespaces().into_iter().filter(|ns| *ns != manifest.id).map(str::to_string).collect();
         let req = ModRequest { manifest, imports: &imports, events: &events, components };
-        let exact = self.policy.exact_namespaces();
-        let res = self.policy.grant(&req);
-        let warnings = self.policy.drain_warnings();
+        let is_native = consent::is_native_package(manifest, pkg.native.is_some());
+        let approval = match override_consent {
+            Some(c) => Some(c.clone()),
+            None => self.policy.approval(&req),
+        };
+        if is_native && approval.is_none() {
+            return (Err(consent::native_not_approved(&manifest.id)), Vec::new());
+        }
+        if let Some(ref approved) = approval {
+            let hash_res = consent::parse_blake3_hex(package_hash_hex, "package_hash");
+            let loaded = check_loaded_deps.then(|| self.loaded_dep_identities());
+            let valid = hash_res.and_then(|pkg_hash| {
+                consent::validate_consent_for_package(pkg, pkg_hash, components, self.registry.game(), loaded.as_deref(), approved)
+            });
+            if let Err(e) = valid {
+                return (Err(ModError::Denied { id: manifest.id.clone(), reason: format!("approval invalid: {e}") }), Vec::new());
+            }
+        }
+        let (exact, res, warnings) = match (override_consent, &approval) {
+            (Some(_), Some(approved)) => (true, Ok(approved.grant.clone()), Vec::new()),
+            _ => {
+                let exact = self.policy.exact_namespaces();
+                let res = self.policy.grant(&req);
+                let warnings = self.policy.drain_warnings();
+                (exact, res, warnings)
+            }
+        };
         let negotiate_res = (|| {
             let mut grant = res.map_err(|reason| ModError::Denied { id: manifest.id.clone(), reason })?;
+            if let Some(ref approved) = approval {
+                grant = consent::intersect_grants(grant, &approved.grant);
+            }
             grant.jit &= !user_provided;
             grant.namespaces = if exact {
                 grant.namespaces.into_iter().filter(|g| manifest.permissions.namespaces.contains(g)).collect()
@@ -369,16 +426,17 @@ impl Scripting {
     /// that is a replacement), components, the policy and grant, and the asset handlers'
     /// `check`. Nothing is loaded. Dependencies and linking are not checked here.
     pub fn check_package(&mut self, bytes: &[u8]) -> Result<Manifest, ModError> {
-        let Package { manifest, module, assets, native, .. } = self.cache.read_package(bytes)?;
-        refuse_format3(&manifest, native.is_some())?;
-        self.check_game(&manifest)?;
-        if self.loaded_mod_idx(&manifest.id).is_none() {
-            self.check_id_clash(&manifest.id)?;
+        let pkg = self.cache.read_package(bytes)?;
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        self.check_game(&pkg.manifest)?;
+        if self.loaded_mod_idx(&pkg.manifest.id).is_none() {
+            self.check_id_clash(&pkg.manifest.id)?;
         }
-        let components = parse_components(&manifest.id, manifest.meta.as_ref())?;
-        self.negotiate(&manifest, &module, &components, false)?;
-        self.route_assets(&manifest, &assets)?;
-        Ok(manifest)
+        let components = parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
+        self.negotiate(&pkg, &hash, &components, false, None, false)?;
+        self.route_assets(&pkg.manifest, &pkg.assets)?;
+        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
+        Ok(pkg.manifest)
     }
 
     pub(crate) fn add_mod_source(&mut self, s: impl ModSource + 'static) {
@@ -404,7 +462,6 @@ impl Scripting {
     /// Read the `.efmod` bytes (through the cache) and hash them.
     pub(crate) fn read_built(&mut self, label: &str, bytes: &[u8]) -> Result<Built, ModError> {
         let pkg = self.cache.read_package(bytes)?;
-        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
         Ok(Built { pkg, label: label.to_string(), hash: blake3::hash(bytes).to_hex().to_string(), user_provided: false })
     }
 
@@ -417,9 +474,10 @@ impl Scripting {
         routes: &[(String, usize)],
         ignored: Vec<String>,
         roots: Option<Vec<u8>>,
+        native: Option<efemod::native::NativePackage>,
     ) -> Package {
         let handled = routes.iter().filter_map(|(p, _)| assets.get(p).map(|b| (p.clone(), b.clone()))).collect();
-        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots, ignored, native: None }
+        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots, ignored, native }
     }
 
     /// Steps 2 to 5 of the load sequence for a package that was read (or built from a folder).
@@ -432,19 +490,32 @@ impl Scripting {
         world: &mut World,
         types: &mut TypeRegistry,
     ) -> Result<ModuleId, ModError> {
+        self.load_package_item_with_consent(b, None, res, world, types)
+    }
+
+    /// Like [`load_package_item`](Self::load_package_item), supplying an explicit host
+    /// [`BoundConsent`] (used by [`load_approved_mod`]).
+    pub(super) fn load_package_item_with_consent(
+        &mut self,
+        b: Built,
+        override_consent: Option<&BoundConsent>,
+        res: &mut Resources,
+        world: &mut World,
+        types: &mut TypeRegistry,
+    ) -> Result<ModuleId, ModError> {
         let Built { pkg, label, hash, user_provided } = b;
-        let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
-        refuse_format3(&manifest, native.is_some())?;
         #[cfg(feature = "buke")]
-        let buke_meta = self.decode_and_validate_meta(&manifest.id, &module, &module_bytes, roots.as_deref())?;
-        self.check_already(&manifest.id, &hash)?;
-        self.check_game(&manifest)?;
-        self.check_id_clash(&manifest.id)?;
-        self.check_deps(&manifest)?;
-        let components = parse_components(&manifest.id, manifest.meta.as_ref())?;
-        let Negotiated { grant, allowed } = self.negotiate(&manifest, &module, &components, user_provided)?;
-        let routes = self.route_assets(&manifest, &assets)?;
-        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
+        let buke_meta = self.decode_and_validate_meta(&pkg.manifest.id, &pkg.module, &pkg.module_bytes, pkg.roots.as_deref())?;
+        self.check_already(&pkg.manifest.id, &hash)?;
+        self.check_game(&pkg.manifest)?;
+        self.check_id_clash(&pkg.manifest.id)?;
+        self.check_deps(&pkg.manifest)?;
+        let components = parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
+        let Negotiated { grant, allowed } = self.negotiate(&pkg, &hash, &components, user_provided, override_consent, true)?;
+        let routes = self.route_assets(&pkg.manifest, &pkg.assets)?;
+        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
+        let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
+        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots, native);
         // Components first: the mod's `init` (run by the engine after this) may use them.
         self.register_components(&manifest.id, &components, world, types)?;
         let opts = ModOptions {
@@ -498,36 +569,34 @@ impl Scripting {
         only_if_behavior_changed: bool,
     ) -> Result<bool, ModError> {
         let Built { pkg, label, hash, user_provided } = b;
-        let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
-        refuse_format3(&manifest, native.is_some())?;
         // A replacement in place keeps what the loaded one was: a folder rebuild or a watched
         // path does not say.
         let user_provided = user_provided || self.modules[idx].package.as_ref().is_some_and(|p| p.user_provided);
         let new_fp = only_if_behavior_changed
-            .then(|| fingerprint::behavioral_fingerprint(&manifest, &module_bytes, roots.as_deref(), user_provided));
+            .then(|| fingerprint::behavioral_fingerprint(&pkg.manifest, &pkg.module_bytes, pkg.roots.as_deref(), user_provided));
         let name = self.modules[idx].name.clone();
         #[cfg(feature = "buke")]
-        let buke_meta = self.decode_and_validate_meta(&name, &module, &module_bytes, roots.as_deref())?;
+        let buke_meta = self.decode_and_validate_meta(&name, &pkg.module, &pkg.module_bytes, pkg.roots.as_deref())?;
 
-        if manifest.id != name {
-            return Err(PackageError::Manifest(format!("id: the package is now `{}`, it was loaded as `{name}`", manifest.id)).into());
+        if pkg.manifest.id != name {
+            return Err(PackageError::Manifest(format!("id: the package is now `{}`, it was loaded as `{name}`", pkg.manifest.id)).into());
         }
-        self.check_game(&manifest)?;
-        self.check_deps(&manifest)?;
+        self.check_game(&pkg.manifest)?;
+        self.check_deps(&pkg.manifest)?;
         // Loaded dependents (including manifest-only ones) must accept the new version.
         for d in self.direct_dependents(idx) {
             let Some(p) = self.modules[d].package.as_ref() else { continue };
             if let Some(dep) = p.manifest.dependencies.iter().find(|x| x.id == name)
-                && !dep.req.matches(&manifest.version)
+                && !dep.req.matches(&pkg.manifest.version)
             {
                 return Err(ModError::Resolve(ResolveProblem::Version {
                     dep: name,
                     req: dep.req.to_string(),
-                    found: manifest.version.to_string(),
+                    found: pkg.manifest.version.to_string(),
                 }));
             }
         }
-        let components = parse_components(&manifest.id, manifest.meta.as_ref())?;
+        let components = parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
         if !same_declarations(&components, &self.declared_components(&name)) {
             return Err(ModError::Component {
                 id: name,
@@ -535,8 +604,8 @@ impl Scripting {
                 reason: "the declared components changed; a hot reload in place cannot migrate them (use Engine::reload_mod, or the engine's reload_mods)".to_string(),
             });
         }
-        let system_plan = super::system_plan::SystemPlan::build(&module, &manifest.systems)?;
-        let (neg_res, warnings) = self.negotiate_raw(&manifest, &module, &components, user_provided);
+        let system_plan = super::system_plan::SystemPlan::build(&pkg.module, &pkg.manifest.systems)?;
+        let (neg_res, warnings) = self.negotiate_raw(&pkg, &hash, &components, user_provided, None, true);
         let Negotiated { grant, allowed } = match neg_res {
             Ok(n) => n,
             Err(e) => {
@@ -558,8 +627,10 @@ impl Scripting {
         for w in warnings {
             self.log(LogLevel::Warn, w);
         }
-        let routes = self.route_assets(&manifest, &assets)?;
-        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots);
+        let routes = self.route_assets(&pkg.manifest, &pkg.assets)?;
+        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
+        let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
+        let retained = Self::retain(&manifest, &module, module_bytes, &assets, &routes, ignored, roots, native);
         let doc = manifest.namespace_doc();
         let version = manifest.api_version;
         let slot = &mut self.modules[idx];

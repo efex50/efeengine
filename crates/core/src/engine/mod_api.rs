@@ -262,6 +262,11 @@ impl Engine {
             LoadInput::Package { label, bytes } => {
                 let b = scripting.read_built(label, bytes)?;
                 let (manifest, hash) = (b.pkg.manifest.clone(), b.hash.clone());
+                if let Some(idx) = scripting.loaded_mod_idx(&manifest.id)
+                    && scripting.modules[idx].package.as_ref().is_some_and(|p| p.hash != hash)
+                {
+                    scripting.preflight_consent_and_native(&b, None, false)?;
+                }
                 scripting.reload_one(&manifest, &hash, label, Box::new(move |_| Ok((b, None))), resources, types, world)
             }
             #[cfg(feature = "efa")]

@@ -8,6 +8,8 @@
 //! - [`Package`]: [`Package::read`] checks bytes in the order of section 7 and gives the
 //!   manifest, the decoded module, the assets and the optional `module.roots` bytes and the ignored entries; [`Package::write`]
 //!   writes the canonical archive; [`Package::index`] is the mod's own API index.
+//! - [`inspect_mod`]: pure, bounded inspection producing [`ModInspection`] (requests, provides,
+//!   systems, components, per-platform native libraries/exports, content hash, and warnings).
 //! - [`Manifest`] (`manifest.json`, section 3) with [`Permissions`], [`SystemDecl`] and
 //!   [`check_module`], the manifest-against-module rules.
 //! - [`Role`], [`Side`], [`SystemKind`], [`SystemDecl`] and [`validate_systems`] (shared
@@ -62,6 +64,7 @@
 pub mod components;
 pub mod container;
 pub mod error;
+pub mod inspection;
 pub mod limits;
 pub mod manifest;
 pub mod native;
@@ -72,6 +75,10 @@ pub mod version;
 
 pub use components::api_fragment;
 pub use error::PackageError;
+pub use inspection::{
+    ImportRequest, InspectionWarning, ModInspection, NATIVE_WARNING, NativeExportSummary, NativeInspection, NativePlatformInspection,
+    ProvideSummary, WarningKind, inspect_mod, inspect_package,
+};
 pub use limits::ReadLimits;
 pub use manifest::{MAX_META_BYTES, MAX_META_DEPTH, Manifest, Permissions, ShaderPermission, ShaderPermissions};
 pub use native::{
