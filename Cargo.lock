@@ -1916,7 +1916,9 @@ dependencies = [
 name = "efemod"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "crc32fast",
+ "efe-native-abi",
  "efemod",
  "efevm",
  "lzma-rust2",

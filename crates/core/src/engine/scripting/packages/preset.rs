@@ -514,6 +514,12 @@ impl ModPolicy for PresetPolicy {
             return Err(err);
         }
 
+        if request.manifest.permissions.native || request.manifest.native.is_some() || request.manifest.format_version() == 3 {
+            let err = format!("{preset_label} refused permission: native (no preset grants native code execution)");
+            self.record_warning(format!("mod `{mod_id}`: {err}"));
+            return Err(err);
+        }
+
         let mut game = self.game.clone();
         let mut rules = Vec::new();
         if ov.and_then(|o| o.preset).is_none() {

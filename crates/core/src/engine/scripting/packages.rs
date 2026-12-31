@@ -28,6 +28,8 @@
 mod assets;
 mod fingerprint;
 mod folder;
+#[cfg(test)]
+mod native_refuse_tests;
 mod preset;
 mod sources;
 #[cfg(all(test, feature = "efa", not(target_family = "wasm")))]
@@ -195,6 +197,18 @@ struct Negotiated {
     allowed: Vec<String>,
 }
 
+/// Refuses format 3 (native mod) packages until the native loader (D0/D4) is implemented.
+pub(super) fn refuse_format3(manifest: &Manifest, has_native_payload: bool) -> Result<(), ModError> {
+    if manifest.format_version() == 3 || manifest.native.is_some() || manifest.permissions.native || has_native_payload {
+        return Err(ModError::Denied {
+            id: manifest.id.clone(),
+            reason: "format_version 3 (native mod) packages cannot be loaded yet; the native loader and consent flow are not implemented"
+                .to_string(),
+        });
+    }
+    Ok(())
+}
+
 impl Scripting {
     /// Install the game's policy for packages (default: [`DefaultPolicy`]).
     pub fn set_mod_policy(&mut self, policy: impl ModPolicy + 'static) {
@@ -355,7 +369,8 @@ impl Scripting {
     /// that is a replacement), components, the policy and grant, and the asset handlers'
     /// `check`. Nothing is loaded. Dependencies and linking are not checked here.
     pub fn check_package(&mut self, bytes: &[u8]) -> Result<Manifest, ModError> {
-        let Package { manifest, module, assets, .. } = self.cache.read_package(bytes)?;
+        let Package { manifest, module, assets, native, .. } = self.cache.read_package(bytes)?;
+        refuse_format3(&manifest, native.is_some())?;
         self.check_game(&manifest)?;
         if self.loaded_mod_idx(&manifest.id).is_none() {
             self.check_id_clash(&manifest.id)?;
@@ -389,6 +404,7 @@ impl Scripting {
     /// Read the `.efmod` bytes (through the cache) and hash them.
     pub(crate) fn read_built(&mut self, label: &str, bytes: &[u8]) -> Result<Built, ModError> {
         let pkg = self.cache.read_package(bytes)?;
+        refuse_format3(&pkg.manifest, pkg.native.is_some())?;
         Ok(Built { pkg, label: label.to_string(), hash: blake3::hash(bytes).to_hex().to_string(), user_provided: false })
     }
 
@@ -403,7 +419,7 @@ impl Scripting {
         roots: Option<Vec<u8>>,
     ) -> Package {
         let handled = routes.iter().filter_map(|(p, _)| assets.get(p).map(|b| (p.clone(), b.clone()))).collect();
-        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots, ignored }
+        Package { manifest: manifest.clone(), module: module.clone(), module_bytes, assets: handled, roots, ignored, native: None }
     }
 
     /// Steps 2 to 5 of the load sequence for a package that was read (or built from a folder).
@@ -417,7 +433,8 @@ impl Scripting {
         types: &mut TypeRegistry,
     ) -> Result<ModuleId, ModError> {
         let Built { pkg, label, hash, user_provided } = b;
-        let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
+        let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
+        refuse_format3(&manifest, native.is_some())?;
         #[cfg(feature = "buke")]
         let buke_meta = self.decode_and_validate_meta(&manifest.id, &module, &module_bytes, roots.as_deref())?;
         self.check_already(&manifest.id, &hash)?;
@@ -481,7 +498,8 @@ impl Scripting {
         only_if_behavior_changed: bool,
     ) -> Result<bool, ModError> {
         let Built { pkg, label, hash, user_provided } = b;
-        let Package { manifest, module, module_bytes, assets, ignored, roots } = pkg;
+        let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
+        refuse_format3(&manifest, native.is_some())?;
         // A replacement in place keeps what the loaded one was: a folder rebuild or a watched
         // path does not say.
         let user_provided = user_provided || self.modules[idx].package.as_ref().is_some_and(|p| p.user_provided);

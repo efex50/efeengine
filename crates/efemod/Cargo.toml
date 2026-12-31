@@ -17,6 +17,10 @@ efevm = { path = "../efevm" }
 # Reader only: no AES, bzip2, PPMd, compressor or utility API.
 sevenz-rust2 = { version = "0.25", default-features = false }
 crc32fast = "1.5.5"
+# Stable ABI v1 constants and declarative symbol-table schema (no_std, zero deps, safe).
+efe-native-abi = { path = "../efe-native-abi" }
+# Same version already used by core, efa, efescript, efevm-jit, and multiplayer.
+blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
 # Same crate sevenz-rust2 decodes with; named directly only for the writer's LZMA2 encoder.
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std"], optional = true }
 

@@ -6,9 +6,15 @@ use crate::container;
 use crate::error::PackageError;
 use crate::limits::ReadLimits;
 use crate::manifest::Manifest;
+use crate::native::{NATIVE_DESCRIPTOR_ENTRY, NATIVE_ENTRY_PREFIX, NativePackage, check_native_against_module, validate_native_descriptor};
 use crate::systems::validate_systems;
 
 const ASSETS: &str = "assets/";
+
+/// Borrowed format 3 native payload passed to [`Package::write_with_native`]:
+/// `(descriptor_bytes, embedded_libraries_by_archive_path)`.
+#[cfg(feature = "write")]
+pub type NativePayload<'a> = (&'a [u8], &'a BTreeMap<String, Vec<u8>>);
 
 /// A read package: the manifest, the module (decoded and verified) and the assets.
 #[derive(Debug, Clone)]
@@ -22,8 +28,12 @@ pub struct Package {
     /// The optional `module.roots` entry: opaque bytes (Buke `RootMaps::encode`); efemod does not
     /// interpret them. `None` for packages without it.
     pub roots: Option<Vec<u8>>,
-    /// Entries that are neither the manifest, the module, the roots nor an asset.
+    /// Entries that are neither the manifest, the module, the roots, native entries (format 3),
+    /// nor an asset.
     pub ignored: Vec<String>,
+    /// Validated native payload (`native/descriptor.json` and embedded libraries) for format 3
+    /// packages; `None` for format 1 and 2 packages.
+    pub native: Option<NativePackage>,
 }
 
 /// Whether `ns` is the exact `engine.shader` control namespace, which needs no manifest
@@ -81,19 +91,28 @@ impl Package {
         let mut manifest_data: Option<Vec<u8>> = None;
         let mut module_data: Option<Vec<u8>> = None;
         let mut roots: Option<Vec<u8>> = None;
+        let mut descriptor_data: Option<Vec<u8>> = None;
+        let mut raw_native: Vec<(usize, String, Vec<u8>)> = Vec::new();
         let mut assets = BTreeMap::new();
-        let mut ignored = Vec::new();
-        for e in entries {
+        let mut ignored: Vec<(usize, String)> = Vec::new();
+        for (idx, e) in entries.into_iter().enumerate() {
             match e.name.as_str() {
                 "manifest.json" => manifest_data = Some(e.data),
                 "module.efvm" => module_data = Some(e.data),
                 "module.roots" => roots = Some(e.data),
-                n => match n.strip_prefix(ASSETS).filter(|path| !path.is_empty()) {
-                    Some(path) => {
+                NATIVE_DESCRIPTOR_ENTRY => {
+                    descriptor_data = Some(e.data);
+                    raw_native.push((idx, e.name, Vec::new()));
+                }
+                n => {
+                    if let Some(path) = n.strip_prefix(ASSETS).filter(|path| !path.is_empty()) {
                         assets.insert(path.to_string(), e.data);
+                    } else if n.starts_with(NATIVE_ENTRY_PREFIX) && n != NATIVE_ENTRY_PREFIX {
+                        raw_native.push((idx, e.name, e.data));
+                    } else {
+                        ignored.push((idx, e.name));
                     }
-                    None => ignored.push(e.name),
-                },
+                }
             }
         }
         let manifest_data = manifest_data.ok_or(PackageError::Missing("manifest.json"))?;
@@ -102,7 +121,27 @@ impl Package {
         let manifest = Manifest::from_json(text)?;
         let module = efevm::Module::decode(&module_bytes).map_err(PackageError::Module)?;
         check_module(&manifest, &module)?;
-        Ok(Package { manifest, module, module_bytes, assets, roots, ignored })
+        let (native, ignored) = if let Some(native_manifest) = &manifest.native {
+            let descriptor_bytes = descriptor_data.ok_or(PackageError::Missing(NATIVE_DESCRIPTOR_ENTRY))?;
+            let mut embedded = BTreeMap::new();
+            for (_, name, data) in raw_native {
+                if name != NATIVE_DESCRIPTOR_ENTRY {
+                    embedded.insert(name, data);
+                }
+            }
+            let descriptor =
+                validate_native_descriptor(&manifest.id, &manifest.version.to_string(), native_manifest, &descriptor_bytes, &embedded)?;
+            check_native_against_module(&descriptor, &module)?;
+            (Some(NativePackage { descriptor, descriptor_bytes, embedded }), ignored.into_iter().map(|(_, n)| n).collect())
+        } else {
+            let mut all_ignored = ignored;
+            for (idx, name, _) in raw_native {
+                all_ignored.push((idx, name));
+            }
+            all_ignored.sort_by_key(|(idx, _)| *idx);
+            (None, all_ignored.into_iter().map(|(_, n)| n).collect())
+        };
+        Ok(Package { manifest, module, module_bytes, assets, roots, ignored, native })
     }
 
     /// Writes the canonical archive. Validates the manifest and the asset names; the caller
@@ -110,7 +149,7 @@ impl Package {
     /// feature.
     #[cfg(feature = "write")]
     pub fn write(manifest: &Manifest, module_bytes: &[u8], assets: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackageError> {
-        Self::write_with_roots(manifest, module_bytes, None, assets)
+        Self::write_with_native(manifest, module_bytes, None, assets, None)
     }
 
     /// Like [`Package::write`], plus the optional `module.roots` entry (opaque bytes).
@@ -121,14 +160,48 @@ impl Package {
         roots: Option<&[u8]>,
         assets: &BTreeMap<String, Vec<u8>>,
     ) -> Result<Vec<u8>, PackageError> {
+        Self::write_with_native(manifest, module_bytes, roots, assets, None)
+    }
+
+    /// Like [`Package::write_with_roots`], plus the optional format 3 native payload
+    /// (`(descriptor_bytes, embedded_libraries)`).
+    #[cfg(feature = "write")]
+    pub fn write_with_native(
+        manifest: &Manifest,
+        module_bytes: &[u8],
+        roots: Option<&[u8]>,
+        assets: &BTreeMap<String, Vec<u8>>,
+        native: Option<NativePayload<'_>>,
+    ) -> Result<Vec<u8>, PackageError> {
         manifest.validate()?;
         let limits = ReadLimits::default();
-        let json = manifest.to_json();
-        let mut names: Vec<(String, &Vec<u8>)> = Vec::new();
         let mut lower = HashSet::new();
         lower.insert("manifest.json".to_string());
         lower.insert("module.efvm".to_string());
         lower.insert("module.roots".to_string());
+        let mut native_list: Vec<(&str, &[u8])> = Vec::new();
+        match (&manifest.native, native) {
+            (Some(native_manifest), Some((desc_bytes, embedded))) => {
+                validate_native_descriptor(&manifest.id, &manifest.version.to_string(), native_manifest, desc_bytes, embedded)?;
+                lower.insert(NATIVE_DESCRIPTOR_ENTRY.to_string());
+                native_list.push((NATIVE_DESCRIPTOR_ENTRY, desc_bytes));
+                for (path, data) in embedded {
+                    let bad = |reason: String| PackageError::BadEntryName { name: path.clone(), reason };
+                    container::validate_entry_name(path, &limits).map_err(bad)?;
+                    if !lower.insert(path.to_ascii_lowercase()) {
+                        return Err(bad("duplicate name ignoring case".into()));
+                    }
+                    native_list.push((path.as_str(), data.as_slice()));
+                }
+            }
+            (Some(_), None) => return Err(PackageError::Missing(NATIVE_DESCRIPTOR_ENTRY)),
+            (None, Some(_)) => {
+                return Err(PackageError::Manifest("native payload supplied without manifest.native (format_version 3)".into()));
+            }
+            (None, None) => {}
+        }
+        let json = manifest.to_json();
+        let mut names: Vec<(String, &Vec<u8>)> = Vec::new();
         // BTreeMap iterates in byte order of the asset path, which is the order of the full
         // names since the prefix is shared.
         for (path, data) in assets {
@@ -150,6 +223,7 @@ impl Package {
         if let Some(r) = roots {
             list.push(("module.roots", r));
         }
+        list.extend(native_list);
         for (n, d) in &names {
             list.push((n.as_str(), d.as_slice()));
         }

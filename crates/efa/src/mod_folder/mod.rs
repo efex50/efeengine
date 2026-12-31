@@ -3,9 +3,11 @@
 //! [`FileSource`] and checks the result. Nothing here touches the file system except the
 //! native-only helpers [`list_assets`] and `collect_files`.
 
+pub mod native;
 pub mod systems;
 mod toml_parse;
 
+pub use native::{generate_stub, BuiltNative, NativeLibraryToml, NativeToml};
 pub use toml_parse::{read_mod_toml, BuildToml, ModToml, ProvideEventToml, ProvideToml};
 
 use std::cell::Cell;
@@ -22,20 +24,25 @@ use crate::asm::{assemble_program, AsmOptions, FileSource};
 
 /// A `[build]` path: relative, no `..`, no root or prefix. Returns its segments.
 pub fn inside(path: &str, what: &str) -> Result<Vec<String>, String> {
+    inside_label(path, "build", what)
+}
+
+/// Checks that a relative path under `[section] what` stays inside the mod folder.
+pub(crate) fn inside_label(path: &str, section: &str, what: &str) -> Result<Vec<String>, String> {
     let mut segs = Vec::new();
     for c in Path::new(path).components() {
         match c {
             Component::Normal(s) => {
-                segs.push(s.to_str().ok_or_else(|| format!("[build] {what}: `{path}` is not valid UTF-8"))?.to_string());
+                segs.push(s.to_str().ok_or_else(|| format!("[{section}] {what}: `{path}` is not valid UTF-8"))?.to_string());
             }
             Component::CurDir => {}
             Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
-                return Err(format!("[build] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)"));
+                return Err(format!("[{section}] {what}: `{path}` must stay inside the mod folder (no absolute path, no `..`)"));
             }
         }
     }
     if segs.is_empty() {
-        return Err(format!("[build] {what}: `{path}` is empty"));
+        return Err(format!("[{section}] {what}: `{path}` is empty"));
     }
     Ok(segs)
 }
@@ -64,10 +71,13 @@ impl Default for BuildLimits {
 pub struct PreparedMod {
     pub manifest: Manifest,
     pub build: BuildToml,
-    /// The entry path inside the folder, `/`-separated.
+    /// The entry path inside the folder, `/`-separated (empty when a native provider has no
+    /// fallback or script entry and will receive a generated EFVM stub).
     pub entry: String,
     pub provides: Vec<ProvideToml>,
     pub events: Vec<ProvideEventToml>,
+    /// Native configuration from `[native]` in `mod.toml` (format version 3).
+    pub native: Option<NativeToml>,
 }
 
 /// A built mod folder: everything a package holds.
@@ -79,6 +89,8 @@ pub struct BuiltMod {
     /// The encoded `BKRM` v2 runtime metadata envelope (with the blake3 module digest) of a
     /// Buke entry (the package's `module.roots`); `None` for `.efa` and `.wasm`.
     pub roots: Option<Vec<u8>>,
+    /// Validated native payload (`native/descriptor.json` and embedded libraries) for format 3.
+    pub native: Option<BuiltNative>,
 }
 
 /// Wraps a source and fails a read once `max_files` or `max_total_bytes` would be exceeded.
@@ -159,13 +171,32 @@ pub fn prepare_mod(src: &dyn FileSource, limits: &BuildLimits) -> Result<Prepare
         return Err(format!("mod.toml: larger than {} bytes", limits.max_total_bytes));
     }
     let mt = read_mod_toml(&text)?;
-    mt.manifest.validate().map_err(|e| format!("mod.toml: {e}"))?;
-    let entry = if let Some(w) = &mt.build.wasm { inside(w, "wasm")? } else { inside(&mt.build.entry, "entry")? }.join("/");
+    // Before `build_mod` resolves `[native]` into `manifest.native`, `permissions.native` is
+    // checked against `mt.native` instead of `manifest.native` (which is still `None`).
+    let mut check_manifest = mt.manifest.clone();
+    if mt.native.is_some() {
+        check_manifest.permissions.native = false;
+    }
+    check_manifest.validate().map_err(|e| format!("mod.toml: {e}"))?;
+    let entry = if let Some(n) = &mt.native {
+        native::validate_paths(n)?;
+        if let Some(fb) = &n.fallback {
+            inside_label(fb, "native", "fallback")?.join("/")
+        } else if mt.build.has_explicit_entry {
+            if let Some(w) = &mt.build.wasm { inside(w, "wasm")? } else { inside(&mt.build.entry, "entry")? }.join("/")
+        } else {
+            String::new()
+        }
+    } else if let Some(w) = &mt.build.wasm {
+        inside(w, "wasm")?.join("/")
+    } else {
+        inside(&mt.build.entry, "entry")?.join("/")
+    };
     inside(&mt.build.assets, "assets")?;
     for a in &mt.build.api {
         inside(a, "api")?;
     }
-    Ok(PreparedMod { manifest: mt.manifest, build: mt.build, entry, provides: mt.provides, events: mt.events })
+    Ok(PreparedMod { manifest: mt.manifest, build: mt.build, entry, provides: mt.provides, events: mt.events, native: mt.native })
 }
 
 /// Converts a prepared mod's `[[provide]]`, `[[provide_event]]`, and `[build] scratch` into
@@ -221,7 +252,7 @@ pub fn finish_mod(
         }
         out.insert(rel.clone(), data);
     }
-    Ok(BuiltMod { manifest: p.manifest, module, assets: out, roots: None })
+    Ok(BuiltMod { manifest: p.manifest, module, assets: out, roots: None, native: None })
 }
 
 #[cfg(feature = "buke")]
@@ -285,21 +316,28 @@ pub fn apply_buke(prep: &mut PreparedMod, compiled: &buke::CompiledBuke) -> Resu
 /// `[build] api` entries are ignored.
 pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String], limits: &BuildLimits) -> Result<BuiltMod, String> {
     let ls = LimitedSource::new(src, limits);
-    let p = prepare_mod(&ls, limits)?;
-    if p.build.is_buke() {
+    let mut p = prepare_mod(&ls, limits)?;
+    let native_resolved = match p.native.take() {
+        Some(n) => Some(native::resolve_native(&mut p.manifest, &n, &ls, limits)?),
+        None => None,
+    };
+    if !p.entry.is_empty() && p.build.is_buke() {
         #[cfg(feature = "buke")]
         {
-            let mut p = p;
             let text = ls.read(&p.entry).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?;
             let empty = ApiIndex::default();
             let opts = buke::CompileOptions { mod_id: Some(p.manifest.id.clone()) };
             let compiled = buke::compile_with(&text, &p.entry, api.unwrap_or(&empty), &opts).map_err(|e| e.to_string())?;
             apply_buke(&mut p, &compiled)?;
+            if let Some((desc, _)) = &native_resolved {
+                efemod::check_native_against_module(desc, &compiled.module).map_err(|e| e.to_string())?;
+            }
             let module_bytes = compiled.module.encode();
             let digest = *blake3::hash(&module_bytes).as_bytes();
             let roots = compiled.metadata.encode_v2(Some(digest));
             let mut built = finish_mod(p, compiled.module, &ls, assets, limits)?;
             built.roots = Some(roots);
+            built.native = native_resolved.map(|(_, bn)| bn);
             return Ok(built);
         }
         #[cfg(not(feature = "buke"))]
@@ -307,7 +345,12 @@ pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String]
             return Err(format!("`{}` is a Buke entry, which requires the `buke` feature", p.entry));
         }
     }
-    let module = if p.build.is_wasm() {
+    let module = if p.entry.is_empty() {
+        let Some((desc, _)) = &native_resolved else {
+            return Err("mod.toml: missing entry file".to_string());
+        };
+        native::generate_stub(desc)?
+    } else if p.build.is_wasm() {
         #[cfg(feature = "wasm")]
         {
             let wasm = ls.read_bytes(&p.entry).map_err(|e| format!("{}: {e}", ls.display_name(&p.entry)))?;
@@ -322,7 +365,12 @@ pub fn build_mod(src: &dyn FileSource, api: Option<&ApiIndex>, assets: &[String]
     } else {
         assemble_program(&p.entry, &ls, &asm_options(api, limits)).map_err(|d| d.to_string())?
     };
-    finish_mod(p, module, &ls, assets, limits)
+    if let Some((desc, _)) = &native_resolved {
+        efemod::check_native_against_module(desc, &module).map_err(|e| e.to_string())?;
+    }
+    let mut built = finish_mod(p, module, &ls, assets, limits)?;
+    built.native = native_resolved.map(|(_, bn)| bn);
+    Ok(built)
 }
 
 /// Every regular file below `dir`, as `(path relative with '/', full path)`, sorted.
@@ -381,5 +429,7 @@ pub fn mod_index(module: &efevm::Module, id: &str, version: u32, doc: &str) -> A
     }
 }
 
+#[cfg(test)]
+mod native_tests;
 #[cfg(test)]
 mod tests;

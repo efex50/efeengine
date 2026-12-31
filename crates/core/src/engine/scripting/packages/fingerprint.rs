@@ -166,7 +166,24 @@ pub(crate) fn behavioral_fingerprint(
     }
     // Every field by name: a new permission does not compile until it is part of the fingerprint.
     let efemod::ShaderPermissions { vertex, fragment, compute, loops, textures } = manifest.permissions.shader;
-    h.update(&[vertex, fragment, compute, loops, textures].map(u8::from));
+    h.update(&[vertex, fragment, compute, loops, textures, manifest.permissions.native].map(u8::from));
+    match &manifest.native {
+        None => {
+            h.update(&[0]);
+        }
+        Some(n) => {
+            h.update(&[1]);
+            h.update(&n.abi.to_le_bytes());
+            h.update(&[u8::from(n.required), u8::from(n.has_fallback)]);
+            hash_str(&mut h, &n.descriptor_hash);
+            h.update(&(n.platforms.len() as u64).to_le_bytes());
+            for p in &n.platforms {
+                hash_str(&mut h, &p.target);
+                hash_str(&mut h, &p.hash);
+                h.update(&p.size.to_le_bytes());
+            }
+        }
+    }
     h.update(&[u8::from(user_provided)]);
 
     BehavioralFingerprint(*h.finalize().as_bytes())

@@ -118,6 +118,7 @@ crates/core
 │       │   ├── packages/folder.rs  `folder_index`, `peek_folder`, `folder_hash`, `build_folder`
 │       │   ├── packages/preset.rs  `PresetPolicy`, `Preset` (`Restricted`, `Visual`, `Trusted`; exhaustive `allows_shader`), `ModOverride`: one-line preset policies with `.game`/`.with`/`.without`/`.for_mod`, unknown-name checks, limit overrides, and refusal reporting
 │       │   ├── packages/sources.rs `Origin`, `check_sources`, transitive fixed-point `rebuild_dependents` (skips unchanged behavioral fingerprint + grant), `watch_package`, `reload_package`, `log_package_reload`
+│       │   ├── packages/native_refuse_tests.rs unit tests verifying no preset grants `native` and format 3 packages/folders are refused cleanly without tearing down loaded mods
 │       │   ├── packages/systems_pack_tests.rs  unit tests verifying `build_folder` system-side parity across EFA/Wasm/Büke, stale cache behavior, and A4 refusal
 │       │   ├── provides.rs         section 13 provide trampolines, precomputed `ProvideMeta`, zero-alloc scalar fast path, pooled `ProvideScratch` and left-to-right 8-aligned copy ABI
 │       │   ├── system.rs           `script_system` (first in `Update`, `init`/`frame`/per-entity `entry`, cached parallel lanes, inline single-thread dispatch, `entry_targets` cache)

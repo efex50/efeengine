@@ -58,6 +58,7 @@ impl Scripting {
         let limits = BuildLimits::default();
         let lim = LimitedSource::new(files, &limits);
         let prep = prepare_mod(&lim, &limits).map_err(ModError::Build)?;
+        super::refuse_format3(&prep.manifest, prep.native.is_some())?;
         Ok((prep.manifest, Self::folder_hash(files)?))
     }
 
@@ -119,6 +120,7 @@ impl Scripting {
         let src = LimitedSource::new(files, &limits);
         #[allow(unused_mut)]
         let mut prep = prepare_mod(&src, &limits).map_err(ModError::Build)?;
+        super::refuse_format3(&prep.manifest, prep.native.is_some())?;
         self.check_game(&prep.manifest)?;
         self.check_deps(&prep.manifest)?;
         let api = self.folder_index(&prep.manifest)?;
@@ -173,6 +175,7 @@ impl Scripting {
             assets: built.assets,
             roots,
             ignored: Vec::new(),
+            native: None,
         };
         Ok(Built { pkg, label: label.to_string(), hash, user_provided: false })
     }

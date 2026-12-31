@@ -1,6 +1,6 @@
 # Native mods: design and status
 
-Status: **package D1 (ABI v1, Rust/C/C++ SDK, and generator tools) is built.** Consent/inspection (D0), package format 3 and packer integration (D2), the external-provider seam (D3), the in-process loader (`efe-native-host`, D4), Wasm fallback wiring (D5), optional helper isolation (D6–D7), and game-facing consent/debug UI (D8) are **planned and not built yet**.
+Status: **packages D1 (ABI v1, Rust/C/C++ SDK, and generator tools) and D2 (package format 3, folder parser, stub generator, and packer/inspector) are built.** Consent/inspection (D0), the external-provider seam (D3), the in-process loader (`efe-native-host`, D4), Wasm fallback wiring (D5), optional helper isolation (D6–D7), and game-facing consent/debug UI (D8) are **planned and not built yet**. Until D0/D4 exist, `efeengine-core` refuses format 3 packages and native `mod.toml` folders with a clear error, and no preset (including `PresetPolicy::trusted()`) grants `native`.
 
 Read first: [`MOD_LOADING.md`](MOD_LOADING.md) (grants, policy, packages, provides), `crates/efe-wasm/README.md` (how wasm mods translate to EFVM), and `docs/reports/2026-12-31-net-physics-mods.md` (full architecture and Owner decisions, which override earlier drafts).
 
@@ -146,7 +146,7 @@ What currently stands in the way of running it directly in the browser (Owner de
 
 - [ ] **D0 (N0):** pure package inspection (`efemod`) and content-bound native consent (never implied by `Trusted`).
 - [x] **D1 (N1 SDK):** `efe-native-abi`, `efe-native-macros`, `efe-native`, `include/efe_native.h`, and `efescript` generators (`--native-rust`, `--native-c`, `native-describe`).
-- [ ] **D2 (N1 format 3):** `.efmod` format 3 storing the declarative symbol table, embedded libraries, or external filenames + hashes, and packer integration.
+- [x] **D2 (N1 format 3):** `efemod::native`, format 3 `manifest.json` / `Package::write_with_native` / `Package::read` validation (`native/descriptor.json`, embedded libraries or plain-named external `.dll`/`.so`/`.dylib` with size + hash, `permissions.native`, `verify_external_library`), `efa::mod_folder::native` (`[native]` / `[[native.library]]` / trapping EFVM stub generator), `efescript pack` & `inspect` integration, and engine-side format 3 / `PresetPolicy` refusal until D0/D4.
 - [ ] **D3:** external-provider seam in scripting.
 - [ ] **D4 (N2):** in-process loader (`efe-native-host`) with target selection, private-copy hash check for external files, runtime descriptor match, Büke load/call/unload API, and pinned image until exit.
 - [ ] **D5 (N3):** portable EFVM fallback (and optional browser-direct `.wasm` host if practical).

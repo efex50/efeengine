@@ -64,6 +64,7 @@ pub mod container;
 pub mod error;
 pub mod limits;
 pub mod manifest;
+pub mod native;
 pub mod package;
 pub mod resolve;
 pub mod systems;
@@ -73,6 +74,12 @@ pub use components::api_fragment;
 pub use error::PackageError;
 pub use limits::ReadLimits;
 pub use manifest::{MAX_META_BYTES, MAX_META_DEPTH, Manifest, Permissions, ShaderPermission, ShaderPermissions};
+pub use native::{
+    ALLOWED_NATIVE_EXTENSIONS, ExternalLibraryError, MAX_NATIVE_DESCRIPTOR_BYTES, MAX_NATIVE_LIB_BYTES, NATIVE_DESCRIPTOR_ENTRY,
+    NATIVE_ENTRY_PREFIX, NativeDescriptor, NativeManifest, NativePackage, NativePlatform, blake3_hex, check_native_against_module,
+    validate_embedded_library_path, validate_library_filename, validate_native_descriptor, validate_native_manifest,
+    verify_external_library,
+};
 pub use package::{Package, check_module, is_shader_ns};
 pub use resolve::{Candidate, Dependency, Resolution, ResolveProblem, resolve};
 pub use systems::{MAX_SYSTEM_EXPORT_LEN, MAX_SYSTEMS, Role, Side, SystemDecl, SystemKind, validate_systems};

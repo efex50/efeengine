@@ -486,6 +486,7 @@ pub fn read(bytes: &[u8], limits: &ReadLimits) -> Result<Vec<Entry>, PackageErro
         let limit = match name {
             "manifest.json" => limits.manifest_size,
             "module.efvm" | "module.roots" => limits.module_size,
+            "native/descriptor.json" => limits.asset_size.min(crate::limits::MAX_NATIVE_DESCRIPTOR_BYTES),
             _ => limits.asset_size,
         };
         if f.size > limit {
