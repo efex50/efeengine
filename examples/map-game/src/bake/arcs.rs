@@ -180,7 +180,7 @@ pub fn simplify_arcs(base: &ArcGraph, max_err: f64) -> ArcGraph {
     let fcoords: Vec<[f64; 2]> = coords.iter().map(|&p| dequantize(p)).collect();
 
     // Spatial grid of all currently active vertices (cell size = 1.0 world unit).
-    const CELL: i64 = 10_000;
+    const CELL: i64 = crate::map::PACK_SCALE as i64;
     let mut vert_active = vec![false; n_verts];
     let mut vert_use_count = vec![0u32; n_verts];
     for arc in &base.arcs {
@@ -624,6 +624,22 @@ pub fn build_lod(graph: &ArcGraph, n_provinces: usize, reported_error: f32) -> R
         prov_tris[own as usize].push(tv);
     }
 
+    // Collect border arc indices touching each province so vertices are emitted in border-walk order
+    // (dramatically improves packed delta compression and cache locality).
+    let mut prov_arc_verts: Vec<Vec<u32>> = vec![Vec::new(); n_provinces];
+    for arc in &graph.arcs {
+        if (arc.left as usize) < n_provinces {
+            for &old_v in &arc.verts {
+                prov_arc_verts[arc.left as usize].push(used[old_v as usize]);
+            }
+        }
+        if arc.right != NO_PROVINCE && (arc.right as usize) < n_provinces {
+            for &old_v in arc.verts.iter().rev() {
+                prov_arc_verts[arc.right as usize].push(used[old_v as usize]);
+            }
+        }
+    }
+
     let mut positions: Vec<[f32; 2]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut ranges: Vec<[u32; 2]> = Vec::with_capacity(n_provinces);
@@ -632,26 +648,96 @@ pub fn build_lod(graph: &ArcGraph, n_provinces: usize, reported_error: f32) -> R
     for (p, tlist) in prov_tris.iter().enumerate() {
         let epoch = (p + 1) as u32;
         let start = indices.len() as u32;
+        // Mark vertices actually referenced by this province's triangles, then emit them in border order.
+        let mut used_in_p: HashMap<u32, ()> = HashMap::with_capacity(tlist.len() * 2);
+        for &tv in tlist {
+            for v in tv {
+                used_in_p.insert(v, ());
+            }
+        }
+        for &v in &prov_arc_verts[p] {
+            let vi = v as usize;
+            if used_in_p.contains_key(&v) && remap_gen[vi] != epoch {
+                let nv = positions.len() as u32;
+                positions.push(compact_f32[vi]);
+                remap_gen[vi] = epoch;
+                remap_val[vi] = nv;
+            }
+        }
+        // Emit any remaining vertex (e.g. interior Steiner point) deterministically.
         for &tv in tlist {
             for v in tv {
                 let vi = v as usize;
-                let out_v = if remap_gen[vi] == epoch {
-                    remap_val[vi]
-                } else {
+                if remap_gen[vi] != epoch {
                     let nv = positions.len() as u32;
                     positions.push(compact_f32[vi]);
                     remap_gen[vi] = epoch;
                     remap_val[vi] = nv;
-                    nv
-                };
-                indices.push(out_v);
+                }
             }
+        }
+
+        // Order triangles in dual-graph DFS order so consecutive triangles share edges (rotated to [u, v, w]).
+        let ordered = order_tris_dfs(tlist, &remap_val);
+        for tv in ordered {
+            indices.push(tv[0]);
+            indices.push(tv[1]);
+            indices.push(tv[2]);
         }
         let end = indices.len() as u32;
         ranges.push([start, end]);
     }
 
     Ok((Lod { error: reported_error, positions, indices, ranges, borders }, conflicts))
+}
+
+/// Orders one province's CCW triangles by DFS over internal shared edges, rotating each child
+/// triangle to `[u, v, w]` where `(u, v)` matches the popped parent opposite edge.
+fn order_tris_dfs(tlist: &[[u32; 3]], remap: &[u32]) -> Vec<[u32; 3]> {
+    if tlist.is_empty() {
+        return Vec::new();
+    }
+    let tris: Vec<[u32; 3]> = tlist.iter().map(|t| [remap[t[0] as usize], remap[t[1] as usize], remap[t[2] as usize]]).collect();
+    let mut dir_edge_to_tri: HashMap<(u32, u32), Vec<usize>> = HashMap::with_capacity(tris.len() * 3);
+    for (ti, t) in tris.iter().enumerate() {
+        dir_edge_to_tri.entry((t[0], t[1])).or_default().push(ti);
+        dir_edge_to_tri.entry((t[1], t[2])).or_default().push(ti);
+        dir_edge_to_tri.entry((t[2], t[0])).or_default().push(ti);
+    }
+
+    let mut visited = vec![false; tris.len()];
+    let mut out = Vec::with_capacity(tris.len());
+    let mut stack: Vec<(u32, u32)> = Vec::new();
+
+    for root in 0..tris.len() {
+        if visited[root] {
+            continue;
+        }
+        visited[root] = true;
+        let t = tris[root];
+        out.push(t);
+        stack.push((t[0], t[2]));
+        stack.push((t[2], t[1]));
+        stack.push((t[1], t[0]));
+
+        while let Some((u, v)) = stack.pop() {
+            let Some(cands) = dir_edge_to_tri.get(&(u, v)) else { continue };
+            let Some(&next_ti) = cands.iter().find(|&&ti| !visited[ti]) else { continue };
+            visited[next_ti] = true;
+            let nt = tris[next_ti];
+            let rot = if nt[0] == u && nt[1] == v {
+                [nt[0], nt[1], nt[2]]
+            } else if nt[1] == u && nt[2] == v {
+                [nt[1], nt[2], nt[0]]
+            } else {
+                [nt[2], nt[0], nt[1]]
+            };
+            out.push(rot);
+            stack.push((rot[0], rot[2]));
+            stack.push((rot[2], rot[1]));
+        }
+    }
+    out
 }
 
 /// Computes symmetric sorted land-neighbour lists from a LOD's borders.
@@ -723,30 +809,16 @@ mod tests {
         let ring_small = vec![quantize([10.0, 0.0]), quantize([10.4, 0.0]), quantize([10.4, 0.4]), quantize([10.0, 0.4])];
         let cfg = BakeConfig::from_toml(
             r#"
-world_file = "world/world.svg"
-countries_dir = "countries"
+source_geojson = "ne.geojson"
 gap_tolerance_km = 0.0
 lod_errors = [0.05]
-files = []
 "#,
         )
         .unwrap();
         let pm = build_planar_map(
             &[
-                InputProvince {
-                    id: "AA-1".into(),
-                    name: "Big".into(),
-                    country_code: "AA".into(),
-                    from_world_fallback: false,
-                    rings: vec![ring_big],
-                },
-                InputProvince {
-                    id: "SM-1".into(),
-                    name: "Tiny".into(),
-                    country_code: "SM".into(),
-                    from_world_fallback: false,
-                    rings: vec![ring_small],
-                },
+                InputProvince { id: "AA-1".into(), name: "Big".into(), country_code: "AA".into(), rings: vec![ring_big] },
+                InputProvince { id: "SM-1".into(), name: "Tiny".into(), country_code: "SM".into(), rings: vec![ring_small] },
             ],
             &cfg,
         )

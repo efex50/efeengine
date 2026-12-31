@@ -17,7 +17,6 @@ pub struct InputProvince {
     pub id: String,
     pub name: String,
     pub country_code: String,
-    pub from_world_fallback: bool,
     pub rings: Vec<Vec<[i64; 2]>>,
 }
 
@@ -298,7 +297,7 @@ pub fn build_planar_map(provinces: &[InputProvince], cfg: &BakeConfig) -> Result
     }
 
     // Resolve ownership per triangle using priority rank, then smallest province area (so enclaves win).
-    let ranks: Vec<(u8, usize, String)> = provinces.iter().map(|p| cfg.priority_rank(&p.country_code, p.from_world_fallback)).collect();
+    let ranks: Vec<(u8, usize, String)> = provinces.iter().map(|p| cfg.priority_rank(&p.country_code)).collect();
     let prov_areas: Vec<u64> = provinces
         .iter()
         .map(|p| {
@@ -384,7 +383,7 @@ fn dedup_segs(mut segs: Vec<Seg>) -> Vec<Seg> {
 
 /// Iterative exact `i128` segment noding using a flat spatial hash grid.
 fn node_segments(segs: &mut Vec<Seg>) -> (usize, usize) {
-    const CELL: i64 = 10_000; // 1.0 world unit
+    const CELL: i64 = crate::map::PACK_SCALE as i64; // 1.0 world unit
     const MAX_CELLS_PER_SEG: i64 = 64;
     const MAX_PASSES: usize = 8;
 
@@ -590,11 +589,9 @@ mod tests {
     fn test_cfg(gap_km: f64) -> BakeConfig {
         BakeConfig::from_toml(&format!(
             r#"
-world_file = "world/world.svg"
-countries_dir = "countries"
+source_geojson = "ne.geojson"
 gap_tolerance_km = {gap_km}
 lod_errors = [0.04]
-files = []
 "#
         ))
         .unwrap()
@@ -602,20 +599,10 @@ files = []
 
     #[test]
     fn resolves_crossing_overlap_without_parity_conflicts() {
-        let p_a = InputProvince {
-            id: "AA-1".into(),
-            name: "A".into(),
-            country_code: "AA".into(),
-            from_world_fallback: false,
-            rings: vec![rect_ring(0.0, 0.0, 10.0, 10.0)],
-        };
-        let p_b = InputProvince {
-            id: "BB-1".into(),
-            name: "B".into(),
-            country_code: "BB".into(),
-            from_world_fallback: false,
-            rings: vec![rect_ring(5.0, 2.0, 15.0, 8.0)],
-        };
+        let p_a =
+            InputProvince { id: "AA-1".into(), name: "A".into(), country_code: "AA".into(), rings: vec![rect_ring(0.0, 0.0, 10.0, 10.0)] };
+        let p_b =
+            InputProvince { id: "BB-1".into(), name: "B".into(), country_code: "BB".into(), rings: vec![rect_ring(5.0, 2.0, 15.0, 8.0)] };
         let pm = build_planar_map(&[p_a, p_b], &test_cfg(0.0)).unwrap();
         assert_eq!(pm.stats.parity_conflicts, 0);
         assert_eq!(pm.stats.cdt_conflicts, 0);

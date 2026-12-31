@@ -139,16 +139,48 @@ fn real_world_map_passes_all_invariants() {
         }
     }
 
-    // Check small states and enclave provinces kept triangles.
-    for code in ["SM", "MT", "SG", "HK"] {
-        let ci = map.country_index(code).unwrap();
+    // Check small states, disputed/independent countries, and key enclaves kept triangles.
+    for code in ["SM", "MT", "SG", "HK", "XK", "CY-N", "SO-SL", "TW", "PS", "EH"] {
+        let ci = map.country_index(code).unwrap_or_else(|| panic!("missing country {code}"));
         let count = map.provinces.iter().filter(|p| p.country == ci).count();
         assert!(count > 0, "missing {code}");
     }
-    for enclave in ["AZ-NV", "AZ-NA", "RU-MOW", "RU-SPE", "RU-AD"] {
+    assert!(map.country_index("AQ").is_none(), "Antarctica must be excluded");
+    assert_eq!(map.countries[map.country_index("CY-N").unwrap() as usize].name, "Northern Cyprus");
+    assert_eq!(map.countries[map.country_index("CU").unwrap() as usize].name, "Cuba");
+    assert_eq!(map.countries[map.country_index("CY").unwrap() as usize].name, "Cyprus");
+
+    // Crimea and Sevastopol belong to Ukraine.
+    let ua = map.country_index("UA").unwrap();
+    for id in ["UA-40", "UA-43"] {
+        let idx = map.province_index(id).unwrap_or_else(|| panic!("missing {id}")) as usize;
+        assert_eq!(map.provinces[idx].country, ua, "{id} must belong to UA");
+        assert!(finest.ranges[idx][1] > finest.ranges[idx][0], "{id} lost its triangles");
+    }
+
+    // Key enclaves and major kept capitals retain triangles.
+    for enclave in
+        ["AZ-nakhchivan", "RU-MOS", "RU-SPE", "RU-AD", "HU-BU", "AT-9", "DE-BE", "BE-BRU", "CZ-PR", "RO-B", "BY-HM", "UA-30", "CN-BJ"]
+    {
         let idx = map.province_index(enclave).unwrap_or_else(|| panic!("missing enclave {enclave}")) as usize;
         let r = finest.ranges[idx];
         assert!(r[1] > r[0], "enclave {enclave} lost its triangles");
+    }
+
+    // Palestine: exactly Gaza + West Bank (2).
+    let ps = map.country_index("PS").unwrap();
+    assert_eq!(map.provinces.iter().filter(|p| p.country == ps).count(), 2, "Palestine must have 2 provinces");
+
+    // Hungary: 19 counties + Budapest = 20 (+/- 1).
+    let hu = map.country_index("HU").unwrap();
+    let hu_count = map.provinces.iter().filter(|p| p.country == hu).count();
+    assert!((19..=21).contains(&hu_count), "Hungary expected 20 +/- 1 provinces, got {hu_count}");
+
+    // Countries that lacked provinces in the old SVG sources now have more than 5.
+    for code in ["AL", "TN", "LY", "DZ", "MN"] {
+        let ci = map.country_index(code).unwrap();
+        let count = map.provinces.iter().filter(|p| p.country == ci).count();
+        assert!(count > 5, "{code} must have > 5 provinces, got {count}");
     }
 
     // Turkey: 81 provinces and exact neighbouring countries.
@@ -162,13 +194,87 @@ fn real_world_map_passes_all_invariants() {
     let expected_be: BTreeSet<String> = ["FR", "LU", "DE", "NL"].into_iter().map(String::from).collect();
     assert_eq!(country_neighbours(&map, "BE"), expected_be);
 
-    // Known wide land gaps closed, real water straits kept open.
+    // Bosporus (TR-34) and Dardanelles (TR-17) remain open water (separate European/Asian coast rings).
+    for strait_prov in ["TR-34", "TR-17"] {
+        let pidx = map.province_index(strait_prov).unwrap();
+        let arcs: Vec<_> = finest.borders.iter().filter(|b| b.right == NO_PROVINCE && b.left == pidx).collect();
+        let mut parent: Vec<usize> = (0..arcs.len()).collect();
+        let find = |parent: &mut [usize], mut x: usize| {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        };
+        let mut pt_map: HashMap<(u32, u32), usize> = HashMap::new();
+        for (ai, b) in arcs.iter().enumerate() {
+            for pt in [b.points[0], *b.points.last().unwrap()] {
+                let k = (pt[0].to_bits(), pt[1].to_bits());
+                if let Some(&other) = pt_map.get(&k) {
+                    let ra = find(&mut parent, ai);
+                    let rb = find(&mut parent, other);
+                    if ra != rb {
+                        parent[ra] = rb;
+                    }
+                } else {
+                    pt_map.insert(k, ai);
+                }
+            }
+        }
+        let comps: BTreeSet<usize> = (0..arcs.len()).map(|i| find(&mut parent, i)).collect();
+        assert!(comps.len() >= 2, "{strait_prov} strait collapsed to {} coast component(s)", comps.len());
+    }
+
+    // No province strictly inside one other province of the same country unless on the keep list
+    // or a large federal/autonomous enclave (>= 1,000 km²).
+    let keep_enclaves: BTreeSet<&str> = [
+        "AT-9",
+        "AU-ACT",
+        "BE-BRU",
+        "BR-DF",
+        "BY-HM",
+        "CZ-PR",
+        "DE-BE",
+        "HU-BU",
+        "KZ-ALA-almaty",
+        "KZ-kab-00",
+        "MN-037",
+        "MN-1",
+        "RO-B",
+        "RU-AD",
+        "UA-30",
+        "UZ-TK",
+    ]
+    .into_iter()
+    .collect();
+    let has_coast: BTreeSet<u16> = finest.borders.iter().filter(|b| b.right == NO_PROVINCE).map(|b| b.left).collect();
+    for (p_idx, p) in map.provinces.iter().enumerate() {
+        let me = p_idx as u16;
+        if !has_coast.contains(&me) && p.neighbours.len() == 1 && map.provinces[p.neighbours[0] as usize].country == p.country {
+            assert!(
+                keep_enclaves.contains(p.id.as_str()) || p.area_km2 >= 1000.0,
+                "unexpected small enclosed province {} ({:.1} km²) inside {}",
+                p.id,
+                p.area_km2,
+                map.provinces[p.neighbours[0] as usize].id
+            );
+        }
+    }
+
+    // Land borders closed (including Iraq-Saudi border), real sea straits kept open.
+    // Note: Natural Earth includes Lake Chad's surface inside admin-1 units, so NG and TD share a lake line.
     for (a, b) in [("ET", "KE"), ("KE", "SS"), ("OM", "YE"), ("BI", "CD"), ("IR", "PK"), ("IQ", "IR"), ("IQ", "SA"), ("LA", "MM")] {
         assert!(country_neighbours(&map, a).contains(b), "expected {a} and {b} to touch");
     }
-    for (a, b) in [("TR", "CY"), ("GB", "FR"), ("ES", "MA"), ("SG", "MY"), ("DK", "SE"), ("NG", "TD")] {
+    for (a, b) in [("TR", "CY"), ("TR", "CY-N"), ("GB", "FR"), ("ES", "MA"), ("SG", "MY"), ("DK", "SE")] {
         assert!(!country_neighbours(&map, a).contains(b), "expected water between {a} and {b}");
     }
+
+    // Round-trip of the real baked world map is exact and compact (<= 5 MB).
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/world.map");
+    let raw_file = std::fs::read(&path).unwrap();
+    assert!(raw_file.len() <= 5 * 1024 * 1024, "world.map too large: {} bytes", raw_file.len());
+    assert_eq!(MapData::from_bytes(&raw_file).unwrap(), map);
 
     // No tiny closed sea hole thinner than 2 km bounded by >= 2 countries in the coast border graph.
     let mut coast_adj: HashMap<(u32, u32), Vec<usize>> = HashMap::new();

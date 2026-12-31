@@ -450,36 +450,16 @@ mod tests {
         // At equator, 1 world unit ≈ 9.77 km; gap of 0.1 unit ≈ 0.98 km (< 3 km -> closed).
         let cfg = BakeConfig::from_toml(
             r#"
-world_file = "world/world.svg"
-countries_dir = "countries"
+source_geojson = "ne.geojson"
 gap_tolerance_km = 3.0
 lod_errors = [0.04]
-files = []
 "#,
         )
         .unwrap();
         let provs = vec![
-            InputProvince {
-                id: "AA-1".into(),
-                name: "A".into(),
-                country_code: "AA".into(),
-                from_world_fallback: false,
-                rings: vec![rect_ring(0.0, 0.0, 10.0, 10.0)],
-            },
-            InputProvince {
-                id: "BB-1".into(),
-                name: "B".into(),
-                country_code: "BB".into(),
-                from_world_fallback: false,
-                rings: vec![rect_ring(10.1, 0.0, 20.0, 10.0)],
-            },
-            InputProvince {
-                id: "CC-1".into(),
-                name: "C".into(),
-                country_code: "CC".into(),
-                from_world_fallback: false,
-                rings: vec![rect_ring(25.0, 0.0, 35.0, 10.0)], // 5 units ≈ 49 km sea gap
-            },
+            InputProvince { id: "AA-1".into(), name: "A".into(), country_code: "AA".into(), rings: vec![rect_ring(0.0, 0.0, 10.0, 10.0)] },
+            InputProvince { id: "BB-1".into(), name: "B".into(), country_code: "BB".into(), rings: vec![rect_ring(10.1, 0.0, 20.0, 10.0)] },
+            InputProvince { id: "CC-1".into(), name: "C".into(), country_code: "CC".into(), rings: vec![rect_ring(25.0, 0.0, 35.0, 10.0)] },
         ];
         let mut pm = build_planar_map(&provs, &cfg).unwrap();
         close_gaps(&pm.vertices, &mut pm.tris, &pm.tri_neighbors, &provs, &cfg, &mut pm.stats);

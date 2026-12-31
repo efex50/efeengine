@@ -1,7 +1,8 @@
 //! Basic 2D geometry helpers in `f64` world units and exact `i64`/`i128` grid arithmetic.
 
-/// Integer quantization scale: `10_000` grid units = 1 world unit (`1e-4` units ≈ 1.1 m at equator).
-pub const GRID_SCALE: f64 = 10_000.0;
+/// Integer quantization scale shared with the packed binary format (`1_000` grid units = 1 world
+/// unit ≈ 10 m at the equator, strictly injective in `f32` across `[-2048, +2048]`).
+pub const GRID_SCALE: f64 = crate::map::PACK_SCALE as f64;
 
 /// Quantizes a world point to the exact integer grid.
 pub fn quantize(p: [f64; 2]) -> [i64; 2] {

@@ -1,4 +1,5 @@
-//! Configuration loaded from `maps/bake.toml`: variant selection, fixes, gap tolerances and colours.
+//! Configuration loaded from `maps/bake.toml`: GeoJSON source, country reassignment,
+//! province merging rules, gap tolerances, Turkish name overrides, and colours.
 
 use std::collections::BTreeMap;
 
@@ -6,39 +7,80 @@ use serde::Deserialize;
 
 /// Top-level `maps/bake.toml` schema.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BakeConfig {
-    /// Relative path to the fallback world SVG inside `maps/`.
-    pub world_file: String,
-    /// Relative path to the directory holding country SVGs inside `maps/`.
-    pub countries_dir: String,
-    /// Default gap-closing tolerance in kilometres between different countries.
-    pub gap_tolerance_km: f64,
-    /// Default gap-closing tolerance in kilometres for enclosed holes inside one country.
-    #[serde(default = "default_intra_gap_km")]
-    pub intra_gap_tolerance_km: f64,
+    /// Path to the Natural Earth Admin-1 GeoJSON relative to the workspace root (or `maps/`).
+    pub source_geojson: String,
+    /// Optional output path for the Turkish province name table (relative to `examples/map-game/`).
+    #[serde(default)]
+    pub names_tr_out: Option<String>,
+    /// Simplification tolerances (world units) for each LOD, finest first.
+    pub lod_errors: Vec<f64>,
     /// Minimum shared-border length (world units) for a contact to count as a land neighbour.
     #[serde(default = "default_min_border_units")]
     pub min_border_units: f64,
-    /// Maximum allowed area (world units squared) for filling an enclosed pocket trapped by bridges.
+    /// Default gap-closing tolerance in kilometres (0.0 disables gap bridging).
+    #[serde(default)]
+    pub gap_tolerance_km: f64,
+    /// Default gap-closing tolerance in kilometres for enclosed slivers inside one country.
+    #[serde(default)]
+    pub intra_gap_tolerance_km: f64,
+    /// Maximum allowed area (world units squared) for filling enclosed pockets trapped by bridges.
     #[serde(default = "default_max_pocket_area")]
     pub max_pocket_area_units2: f64,
-    /// Simplification tolerances (world units) for each LOD, finest first.
-    pub lod_errors: Vec<f64>,
-    /// Per-country-pair gap tolerances in kilometres (`["ET", "KE"] = 40.0`). Set `0.0` to keep a strait open.
+    /// Per-country-pair gap tolerances in kilometres. Set `0.0` to keep a strait open.
     #[serde(default)]
     pub pair_tolerances_km: Vec<PairTolerance>,
-    /// Explicit list of country SVGs to bake (determines variant choice).
-    pub files: Vec<CountryFileConfig>,
-    /// World SVG IDs dropped completely (e.g., uninhabited specks).
+    /// Country codes dropped entirely (e.g., `AQ` Antarctica, uninhabited territories).
     #[serde(default)]
-    pub drop_world: Vec<String>,
-    /// World SVG IDs whose provinces are assigned to another country code.
+    pub drop_countries: Vec<String>,
+    /// Individual `adm1_code` or `adm0_a3` values dropped entirely (e.g., uninhabited reefs).
     #[serde(default)]
-    pub merge_world: BTreeMap<String, String>,
+    pub drop_units: Vec<String>,
+    /// Rules reassigning disputed units or overseas dependencies to a target country code.
+    #[serde(default)]
+    pub reassign: Vec<ReassignRule>,
     /// Optional priority rank override (smaller wins overlaps).
     #[serde(default)]
     pub overlap_priority: Vec<String>,
-    /// Country display-name overrides by ISO code.
+    /// Countries whose units are merged by their Natural Earth `region` property.
+    #[serde(default)]
+    pub by_region: Vec<ByRegionRule>,
+    /// Microstates merged into a single province named after the country.
+    #[serde(default)]
+    pub one_province: Vec<String>,
+    /// Countries whose unit count must never be reduced by merging (e.g., `TR`, `PS`).
+    #[serde(default)]
+    pub keep_all_provinces: Vec<String>,
+    /// Maximum area (km²) for a surrounded same-country city enclave to merge into its enclosing unit.
+    #[serde(default = "default_enclave_max_km2")]
+    pub enclave_max_km2: f64,
+    /// Minimum fraction of land border shared with one enclosing same-country unit for enclave merging.
+    #[serde(default = "default_enclave_min_share")]
+    pub enclave_min_share: f64,
+    /// Minimum area (km²) required for a city in `keep_cities` to stay separate.
+    #[serde(default = "default_keep_city_min_km2")]
+    pub keep_city_min_km2: f64,
+    /// Capital and major-city enclaves kept separate when at least `keep_city_min_km2` large.
+    /// Entries match `adm1_code`, `iso_3166_2`, normalized province id, or exact English/native name.
+    #[serde(default)]
+    pub keep_cities: Vec<String>,
+    /// Target province counts for countries without usable `region` values.
+    #[serde(default)]
+    pub target_provinces: BTreeMap<String, usize>,
+    /// Minimum area (km²) for a province outside `keep_all_provinces` / `keep_cities`.
+    #[serde(default = "default_min_province_km2")]
+    pub min_province_km2: f64,
+    /// Manual English display-name overrides keyed by `adm1_code` or `iso_3166_2`.
+    #[serde(default)]
+    pub name_overrides: BTreeMap<String, String>,
+    /// Manual Turkish display-name overrides keyed by final province `id` or `adm1_code`.
+    #[serde(default)]
+    pub name_tr_overrides: BTreeMap<String, String>,
+    /// Known Turkish exonyms kept even when string similarity to the native name is low.
+    #[serde(default)]
+    pub tr_exonym_keep: Vec<String>,
+    /// Country display-name overrides by country code.
     #[serde(default)]
     pub country_names: BTreeMap<String, String>,
     /// Fixed sRGB colours for selected countries.
@@ -51,52 +93,47 @@ pub struct BakeConfig {
 
 /// Override for a specific country pair's maximum land-gap tolerance in km.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PairTolerance {
     pub a: String,
     pub b: String,
     pub km: f64,
 }
 
-/// Rules for one country SVG file inside `countries_dir`.
+/// Reassigns features matching one selector to a target country code.
 #[derive(Debug, Clone, Deserialize)]
-pub struct CountryFileConfig {
-    /// Filename inside `countries_dir` (e.g. `"turkey.svg"`).
-    pub file: String,
-    /// ISO code that owns all kept paths in this file.
+#[serde(deny_unknown_fields)]
+pub struct ReassignRule {
+    /// Matches `adm1_code` exactly.
+    pub adm1_code: Option<String>,
+    /// Matches `iso_3166_2` exactly.
+    pub iso_3166_2: Option<String>,
+    /// Matches `adm0_a3` exactly.
+    pub adm0_a3: Option<String>,
+    /// Target country code (e.g. `"UA"`, `"CY-N"`, `"GF"`).
     pub country: String,
-    /// Extra world.svg ISO codes replaced by this file (e.g. `["EH"]` for `morocco.svg`).
-    #[serde(default)]
-    pub covers_world: Vec<String>,
-    /// Path IDs ignored in this file (trimmed before comparison).
-    #[serde(default)]
-    pub drop_ids: Vec<String>,
-    /// Rename a path's ID based on its trimmed `title` (fixes duplicate IDs like Ethiopia's Oromiya).
-    #[serde(default)]
-    pub rename_id_by_title: BTreeMap<String, String>,
-    /// Rename a path's ID (and optionally its name) by its trimmed original ID.
-    #[serde(default)]
-    pub rename_id: BTreeMap<String, IdRename>,
-    /// Affine-fit the raw SVG bounding box of kept paths to this country's shape in `world.svg`.
-    #[serde(default)]
-    pub fit_to_world: bool,
-    /// Affine-fit a subset of paths to a reference path in another SVG (e.g. Canary Islands inset).
-    #[serde(default)]
-    pub fit_paths: Vec<PathFit>,
+    /// Optional target country display name.
+    pub country_name: Option<String>,
 }
 
-/// Target ID and optional display name for `rename_id`.
+/// Merges a country's units by their Natural Earth `region` property.
 #[derive(Debug, Clone, Deserialize)]
-pub struct IdRename {
-    pub id: String,
-    pub name: Option<String>,
-}
-
-/// Places inset paths at the true geographic bounding box of a reference path.
-#[derive(Debug, Clone, Deserialize)]
-pub struct PathFit {
-    pub ids: Vec<String>,
-    pub to_file: String,
-    pub to_id: String,
+#[serde(deny_unknown_fields)]
+pub struct ByRegionRule {
+    /// Country code after `[[reassign]]`.
+    pub country: String,
+    /// Optional region overrides keyed by `adm1_code`, `iso_3166_2`, or unit name (fills missing/bad `region` values).
+    #[serde(default)]
+    pub region_overrides: BTreeMap<String, String>,
+    /// Optional region display-name overrides (raw region -> clean English name).
+    #[serde(default)]
+    pub region_names: BTreeMap<String, String>,
+    /// Optional Turkish names for merged regions (clean English name or raw region -> Turkish name).
+    #[serde(default)]
+    pub region_names_tr: BTreeMap<String, String>,
+    /// Optional explicit suffixes stripped when slugifying region names into ids (e.g. `" Economic Region"`).
+    #[serde(default)]
+    pub strip_suffixes: Vec<String>,
 }
 
 impl BakeConfig {
@@ -128,17 +165,12 @@ impl BakeConfig {
     }
 
     /// Priority rank of a country code (smaller wins overlaps).
-    pub fn priority_rank(&self, code: &str, from_world_fallback: bool) -> (u8, usize, String) {
+    pub fn priority_rank(&self, code: &str) -> (u8, usize, String) {
         if let Some(pos) = self.overlap_priority.iter().position(|c| c == code) {
             return (0, pos, code.to_owned());
         }
-        let tier = if from_world_fallback { 2 } else { 1 };
-        (tier, usize::MAX, code.to_owned())
+        (1, usize::MAX, code.to_owned())
     }
-}
-
-fn default_intra_gap_km() -> f64 {
-    2.5
 }
 
 fn default_min_border_units() -> f64 {
@@ -147,6 +179,22 @@ fn default_min_border_units() -> f64 {
 
 fn default_max_pocket_area() -> f64 {
     12.0
+}
+
+fn default_enclave_max_km2() -> f64 {
+    1000.0
+}
+
+fn default_enclave_min_share() -> f64 {
+    0.85
+}
+
+fn default_keep_city_min_km2() -> f64 {
+    100.0
+}
+
+fn default_min_province_km2() -> f64 {
+    500.0
 }
 
 fn default_palette() -> Vec<[u8; 3]> {

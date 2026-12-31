@@ -1,10 +1,12 @@
-//! The file format of the baked map (`assets/world.map`): a version, then `MapData`, as postcard.
-//! It is regenerated from the SVG sources, so there is no migration: an old file is an error.
+//! The file format of the baked map (`assets/world.map`): a compact versioned binary stream.
+//! It is regenerated from the Natural Earth GeoJSON source, so there is no migration: an old file is an error.
 
 use serde::{Deserialize, Serialize};
 
-/// Raise it with every change of the types below.
-pub const MAP_VERSION: u32 = 1;
+use super::packed;
+
+/// Raise it with every change of the types or wire format below.
+pub const MAP_VERSION: u32 = 2;
 /// The "no province" index: the sea side of a coast.
 pub const NO_PROVINCE: u16 = u16::MAX;
 /// 360 degrees of longitude in world units. x grows east, y grows north (the engine's y is up).
@@ -98,19 +100,11 @@ impl std::error::Error for MapError {}
 
 impl MapData {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MapError> {
-        self.validate()?;
-        postcard::to_stdvec(&(MAP_VERSION, self)).map_err(|e| MapError::Decode(e.to_string()))
+        packed::encode(self)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MapError> {
-        let decode = |e: postcard::Error| MapError::Decode(e.to_string());
-        let (found, rest) = postcard::take_from_bytes::<u32>(bytes).map_err(decode)?;
-        if found != MAP_VERSION {
-            return Err(MapError::Version { found });
-        }
-        let map: Self = postcard::from_bytes(rest).map_err(decode)?;
-        map.validate()?;
-        Ok(map)
+        packed::decode(bytes)
     }
 
     /// Checks every index, so that the users of a loaded map can index without checks.
@@ -178,9 +172,38 @@ mod tests {
     fn old_cut_and_inconsistent_files_are_errors() {
         let map = demo();
         let mut bytes = map.to_bytes().unwrap();
+        assert!(matches!(MapData::from_bytes(&[]), Err(MapError::Decode(_))));
         assert!(matches!(MapData::from_bytes(&bytes[..bytes.len() - 3]), Err(MapError::Decode(_))));
+        // Every truncation point fails cleanly without panicking.
+        for cut in [1, 4, 8, 12, 16, bytes.len() / 2, bytes.len() - 1] {
+            assert!(MapData::from_bytes(&bytes[..cut]).is_err(), "cut at {cut} must fail");
+        }
+        // Bit flips across header and compressed payload must never panic.
+        for idx in (0..bytes.len()).step_by((bytes.len() / 16).max(1)) {
+            let mut flipped = bytes.clone();
+            flipped[idx] ^= 0x5a;
+            let _ = MapData::from_bytes(&flipped);
+        }
+        // Claiming a huge uncompressed length must be rejected before inflating.
+        let mut bomb = bytes.clone();
+        bomb[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(MapData::from_bytes(&bomb), Err(MapError::Decode(_))));
         bytes[0] = 99;
         assert_eq!(MapData::from_bytes(&bytes), Err(MapError::Version { found: 99 }));
+        // Bad magic bytes with current version.
+        let mut bad_magic = map.to_bytes().unwrap();
+        bad_magic[4] = b'X';
+        assert!(matches!(MapData::from_bytes(&bad_magic), Err(MapError::Decode(_))));
+        // Extra trailing byte inside the compressed stream fails cleanly.
+        let mut bad_tail = map.to_bytes().unwrap();
+        let raw_len = u32::from_le_bytes([bad_tail[12], bad_tail[13], bad_tail[14], bad_tail[15]]) as usize;
+        let mut raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&bad_tail[16..], raw_len).unwrap();
+        raw.push(0);
+        let comp = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+        bad_tail.truncate(16);
+        bad_tail[12..16].copy_from_slice(&(raw.len() as u32).to_le_bytes());
+        bad_tail.extend_from_slice(&comp);
+        assert!(matches!(MapData::from_bytes(&bad_tail), Err(MapError::Decode(_))));
         let mut broken = map.clone();
         broken.lods[0].indices[0] = u32::MAX;
         assert!(matches!(broken.to_bytes(), Err(MapError::Invalid(_))));
