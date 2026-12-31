@@ -7,12 +7,15 @@
 //! - Incremental weighted A* search, nearest-point queries and funnel smoothing (WP4).
 //! - [`Navigation`] runtime resource, generational requests, scratch pool, deterministic
 //!   fair-priority fixed-tick scheduler and [`NavigationPlugin`] (WP3).
+//! - Top-down 2D outline generation (WP7) and cooperative/worker build jobs with publication (WP8).
+//! - `.efnav` v1.0 binary asset format, checked encoder/decoder, steppable untrusted-file
+//!   validation and streaming loader integration (WP5).
 //! - Optional `nav` Büke scripting namespace behind Cargo feature `scripts` (WP11).
 //! - Headless debug extraction (`debug`), plus opt-in `DebugDraw2D` (`draw2d`) and
 //!   `DebugLines3D` (`draw3d`) renderer bridges (WP13).
 //!
 //! All predicates, distances, costs, tie-breaking keys and scheduling decisions are deterministic
-//! across native targets and `wasm32`. `.efnav` assets, automatic baking, physics/scene adapters,
+//! across native targets and `wasm32`. 3D baking, physics/scene adapters, platformer baking,
 //! ECS agent following and dynamic obstacles live in subsequent work packages.
 
 // Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
@@ -20,6 +23,7 @@
 // A panic takes the game down: handle the case, or `expect` with the invariant named.
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+pub mod asset;
 pub mod bake;
 pub mod config;
 pub mod debug;
@@ -33,6 +37,17 @@ pub mod runtime;
 #[cfg(feature = "scripts")]
 pub mod scripting;
 pub mod units;
+
+pub use asset::{
+    ACTN_FLAG_HAS_VELOCITY, AssetError, AssetHeader, AssetLimits, AssetLoadJob, AssetLoadRequest, DEFAULT_ASSET_CHUNK_BYTES,
+    DEFAULT_MAX_ASSET_ACTIONS, DEFAULT_MAX_ASSET_REGIONS, DEFAULT_MAX_ASSET_TRANSITIONS, DEFAULT_MAX_ASSET_VERTICES,
+    DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_OUTGOING_PER_REGION, DEFAULT_MAX_SECTIONS, DEFAULT_MAX_TILES,
+    DIR_ENTRY_LEN, EDGE_FLAG_ENABLED, EFNAV_MAGIC, EFNAV_MAJOR_VERSION, EFNAV_MINOR_VERSION, HASH_LEN, HEADER_LEN, INTEGRITY_HASH_OFFSET,
+    MAX_QUANTUM_EXP, MIN_QUANTUM_EXP, ParsedDirectory, REQUIRED_TAGS, SECTION_ALIGN, SECTION_FLAG_OPTIONAL, STRIDE_ACTN, STRIDE_EDGE,
+    STRIDE_PROF, STRIDE_PRTL, STRIDE_REGN, STRIDE_TILE, STRIDE_VERT, SectionEntry, TAG_ACTN, TAG_EDGE, TAG_PROF, TAG_PRTL, TAG_REGN,
+    TAG_TILE, TAG_VERT, TileRecord, align_up_8, asset_to_bake_err, compute_integrity_hash, decode_navmesh, decode_navmesh_checked,
+    decode_navmesh_via_job, decode_profile, encode_navmesh, parse_directory, parse_header,
+};
 
 pub use bake::{
     ALGORITHM_REVISION, Aabb2Q, BakeBackend, BakeBudget, BakeConfig, BakeDiagnostic, BakeError, BakeInput, BakeJob, BakeKernel, BakeLimits,

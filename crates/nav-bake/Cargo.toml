@@ -1,0 +1,20 @@
+[package]
+name = "efe-nav-bake"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Offline native CLI tool to bake, inspect, validate and check .efnav navigation assets."
+
+[[bin]]
+name = "efe-nav-bake"
+path = "src/main.rs"
+
+[dependencies]
+efeengine-core = { path = "../core", default-features = false }
+efeengine-navigation = { path = "../navigation" }
+efeengine-platform = { path = "../platform" }
+ron = "0.12.3"
+serde = { version = "1.0.229", features = ["derive"] }
+
+[lints]
+workspace = true

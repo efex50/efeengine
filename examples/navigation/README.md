@@ -21,7 +21,7 @@ with headless-testable logic.
 - `Space`: fire a burst of 8 requests (shows waiting and running counts draining)
 - `G`: cycle preset start/goal routes
 - `B`: cycle `work_per_tick` (`4`, `16`, `64`, `256`)
-- `M`: switch the `TopDown2D` scene between its authored polygon mesh and the outline-generated mesh (WP7/WP8 `BakeJob` with `radius = 0.45`, mud zone and door link)
+- `M`: switch the `TopDown2D` scene between its authored polygon mesh and the `.efnav` asset loaded from `assets/navigation/topdown-room.efnav` (baked from `assets/navigation/topdown-room.navsrc` with `efe-nav-bake`, verified against its canonical source hash)
 - `F1`–`F8`: toggle outlines, portals/edges, blocked boundaries, area boundaries, live search (frontier/closed), corridor, path/partial endpoint, links
 - `F9`: enable all layers
 

@@ -1,0 +1,36 @@
+[package]
+name = "navigation-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+efeengine-core = { path = "../../core", default-features = false }
+efeengine-navigation = { path = ".." }
+efeengine-platform = { path = "../../platform" }
+
+[[bin]]
+name = "decode_asset"
+path = "fuzz_targets/decode_asset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "topdown_input"
+path = "fuzz_targets/topdown_input.rs"
+test = false
+doc = false
+bench = false
+
+# Not runtime code, and libfuzzer's macro opens files (docs/PLATFORM.md, "Boundary").
+[lints.clippy]
+disallowed_methods = "allow"
+
+# Its own workspace: the fuzz crate is excluded from the root one.
+[workspace]

@@ -2,9 +2,10 @@
 
 Opt-in, headless navigation crate providing quantized integer geometry, authored waypoint graphs
 and convex polygon meshes, top-down 2D outline generation, cooperative/worker build jobs with
-transactional publication, bounded nearest-point lookup, incremental weighted A* search, funnel
-smoothing, the runtime `Navigation` scheduler plugin, debug line extraction, and an optional `nav`
-Büke scripting bridge (WP0, WP1, WP3, WP4, WP7, WP8, WP11 and WP13 of
+transactional publication, `.efnav` v1.0 binary assets with steppable untrusted-file validation and
+streaming I/O, bounded nearest-point lookup, incremental weighted A* search, funnel smoothing, the
+runtime `Navigation` scheduler plugin, debug line extraction, and an optional `nav` Büke scripting
+bridge (WP0, WP1, WP3, WP4, WP5, WP7, WP8, WP11 and WP13 of
 `docs/reports/2026-12-31-navigation.md`).
 
 Depends on `efeengine-core` (`default-features = false`), `efeengine-platform`, `blake3`
@@ -12,8 +13,8 @@ Depends on `efeengine-core` (`default-features = false`), `efeengine-platform`, 
 (`src/scripting/` and `NavigationPlugin::with_scripts`), `draw2d` (bridge to `DebugDraw2D`, enables
 `efeengine-core/client`) and `draw3d` (bridge to `DebugLines3D`, adds `efeengine-render3d`). A server
 uses neither of the last two.
-`.efnav` assets (WP5), 3D baking (WP6), physics/scene adapters (WP9), platformer baking (WP10) and
-ECS agent following / dynamic obstacles (WP12) belong to later packages.
+3D baking (WP6), physics/scene adapters (WP9), platformer baking (WP10) and ECS agent following /
+dynamic obstacles (WP12) belong to later packages.
 
 ## Modules (acyclic DAG)
 
@@ -36,6 +37,13 @@ src/
 │   ├── mesh.rs         # Immutable `NavMesh` and cloneable `NavSnapshot`
 │   ├── validate.rs     # `validate_mesh` structural, convexity, winding, reciprocal portal and BVH (`validate_spatial`) checks
 │   └── builder.rs      # `NavGraphBuilder` (waypoints, polygons, surfaces, portals, `connect_shared_edges`, `add_link`, canonical build)
+├── asset/
+│   ├── mod.rs          # `decode_navmesh`, `decode_navmesh_checked`, `decode_navmesh_via_job` and re-exports
+│   ├── format.rs       # `.efnav` v1.0 constants, header/directory structs, `AssetLimits`, `AssetError`, integrity hash helper
+│   ├── encode.rs       # Deterministic canonical `.efnav` v1.0 encoder (`encode_navmesh`)
+│   ├── decode.rs       # Checked `parse_header`, `parse_directory`, `decode_profile` and bounded `IncrementalDecoder`
+│   ├── validate.rs     # Steppable untrusted-mesh validator (`AssetValidator`) and derived-field builder
+│   └── stream.rs       # `AssetLoadRequest`, `AssetLoadJob` (`BakeKernel`) and `NavBuilds::request_asset`
 ├── bake/
 │   ├── mod.rs          # Re-exports for WP7 and WP8
 │   ├── types.rs        # `ALGORITHM_REVISION`, `BakeStage`, `BakeDiagnostic`, `BakeBudget`, `BakeStats`, `BakedMap`, `BakeProgress`, `BakeLimits`, `BakeConfig`, `TopDownBakeConfig`, `TopDownSettingsQ`, `RingKind`, `TopDownInputError`, `BakeError`, `BakeKernel`
@@ -88,14 +96,19 @@ src/
 Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph` →
 `query` → `runtime` (`stats` → `changes` → `maps` / `requests` → `scheduler`) → `bake` (`types` →
 `input` → `tiles` / `canonical` → `topdown` (`rings` → `validate` → `clearance` → `subdivide` →
-`mesh_check` → `mesh` → `mod`) → `job_types` → `jobs` → `mod`) → `debug` / `scripting` (`state` →
+`mesh_check` → `mesh` → `mod`) → `job_types` → `jobs` → `mod`) → `asset` (`format` → `encode` /
+`decode` / `validate` → `stream` → `mod`) → `debug` / `scripting` (`state` →
 `wire` → `maps` / `queries` → `pump` → `mod`) → `plugin` → `lib`.
 
 ## Tests
 
 ```text
 tests/
+├── fixtures/assets/      # Committed `.efnav` v1.0 golden fixtures (empty, two-room top-down, 3D waypoints, platform 2D)
 ├── fixtures/graph/mod.rs # Copied Adana Dust2 & Assault graphs, 2D hole room and U-room builders
+├── asset.rs              # WP5: golden fixtures, determinism, random round-trips across all 3 modes, optional `TILE`/unknown sections
+├── asset_hostile.rs      # WP5: every truncation, every byte mutation, re-hashed header/dir/topology/profile/tile violations, memory caps
+├── asset_loading.rs      # WP5: `WouldBlock` streaming, bounded single-chunk stepping, worker/coop parity, load-while-searching, hash mismatch, cancel, scene unload
 ├── geometry.rs           # Integer sqrt, quantizer, predicates, convexity, 2D/3D/platformer projection
 ├── graph.rs              # Generational IDs, profiles, malformed topology, stacked floors, BVH vs brute-force, Adana counts
 ├── search.rs             # Q01-Q12, Adana 18.2 exact routes/costs, differential Dijkstra, platformer & 3D ladder links, overflow

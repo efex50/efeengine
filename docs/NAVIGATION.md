@@ -56,6 +56,13 @@ enabling `efeengine-core/client`) and `draw3d` (`DebugLines3D` bridge, adding
   `BakeTarget`, `BakeSchedulerConfig`, `BakeBackend`, `BuildStatus`), and transactional batch
   publication (`PublishOp`, `PublishBatch`, `PublishTarget`, `PublishOutcome`,
   `PublishDiscardReason`, `MapSourceKey`).
+- `.efnav` v1.0 assets (`asset`, WP5; spec in `docs/NAVIGATION_FORMAT.md`): deterministic
+  `encode_navmesh`, checked `decode_navmesh` / `decode_navmesh_checked`, `parse_header`,
+  `parse_directory`, `AssetLimits`, `AssetError`, steppable `AssetValidator`, streaming
+  `AssetLoadJob` (`BakeKernel`) and `NavBuilds::request_asset(AssetLoadRequest)`. Native disk I/O
+  runs on worker threads when enabled; browser streams poll `ByteStream::try_next` and slice large
+  chunks in bounded steps. Hash mismatches fail with `NavError::InputHashMismatch` without
+  publishing. Offline CLI tool: `crates/nav-bake` (`efe-nav-bake`).
 - Top-down 2D generation (`bake::topdown`): `TopDownInput`, `Polygon2`, `Zone2`, `TopDownProfile`,
   `TopDownBakeConfig`, `TopDownSettingsQ`, `NormalizedTopDown`, `TopDownInputError`, `RingKind`,
   `TopDownJob` (steppable validation, hole/obstacle handling, exact integer radius erosion,
@@ -375,5 +382,5 @@ draw them, each behind a Cargo feature, so that a server build gets no renderer:
 
 `examples/navigation` (`cargo run -p navigation_demo`) shows all three modes, with switches for the
 layers and for the work per tick. Press `M` in the `TopDown2D` scene to switch between the authored
-polygon mesh and the version generated from its outline with `BakeJob` (`radius = 0.45`, mud zone
-and door link).
+polygon mesh and `assets/navigation/topdown-room.efnav`, loaded asynchronously via
+`NavBuilds::request_asset` and verified against the outline's canonical source hash.

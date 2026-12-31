@@ -6,9 +6,12 @@
 use efeengine_core::math::{Vec2, Vec3};
 use efeengine_core::prelude::*;
 use efeengine_navigation::{
-    AREA_COST_ONE_Q8, FilterId, MapId, NavConfig, NavDebugLayers, NavDebugStats, NavFilter, NavMode, NavPoint, Navigation,
-    NavigationPlugin, PathQuery, RequestId, RequestPriority, RequestStatus,
+    AREA_COST_ONE_Q8, AssetLoadRequest, BakeBudget, BakeId, BakeSchedulerConfig, BuildStatus, FilterId, MapId, NavBuilds, NavConfig,
+    NavDebugLayers, NavDebugStats, NavFilter, NavMode, NavPoint, Navigation, NavigationPlugin, PathQuery, RequestId, RequestPriority,
+    RequestStatus,
 };
+use efeengine_platform::Bytes;
+use efeengine_platform::fs::{AssetStore, Key, MemoryAssets};
 
 use crate::controls::Controls;
 use crate::maps::DemoScene;
@@ -34,13 +37,19 @@ pub struct DemoState {
     pub scene: DemoScene,
     /// Map handles inserted into [`Navigation`], indexed by `DemoScene::index`.
     pub maps: [MapId; 5],
-    /// Secondary outline-generated `TopDown2D` map toggled with `M`.
+    /// Secondary top-down map loaded asynchronously from `assets/navigation/topdown-room.efnav` (`M`).
     pub topdown_baked_map: MapId,
-    /// When `true` and on [`DemoScene::TopDown2DRoom`], use the outline-generated map.
+    /// Pending asset load job for [`Self::topdown_baked_map`], if still loading.
+    pub topdown_baked_load: Option<BakeId>,
+    /// Verified canonical input hash reported after loading `topdown-room.efnav`.
+    pub topdown_baked_hash: Option<[u8; 32]>,
+    /// Load error message if `topdown-room.efnav` failed verification.
+    pub topdown_baked_error: Option<String>,
+    /// When `true` and on [`DemoScene::TopDown2DRoom`], use the `.efnav` map once loaded.
     pub topdown_use_baked: bool,
-    /// Region count of the outline-generated `TopDown2D` map (shown in HUD).
+    /// Region count of the `.efnav` `TopDown2D` map (shown in HUD).
     pub topdown_baked_regions: usize,
-    /// Conservative clearance-loss upper bound of the outline-generated `TopDown2D` map.
+    /// Conservative clearance-loss upper bound of the `.efnav` `TopDown2D` map.
     pub topdown_baked_loss: f32,
     /// Weighted filter making area 1 cost 3× as much as area 0.
     pub filter: FilterId,
@@ -84,7 +93,7 @@ pub struct DemoState {
 impl DemoState {
     /// Return the live [`MapId`] of the current scene.
     pub fn active_map(&self) -> MapId {
-        if self.scene == DemoScene::TopDown2DRoom && self.topdown_use_baked {
+        if self.scene == DemoScene::TopDown2DRoom && self.topdown_use_baked && self.topdown_baked_map.is_valid() {
             self.topdown_baked_map
         } else {
             self.maps[self.scene.index()]
@@ -254,9 +263,8 @@ pub fn weighted_filter() -> NavFilter {
     f
 }
 
-/// Construct a [`Navigation`] resource preloaded with all 5 authored demo maps plus the
-/// outline-generated top-down map.
-pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; 5], MapId, usize, f32, FilterId) {
+/// Construct a [`Navigation`] resource preloaded with all 5 authored demo maps.
+pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; 5], FilterId) {
     let cfg = NavConfig {
         work_per_tick: work_per_tick.max(1),
         concurrent_searches: 4,
@@ -267,25 +275,38 @@ pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; 5], MapId, u
     };
     let mut nav = Navigation::new(cfg);
     let maps = DemoScene::ALL.map(|scene| nav.insert_map(scene.slug(), scene.build_mesh()).expect("insert demo map"));
-    let baked = crate::maps::build_room_with_hole_2d_baked();
-    let baked_regions = baked.mesh.region_count();
-    let baked_loss = baked.max_clearance_loss;
-    let baked_map = nav.insert_map("topdown2d_baked", baked.mesh).expect("insert baked topdown map");
     let filter = nav.register_filter("weighted", weighted_filter()).expect("register filter");
-    (nav, maps, baked_map, baked_regions, baked_loss, filter)
+    (nav, maps, filter)
+}
+
+/// Queue asynchronous loading of `assets/navigation/topdown-room.efnav` with expected source hash.
+fn request_topdown_asset(builds: &mut NavBuilds) -> BakeId {
+    let key = Key::parse(crate::maps::TOPDOWN_BAKED_ASSET_KEY).expect("valid asset key");
+    let bytes: Bytes = crate::maps::TOPDOWN_BAKED_EFNAV.into();
+    let store: std::sync::Arc<dyn AssetStore> = std::sync::Arc::new(MemoryAssets::new([(key.clone(), bytes)]));
+    let expected_hash = crate::maps::topdown_room_expected_hash();
+    let req = AssetLoadRequest::for_map("topdown2d_baked", store, key, Some(expected_hash)).with_input_revision(1);
+    builds.request_asset(req).expect("queue topdown .efnav asset load")
 }
 
 /// Replace the active [`Navigation`] resource with a new `work_per_tick` budget and re-submit.
 pub fn cycle_budget(cx: &mut Ctx<'_>) {
+    let old_baked_mesh = cx
+        .resources
+        .get::<DemoState>()
+        .and_then(|s| s.topdown_baked_map.is_valid().then_some(s.topdown_baked_map))
+        .and_then(|id| cx.resources.get::<Navigation>().and_then(|n| n.snapshot(id).ok()))
+        .map(|snap| snap.mesh().clone());
     let Some(state) = cx.resources.get_mut::<DemoState>() else { return };
     let next_idx = BUDGET_PRESETS.iter().position(|&b| b == state.work_per_tick).map_or(0, |i| (i + 1) % BUDGET_PRESETS.len());
     let next_budget = BUDGET_PRESETS[next_idx];
-    let (mut nav, maps, baked_map, baked_regions, baked_loss, filter) = build_navigation(next_budget);
+    let (mut nav, maps, filter) = build_navigation(next_budget);
     state.work_per_tick = next_budget;
     state.maps = maps;
-    state.topdown_baked_map = baked_map;
-    state.topdown_baked_regions = baked_regions;
-    state.topdown_baked_loss = baked_loss;
+    state.topdown_baked_map = match old_baked_mesh {
+        Some(mesh) => nav.insert_map("topdown2d_baked", mesh).expect("re-insert loaded .efnav map"),
+        None => MapId::INVALID,
+    };
     state.filter = filter;
     state.active_request = None;
     state.burst_requests.clear();
@@ -293,22 +314,27 @@ pub fn cycle_budget(cx: &mut Ctx<'_>) {
     cx.resources.insert(nav);
 }
 
-/// Install the headless navigation runtime, all 5 authored maps, the baked top-down map and `DemoState`.
+/// Install the headless navigation runtime, all 5 authored maps, async `.efnav` load and `DemoState`.
 pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
-    let (mut nav, maps, baked_map, baked_regions, baked_loss, filter) = build_navigation(controls.work_per_tick);
+    let (mut nav, maps, filter) = build_navigation(controls.work_per_tick);
     if !engine.has_plugin("efeengine-navigation") {
         let cfg = *nav.config();
-        engine.add_plugin(NavigationPlugin::with_config(cfg)).expect("navigation plugin");
+        let build_cfg = BakeSchedulerConfig { use_workers: false, cooperative_budget: BakeBudget::work(256), ..Default::default() };
+        engine.add_plugin(NavigationPlugin::with_config(cfg).with_build_config(build_cfg)).expect("navigation plugin");
     }
+    let load_id = engine.resources_mut().get_mut::<NavBuilds>().map(request_topdown_asset);
     let scene = controls.scene;
     let (start, goal) = scene.presets()[0];
     let mut state = DemoState {
         scene,
         maps,
-        topdown_baked_map: baked_map,
+        topdown_baked_map: MapId::INVALID,
+        topdown_baked_load: load_id,
+        topdown_baked_hash: None,
+        topdown_baked_error: None,
         topdown_use_baked: controls.baked,
-        topdown_baked_regions: baked_regions,
-        topdown_baked_loss: baked_loss,
+        topdown_baked_regions: 0,
+        topdown_baked_loss: 0.0,
         filter,
         layers: NavDebugLayers::ALL,
         work_per_tick: controls.work_per_tick.max(1),
@@ -357,7 +383,30 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
             }
 
             let Some(mut state) = cx.resources.remove::<DemoState>() else { return };
+            let load_status = state.topdown_baked_load.and_then(|id| cx.resources.get::<NavBuilds>().and_then(|b| b.status(id).ok()));
             if let Some(nav) = cx.resources.get_mut::<Navigation>() {
+                if let Some(st) = load_status {
+                    match st {
+                        BuildStatus::Published { map, input_hash, max_clearance_loss, .. } => {
+                            state.topdown_baked_map = map;
+                            state.topdown_baked_regions = nav.snapshot(map).map_or(0, |s| s.mesh().region_count());
+                            state.topdown_baked_loss = max_clearance_loss;
+                            state.topdown_baked_hash = Some(input_hash);
+                            state.topdown_baked_load = None;
+                            if state.topdown_use_baked && state.scene == DemoScene::TopDown2DRoom {
+                                state.submit_primary(nav);
+                            }
+                        }
+                        BuildStatus::Failed(err) => {
+                            state.topdown_baked_error = Some(err.to_string());
+                            state.topdown_baked_load = None;
+                        }
+                        BuildStatus::Cancelled | BuildStatus::Superseded => {
+                            state.topdown_baked_load = None;
+                        }
+                        BuildStatus::Queued | BuildStatus::Running { .. } | BuildStatus::ReadyToPublish { .. } => {}
+                    }
+                }
                 if fire_autoplay {
                     match state.autoplay_step % 3 {
                         1 => state.next_preset(nav),

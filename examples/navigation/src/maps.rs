@@ -376,6 +376,24 @@ pub fn topdown_room_outline() -> TopDownInput {
     TopDownInput { walkable: vec![main_room, annex], obstacles: Vec::new(), zones: vec![mud_zone], links: vec![door] }
 }
 
+/// Committed `.efnav` asset baked from `assets/navigation/topdown-room.navsrc` via `efe-nav-bake`.
+pub const TOPDOWN_BAKED_EFNAV: &[u8] = include_bytes!("../assets/navigation/topdown-room.efnav");
+
+/// Logical asset key used when loading [`TOPDOWN_BAKED_EFNAV`] through `efeengine_platform::fs`.
+pub const TOPDOWN_BAKED_ASSET_KEY: &str = "navigation/topdown-room.efnav";
+
+/// Canonical source hash expected for [`TOPDOWN_BAKED_EFNAV`].
+pub fn topdown_room_expected_hash() -> [u8; 32] {
+    efeengine_navigation::NormalizedTopDown::new(
+        &topdown_room_outline(),
+        Quantizer::meters(),
+        TopDownBakeConfig::new(0.45).with_cell_sizes(0.25, 4.0),
+        BakeLimits::default(),
+    )
+    .expect("valid top-down room outline")
+    .input_hash()
+}
+
 /// Generate the top-down 2D room from its polygon outline via [`BakeJob`] (radius `0.45`).
 pub fn build_room_with_hole_2d_baked() -> BakedMap {
     let cfg = BakeConfig::top_down(0.45).with_top_down(TopDownBakeConfig::new(0.45).with_cell_sizes(0.25, 4.0));
