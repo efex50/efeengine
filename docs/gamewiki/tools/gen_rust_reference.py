@@ -31,6 +31,7 @@ CRATES = [
     ("ui", "efeengine-ui", "efeengine_ui", ["--features", "fallback,editor"]),
     ("ui-core", "efeui-core", "efeui_core", []),
     ("world-ui", "efeengine-world-ui", "efeengine_world_ui", []),
+    ("particles", "efeengine-particles", "efeengine_particles", []),
     ("render3d", "efeengine-render3d", "efeengine_render3d", ["--features", "shader-mods"]),
     ("physics2d", "efeengine-physics2d", "efeengine_physics2d", []),
     ("physics3d", "efeengine-physics3d", "efeengine_physics3d", []),

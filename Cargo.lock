@@ -858,6 +858,7 @@ name = "coin_dash"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-particles",
  "efeengine-ui",
  "efeengine-world-ui",
 ]
@@ -1667,6 +1668,7 @@ dependencies = [
  "efeengine-audio",
  "efeengine-core",
  "efeengine-multiplayer",
+ "efeengine-particles",
  "efeengine-physics2d",
  "efeengine-physics3d",
  "efeengine-platform",
@@ -1707,6 +1709,13 @@ dependencies = [
  "trybuild",
  "tungstenite",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "efeengine-particles"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
 ]
 
 [[package]]
@@ -1761,6 +1770,7 @@ name = "efeengine-render3d"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "efeengine-particles",
  "efeengine-platform",
  "efeengine-shader-build",
  "efeengine-shaders",
