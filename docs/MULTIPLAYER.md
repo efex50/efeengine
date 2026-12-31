@@ -1,7 +1,8 @@
 # Multiplayer: design and roadmap
 
-Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP and
-WebSocket transports, per-peer `Framing` with `LinkFragments`/`Whole`, bounded outbox with a
+Status: built in `crates/multiplayer` (replication, inputs, prediction, system sides, rooms; TCP, UDP,
+WebSocket and optional native `renet` + `renet_netcode` transports, `TransportMux`, per-peer
+`Framing` with `LinkFragments`/`Whole` and room-envelope propagation, bounded outbox with a
 reserved large-message slot, `Transport::begin_tick`, and the reusable `tests/transport_contract/`
 suite). Its `structure.md` describes what exists. The rest of this document is the original plan:
 the roadmap boxes and "what the engine lacks" were not revised item by item.
@@ -17,11 +18,18 @@ was measured with it, on one machine:
 - 50 native bots and one rendering client on one server: the server used 22-30% of one core and about 20 MB.
 - A browser player (Chromium, Firefox) and a native bot agree on the scores (`tests/web/run.mjs`).
 
-Not built: server-side TLS termination or authentication, WebTransport. The native `WebSocketClient`
+Not built: server-side TLS termination, Internet token issuer / browser ticket admission, WebTransport.
+The optional native `renet` feature adds encrypted, token-authenticated UDP (`transport::renet`,
+using `renet` 2.0.1 and `renet_netcode` 2.0.1 with local key token generation for tests and LAN;
+builds without the feature do not pull it in). The native `WebSocketClient`
 supports `wss://` (feature `websocket-tls`, turned on by `websocket`, using `rustls` with `ring`
 and `webpki-roots`, plus optional `WebSocketConfig::extra_root_certs`), so native and browser
 clients can connect to the same `wss://` URL behind a TLS reverse proxy. The per-client byte budget
 and interest radius, and smoothing of corrections, are built (see `crates/multiplayer/structure.md`).
+
+`renet` notes for server owners: bind to `0.0.0.0` only together with `public_addresses`, because a
+connect token must name the address it is for. `renetcode` logs an error for every packet it cannot
+decode, so set the `renetcode` log target to `off` on a public server; anyone can send it junk.
 
 ## The idea
 
@@ -127,9 +135,46 @@ Components:
 - **Round trip**: `ClientSession::round_trip()` gives the smoothed round trip, the link's plus the wait for the next frame on both sides. No new packet fields (`crates/multiplayer/structure.md`, `tests/round_trip.rs`).
 - **Resync after a pause**: a client that stops running, such as a hidden browser tab, is dropped by the server after `Config::idle_timeout`. When it runs again it jumps ahead as after the handshake (`ClientStats::resyncs`); a game that should rejoin calls `reconnect` (`tests/absence.rs`).
 
+## Physics (`efeengine-net-physics`)
+
+Authoritative multiplayer physics and opt-in 2D character prediction live in `crates/net-physics`
+(features `dim2` and `dim3`). It pulls in no rendering crates and works headless on servers and on
+`wasm32` clients; games without `MultiplayerPlugin` or without this crate pay nothing.
+
+- **Authoritative dynamic bodies (C1):** attach `NetworkBody`, `Replicated`, and `NetworkPose2d`
+  (16 bytes) or `NetworkPose3d` (32 bytes) on the server. `NetPhysics2dPlugin` / `NetPhysics3dPlugin`
+  register the pose component as `Replicate::INTERPOLATED` with a typed interpolator (shortest-arc
+  angle in 2D, canonical positive-hemisphere shortest-path slerp in 3D, snapping on `discontinuity`
+  or non-finite input). Do **not** mark dynamic rigid-body transforms as `PREDICTED`: multiplayer
+  replay invokes only the registered simulation callback, not the full Rapier step.
+- **Schedule order & single smoothing:** server pose capture runs in `FixedUpdate` at
+  `order::PHYSICS + 10` (after physics writeback, before `NET_CAPTURE`). Sleeping and fixed bodies
+  capture their final pose once and then stop stamping `Changed<NetworkPose*>`, sending zero bytes.
+  Client presentation writes `Transform` / `Transform3D` in `PostUpdate` at `order::TRANSFORM - 1`
+  and disables `PreviousTransform` / `PreviousTransform3D` so each remote body gets strictly one
+  smoothing pass. Do not attach `RigidBody2D` / `RigidBody3D` to remote replicated bodies (use
+  `CosmeticPhysics` for purely local debris).
+- **Teleports:** `teleport_body_2d` / `teleport_body_3d` bump `discontinuity` unconditionally (even
+  for short distances or sleeping bodies with `wake_up = false`); jumps larger than
+  `NetPhysicsConfig::teleport_distance` also bump `discontinuity` automatically during capture.
+- **Unpredicted owners:** an avatar whose `NetworkPose2d` / `NetworkPose3d` is `INTERPOLATED`
+  without `PREDICTED` receives authoritative updates and presentation just like remote entities.
+- **Predicted 2D character (C2):** with `NetPhysicsConfig::predict_local_character()` (`dim2`),
+  build an immutable `StaticCollision2d` from static geometry (sorted stable collider IDs, same
+  `Physics2DConfig::length_unit` and `gravity`, optional `geometry_digest_2d` in `Config::content`)
+  and run `predict_character_2d` inside `set_simulation` on both server and client. All mutable
+  motor state (`position`, `velocity`, `grounded`, air jumps remaining, `coyote_ticks`,
+  `jump_buffer_ticks`, flags, `discontinuity`) lives in the 40-byte `CharacterMotor2d` component.
+  Static slopes, stairs, one-way platforms, jumping, coyote time, jump buffering, and ceiling bumps
+  are predicted; moving platforms, pushing dynamic bodies (`sync_character_proxy_2d` on the server),
+  and player-player collisions stay server-authoritative and reconcile smoothly via
+  `CharacterPresenter2d` (decaying position offset on `GlobalTransform` only, leaving `Transform`
+  exact for simulation). Wrap side effects in `SimStep::effect` so replay does not repeat them.
+  Not implemented yet: 3D character prediction (C3) and full Rapier rollback/snapshots (C6).
+
 ## Transport
 
-- **Native dev transport:** UDP with a small reliable layer, or TCP for the first prototype. Built: TCP, UDP and WebSocket (`crates/multiplayer/src/transport/`).
+- **Native dev transport:** UDP with a small reliable layer, or TCP for the first prototype. Built: TCP, UDP, WebSocket and optional encrypted native `renet` (`crates/multiplayer/src/transport/`), plus `TransportMux` for serving several listeners together.
 - **Browser clients:** browsers cannot open raw UDP, so they use WebSocket, which is built. WebTransport is not.
 - **Simulated network:** a test layer that adds latency, jitter and loss, so prediction is tested without a real network.
 

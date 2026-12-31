@@ -17,7 +17,7 @@ use super::{RoomId, RoomInfo, SceneCatalogue};
 use crate::input::NetInput;
 use crate::plugin::{Config, MultiplayerPlugin};
 use crate::server::ServerSession;
-use crate::transport::{Channel, PeerId, Transport, TransportEvent};
+use crate::transport::{Channel, PeerId, Transport, TransportError, TransportEvent};
 
 /// Bad or excess packets outside a room session within [`STRIKE_WINDOW`] after which a peer is
 /// disconnected.
@@ -25,6 +25,8 @@ const MAX_STRIKES: u32 = 64;
 const STRIKE_WINDOW: Duration = Duration::from_secs(10);
 /// Packets held for a peer whose transport is blocked before it is given up.
 const MAX_BACKLOG: usize = 1024;
+/// Inbound packets buffered per peer in one room's pipe between ticks.
+const MAX_PEER_INBOX_ITEMS: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct RoomsConfig {
@@ -97,6 +99,7 @@ struct Peer {
     /// Room and membership epoch.
     room: Option<(RoomId, u32)>,
     backlog: VecDeque<(Channel, Arc<[u8]>)>,
+    backlog_bytes: usize,
     lobby_since: Duration,
     tokens: f64,
     refilled: Duration,
@@ -118,6 +121,7 @@ pub struct RoomServer<I> {
     /// When players created rooms, within the window.
     creates: VecDeque<Duration>,
     now: Duration,
+    last_tick: Option<Duration>,
     input: PhantomData<fn() -> I>,
 }
 
@@ -139,6 +143,7 @@ impl<I: NetInput> RoomServer<I> {
             next_epoch: 0,
             creates: VecDeque::new(),
             now: Duration::ZERO,
+            last_tick: None,
             input: PhantomData,
         }
     }
@@ -182,9 +187,13 @@ impl<I: NetInput> RoomServer<I> {
         scene.clone_into(&mut session.scene);
         session.max_clients = self.config.max_players;
         let max_packet = self.transport.max_packet_len().saturating_sub(ROOM_ENVELOPE_LEN);
-        session.limits.max_datagram = session.limits.max_datagram.min(max_packet);
         let pipe = Pipe::default();
-        pipe.lock().max_packet = max_packet;
+        {
+            let mut state = pipe.lock();
+            state.max_packet = max_packet;
+            state.max_peer_inbox_bytes = session.limits.max_reassembled.saturating_add(session.limits.max_queued_outbound);
+            state.max_peer_inbox_items = MAX_PEER_INBOX_ITEMS;
+        }
         let info = RoomInfo { id, kind: kind.to_owned(), scene: scene.to_owned(), seed: mix(self.config.seed, id) };
         let spec = RoomSpec { id, kind: info.kind.clone(), scene: info.scene.clone(), seed: info.seed, config: session, pipe };
 
@@ -235,6 +244,10 @@ impl<I: NetInput> RoomServer<I> {
     /// Receive, step every room by `dt` seconds and send.
     pub fn update(&mut self, dt: f64) {
         self.now += Duration::from_secs_f64(dt.max(0.0));
+        let elapsed = self.last_tick.replace(self.now).map_or(Duration::ZERO, |prev| self.now.saturating_sub(prev));
+        if let Err(e) = self.transport.begin_tick(elapsed) {
+            log::warn!("room server transport begin_tick: {e}");
+        }
         self.retry_backlogs();
         self.receive();
         let ids: Vec<RoomId> = self.rooms.keys().copied().collect();
@@ -275,6 +288,7 @@ impl<I: NetInput> RoomServer<I> {
                 p.lobby_since = self.now;
                 if let Some(room) = self.rooms.get_mut(&id) {
                     room.members.remove(&peer);
+                    room.pipe.lock().framings.remove(&peer);
                 }
             }
         }
@@ -320,6 +334,7 @@ impl<I: NetInput> RoomServer<I> {
                     let new = Peer {
                         room: None,
                         backlog: VecDeque::new(),
+                        backlog_bytes: 0,
                         lobby_since: self.now,
                         tokens,
                         refilled: self.now,
@@ -345,14 +360,22 @@ impl<I: NetInput> RoomServer<I> {
 
     fn packet(&mut self, peer: PeerId, channel: Channel, data: &[u8]) {
         let limits = &self.config.session.limits;
+        let framing = self.transport.framing(peer);
         let Some(p) = self.peers.get_mut(&peer) else { return };
         if let Some((epoch, inner)) = unwrap_room(data)
             && let Some((room, current)) = p.room
             && epoch == current
         {
-            if let Some(room) = self.rooms.get(&room) {
+            if inner.len() > framing.without_overhead(ROOM_ENVELOPE_LEN).max_inbound(channel, limits) {
+                return self.strike(peer);
+            }
+            let accepted = match self.rooms.get(&room) {
                 // the room's session checks and rate-limits it
-                room.pipe.lock().inbox.push_back(TransportEvent::Packet(peer, channel, inner.into()));
+                Some(room) => room.pipe.lock().push_packet(peer, channel, inner.into()),
+                None => return,
+            };
+            if !accepted && channel.reliable() {
+                self.disconnect(peer);
             }
             return;
         }
@@ -367,7 +390,7 @@ impl<I: NetInput> RoomServer<I> {
         if data.starts_with(&ROOM_MAGIC) {
             return;
         }
-        if data.len() > limits.max_datagram {
+        if data.len() > framing.max_inbound(Channel::Control, limits).min(limits.max_datagram) {
             return self.strike(peer);
         }
         match decode(data, limits) {
@@ -391,10 +414,15 @@ impl<I: NetInput> RoomServer<I> {
         self.leave(peer);
         self.next_epoch = self.next_epoch.wrapping_add(1);
         let epoch = self.next_epoch;
+        let framing = self.transport.framing(peer).without_overhead(ROOM_ENVELOPE_LEN);
         let (Some(p), Some(r)) = (self.peers.get_mut(&peer), self.rooms.get_mut(&room)) else { return };
         p.room = Some((room, epoch));
         r.members.insert(peer);
-        r.pipe.lock().inbox.push_back(TransportEvent::Connected(peer));
+        {
+            let mut pipe = r.pipe.lock();
+            pipe.framings.insert(peer, framing);
+            pipe.inbox.push_back(TransportEvent::Connected(peer));
+        }
         let message = Message::RoomJoined { epoch, room, kind: r.info.kind.clone(), scene: r.info.scene.clone() };
         self.send_lobby(peer, &message);
     }
@@ -451,7 +479,9 @@ impl<I: NetInput> RoomServer<I> {
         p.lobby_since = self.now;
         if let Some(room) = self.rooms.get_mut(&id) {
             room.members.remove(&peer);
-            room.pipe.lock().inbox.push_back(TransportEvent::Disconnected(peer));
+            let mut pipe = room.pipe.lock();
+            pipe.framings.remove(&peer);
+            pipe.inbox.push_back(TransportEvent::Disconnected(peer));
         }
     }
 
@@ -477,36 +507,74 @@ impl<I: NetInput> RoomServer<I> {
         self.send(peer, Channel::Control, encode(&Header::default(), message).into());
     }
 
-    fn send(&mut self, peer: PeerId, channel: Channel, data: Arc<[u8]>) {
-        match self.peers.get_mut(&peer) {
-            Some(p) if !p.backlog.is_empty() => {
-                if channel.reliable() {
-                    p.backlog.push_back((channel, data));
-                    if p.backlog.len() > MAX_BACKLOG {
-                        self.disconnect(peer);
+    fn max_backlog_bytes(&self) -> usize {
+        let limits = &self.config.session.limits;
+        limits.max_reassembled.saturating_add(limits.max_queued_outbound).saturating_add(ROOM_ENVELOPE_LEN)
+    }
+
+    fn enqueue_backlog(&mut self, peer: PeerId, channel: Channel, data: Arc<[u8]>) {
+        let max_bytes = self.max_backlog_bytes();
+        let overflow = match self.peers.get_mut(&peer) {
+            Some(p) => {
+                let len = data.len();
+                match p.backlog_bytes.checked_add(len) {
+                    Some(next) if p.backlog.len() < MAX_BACKLOG && next <= max_bytes => {
+                        p.backlog_bytes = next;
+                        p.backlog.push_back((channel, data));
+                        false
                     }
+                    _ => true,
                 }
             }
-            p => match self.transport.send(peer, channel, data.clone()) {
-                Err(crate::TransportError::WouldBlock) if channel.reliable() => {
-                    if let Some(p) = p {
-                        p.backlog.push_back((channel, data));
-                    }
+            None => false,
+        };
+        if overflow {
+            self.disconnect(peer);
+        }
+    }
+
+    fn send(&mut self, peer: PeerId, channel: Channel, data: Arc<[u8]>) {
+        if self.peers.get(&peer).is_some_and(|p| !p.backlog.is_empty()) {
+            if channel.reliable() {
+                self.enqueue_backlog(peer, channel, data);
+            }
+            return;
+        }
+        match self.transport.send(peer, channel, data.clone()) {
+            Err(TransportError::WouldBlock) if channel.reliable() => {
+                self.enqueue_backlog(peer, channel, data);
+            }
+            Err(e) => {
+                log::debug!("send to {peer:?}: {e}");
+                if channel.reliable() {
+                    self.disconnect(peer);
                 }
-                Err(e) => log::debug!("send to {peer:?}: {e}"),
-                Ok(()) => {}
-            },
+            }
+            Ok(()) => {}
         }
     }
 
     fn retry_backlogs(&mut self) {
+        let mut failed = Vec::new();
         for (&peer, p) in &mut self.peers {
             while let Some((channel, data)) = p.backlog.front() {
-                if self.transport.send(peer, *channel, data.clone()) == Err(crate::TransportError::WouldBlock) {
-                    break;
+                match self.transport.send(peer, *channel, data.clone()) {
+                    Ok(()) => {
+                        let len = data.len();
+                        p.backlog_bytes = p.backlog_bytes.saturating_sub(len);
+                        p.backlog.pop_front();
+                    }
+                    Err(TransportError::WouldBlock) => break,
+                    Err(e) => {
+                        log::warn!("backlog send to {peer:?}: {e}");
+                        failed.push(peer);
+                        break;
+                    }
                 }
-                p.backlog.pop_front();
             }
+        }
+        for peer in failed {
+            self.disconnect(peer);
         }
     }
 }

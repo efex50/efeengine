@@ -12,7 +12,7 @@ use rapier2d::geometry::{BroadPhaseBvh, ColliderHandle, ColliderSet, NarrowPhase
 use rapier2d::pipeline::PhysicsPipeline;
 
 use crate::character::{CharacterController2D, CharacterMoveResult2D};
-use crate::components::ColliderShape2D;
+use crate::components::{Collider2D, ColliderShape2D};
 use crate::convert::{pose_to_rapier, validate_angle, validate_finite, validate_vec2, vec2_from_rapier, vec2_to_rapier};
 use crate::error::Physics2DError;
 use crate::events::{ColliderEntityMap, CollisionEvent2D, EventCollector, OneWayHooks, SensorEvent2D};
@@ -681,6 +681,37 @@ impl Physics2D {
             new_total_height,
             filter,
         )
+    }
+
+    /// Insert a standalone static (`Fixed`) collider directly into this physics world without
+    /// running ECS synchronization, preserving `length_unit` scaling, collision groups, and
+    /// one-way platform hooks.
+    ///
+    /// Intended for immutable static query worlds (such as client-side character prediction)
+    /// built once per geometry epoch in deterministic collider-id order.
+    pub fn insert_static_collider(
+        &mut self,
+        entity: Entity,
+        collider: &Collider2D,
+        position: Vec2,
+        rotation: f32,
+        scale: Vec2,
+    ) -> Result<ColliderHandle, Physics2DError> {
+        let pos = validate_vec2(position, "static_collider.position")?;
+        let rot = validate_angle(rotation)?;
+        let pose = pose_to_rapier(pos, rot);
+        let mut built = crate::sync_colliders::build_collider(collider, scale, pose, self.length_unit)?;
+        built.user_data = u128::from(efeengine_core::ecs::entity_to_bits(entity));
+        let handle = self.colliders.insert(built);
+        if let Some(co) = self.colliders.get(handle) {
+            let aabb = co.compute_aabb();
+            self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
+        }
+        if collider.one_way {
+            self.one_way_colliders.insert(handle);
+        }
+        self.collider_entities.insert(handle, (entity, None, collider.sensor));
+        Ok(handle)
     }
 
     // ---- Advanced raw Rapier accessors (follow rapier2d 0.36.1) ----

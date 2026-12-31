@@ -1,12 +1,14 @@
 # `efeengine-navigation`
 
 Opt-in, headless navigation crate providing quantized integer geometry, authored waypoint graphs
-and convex polygon meshes, bounded nearest-point lookup, incremental weighted A* search and funnel
-smoothing (WP0, WP1 and WP4 of `docs/reports/2026-12-31-navigation.md`).
+and convex polygon meshes, bounded nearest-point lookup, incremental weighted A* search, funnel
+smoothing, the runtime `Navigation` scheduler plugin, and an optional `nav` Büke scripting bridge
+(WP0, WP1, WP3, WP4 and WP11 of `docs/reports/2026-12-31-navigation.md`).
 
-Depends on `efeengine-core` (`default-features = false`) and `thiserror`. No optional features
-exist yet; plugin scheduling, `.efnav` assets, baking, physics/scene adapters, Büke scripting and
-debug drawing belong to later packages.
+Depends on `efeengine-core` (`default-features = false`) and `thiserror`. The single optional
+Cargo feature is `scripts` (enables `src/scripting/` and `NavigationPlugin::with_scripts`).
+`.efnav` assets, baking, physics/scene adapters, ECS agent following, dynamic obstacles and debug
+drawing belong to later packages.
 
 ## Modules (acyclic DAG)
 
@@ -29,21 +31,35 @@ src/
 │   ├── mesh.rs         # Immutable `NavMesh` and cloneable `NavSnapshot`
 │   ├── validate.rs     # `validate_mesh` structural, convexity, winding, reciprocal portal and BVH checks
 │   └── builder.rs      # `NavGraphBuilder` (waypoints, polygons, surfaces, portals, `connect_shared_edges`, `add_link`, canonical build)
-└── query/
-    ├── mod.rs
-    ├── filter.rs       # `NavFilter`, `AREA_COST_ONE_Q8`, area/capability/link checks
-    ├── path.rs         # `PathOutcome`, `PartialReason`, `PathPoint`, `PathAction`, reusable `NavPath`
-    ├── heap.rs         # Fixed-capacity `IndexedMinHeap` with total deterministic `HeapKey`
-    ├── scratch.rs      # O(1)-reset stamped lookup table and reusable buffers (`SearchScratch`)
-    ├── nearest.rs      # `NavLocation`, `NearestQuery`, cooperative `NearestState`, `nearest_point`
-    ├── corridor.rs     # Corridor polygon/portal validation, area/height boundary insertion, midpoint fallback
-    ├── funnel.rs       # Incremental integer-predicate funnel smoothing, action splits, surface walk merge
-    └── astar.rs        # `PathQuery`, `SearchProgress`, incremental `NavSearch`, `find_path_blocking`
+├── query/
+│   ├── mod.rs
+│   ├── filter.rs       # `NavFilter`, `AREA_COST_ONE_Q8`, area/capability/link checks
+│   ├── path.rs         # `PathOutcome`, `PartialReason`, `PathPoint`, `PathAction`, reusable `NavPath`
+│   ├── heap.rs         # Fixed-capacity `IndexedMinHeap` with total deterministic `HeapKey`
+│   ├── scratch.rs      # O(1)-reset stamped lookup table and reusable buffers (`SearchScratch`)
+│   ├── nearest.rs      # `NavLocation`, `NearestQuery`, `NearestSearch`, `nearest_point`, stack-based `nearest_point_stack`
+│   ├── corridor.rs     # Corridor polygon/portal validation, area/height boundary insertion, midpoint fallback
+│   ├── funnel.rs       # Incremental integer-predicate funnel smoothing, action splits, surface walk merge
+│   └── astar.rs        # `PathQuery`, `SearchProgress`, incremental `NavSearch` (`try_begin`/`try_finish_into` reclaim scratch), `find_path_blocking`
+├── runtime/
+│   ├── mod.rs
+│   ├── stats.rs        # `RequestKind`, `RequestStatus`, `PathValidity`, `NavStats`
+│   ├── maps.rs         # Generational `MapTable` (staged replace/remove/scene unload) and `FilterTable`
+│   ├── requests.rs     # Lazy `ScratchPool`, `PathPool`, generational `RequestTable`, bounded owner tracking
+│   └── scheduler.rs    # `Navigation` resource, priority + urgent-reservation + owner-fair + aging fixed-tick scheduler
+├── scripting/          # (`#[cfg(feature = "scripts")]`)
+│   ├── mod.rs          # `nav` namespace registration, canonical `BukeVec2`/`BukeVec3` setup, re-exports
+│   ├── state.rs        # 63-bit owner-leased handles, status/error codes, limits, `NavScripts`, `Inner` (incl. persistent draft builders)
+│   ├── wire.rs         # Fixed-layout `NavPoint2`, `NavPoint3`, `NavAction2`, `NavAction3` LE encoding
+│   ├── maps.rs         # Mod-owned waypoint/polygon/surface/link authoring host functions
+│   ├── queries.rs      # Lookup, `nearest2/3`, `path2/3`, `status`, `reason`, `count`, `action_count`, `cost`, `point2/3`, `action2/3`, `valid`, `cancel`, `release`
+│   └── pump.rs         # Deterministic `(module_id, generation, local_seq)` pump, unload/reload cleanup, immutable read snapshot publishing
+└── plugin.rs           # `NavigationPlugin` registering `Navigation`, scene capture, publish/search and optional script systems
 ```
 
-Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph`
-(`region` → `spatial` → `mesh` → `validate` → `builder`) → `query` (`filter` / `path` / `heap` →
-`scratch` → `nearest` / `corridor` → `funnel` → `astar`) → `lib`.
+Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph` →
+`query` → `runtime` (`stats` → `maps` / `requests` → `scheduler`) → `scripting` (`state` → `wire`
+→ `maps` / `queries` → `pump` → `mod`) → `plugin` → `lib`.
 
 ## Tests
 
@@ -55,5 +71,9 @@ tests/
 ├── search.rs             # Q01-Q12, Adana 18.2 exact routes/costs, differential Dijkstra, platformer & 3D ladder links, overflow
 ├── partial.rs            # Unreachable, GoalOutside, SearchLimit and zero-progress partial rules
 ├── funnel.rs             # Hole avoidance, U-room, area boundaries, 3D slope seam, action splits, narrow slit portals
-└── determinism.rs        # Thread-scoped counting allocator zero-alloc check and 100x tie/order/budget invariance
+├── determinism.rs        # Thread-scoped counting allocator zero-alloc check and 100x tie/order/budget invariance
+├── scheduler.rs          # Idle/post-warmup zero-alloc, map replacement while running, scratch reclaim on failures, TTL, priorities, fairness, 100x determinism
+├── plugin.rs             # Empty plugin, scene unload on 0-step frame, 30/60/144 Hz completion tick invariance
+├── scripting.rs          # (`scripts`) All 3 modes, mod map/polygon/link authoring, cancel, wire-vec coexistence, docs/NAVIGATION.md Büke example
+└── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
 ```

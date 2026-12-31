@@ -119,25 +119,42 @@ pub struct NavSearch {
 }
 
 impl NavSearch {
-    /// Validate inputs and initialize an incremental search reusing `scratch`.
-    pub fn begin(snapshot: NavSnapshot, query: PathQuery, filter: NavFilter, mut scratch: SearchScratch) -> Result<Self, NavError> {
+    /// Validate that inputs are consistent and initialize an incremental search reusing `scratch`.
+    ///
+    /// On error, returns `scratch` alongside the [`NavError`] so pooling callers never lose buffers.
+    #[allow(clippy::result_large_err)] // Returning scratch inline avoids heap allocation on error.
+    pub fn try_begin(
+        snapshot: NavSnapshot,
+        query: PathQuery,
+        filter: NavFilter,
+        mut scratch: SearchScratch,
+    ) -> Result<Self, (NavError, SearchScratch)> {
         let mesh = snapshot.mesh();
-        filter.validate()?;
-        query.start_extent.validate()?;
-        query.goal_extent.validate()?;
-        if query.max_states == 0 {
-            return Err(NavError::InvalidArgument);
-        }
         let mode = mesh.mode();
-        if !query.start.matches_mode(mode) || !query.goal.matches_mode(mode) {
-            return Err(NavError::WrongDimension);
-        }
-        // Validate coordinates early (even if goal is outside extent, non-finite/out-of-range fails).
-        let _start_q = mesh.quantizer().quantize_point(mode, query.start)?;
-        let goal_q = mesh.quantizer().quantize_point(mode, query.goal)?;
+        let init_check = (|| -> Result<QPoint, NavError> {
+            filter.validate()?;
+            query.start_extent.validate()?;
+            query.goal_extent.validate()?;
+            if query.max_states == 0 {
+                return Err(NavError::InvalidArgument);
+            }
+            if !query.start.matches_mode(mode) || !query.goal.matches_mode(mode) {
+                return Err(NavError::WrongDimension);
+            }
+            // Validate coordinates early (even if goal is outside extent, non-finite/out-of-range fails).
+            let _start_q = mesh.quantizer().quantize_point(mode, query.start)?;
+            mesh.quantizer().quantize_point(mode, query.goal)
+        })();
+        let goal_q = match init_check {
+            Ok(g) => g,
+            Err(e) => return Err((e, scratch)),
+        };
 
         scratch.clear();
-        let proj_start = NearestState::init(mesh, query.start, query.start_extent, query.start_region_hint, &mut scratch.bvh_stack)?;
+        let proj_start = match NearestState::init(mesh, query.start, query.start_extent, query.start_region_hint, &mut scratch.bvh_stack) {
+            Ok(s) => s,
+            Err(e) => return Err((e, scratch)),
+        };
         let effective_max_states = (query.max_states as usize).min(scratch.state_capacity());
 
         Ok(Self {
@@ -159,6 +176,11 @@ impl NavSearch {
             graph_cost: 0,
             best_partial: None,
         })
+    }
+
+    /// Validate inputs and initialize an incremental search reusing `scratch`.
+    pub fn begin(snapshot: NavSnapshot, query: PathQuery, filter: NavFilter, scratch: SearchScratch) -> Result<Self, NavError> {
+        Self::try_begin(snapshot, query, filter, scratch).map_err(|(err, _)| err)
     }
 
     /// Execute up to `work.remaining()` deterministic work units.
@@ -477,13 +499,14 @@ impl NavSearch {
         Ok((path, scratch))
     }
 
-    /// Consume the finished search and write its result into a caller-owned reusable [`NavPath`].
+    /// Consume the finished search and write its result into `out`, returning `scratch` even on error.
     ///
-    /// Returns `Err(NavError::Limit)` if `out` lacks capacity; performs zero heap allocations when
-    /// `out` was pre-allocated with sufficient capacity.
-    pub fn finish_into(self, out: &mut NavPath) -> Result<SearchScratch, NavError> {
+    /// Returns `Err((NavError::Limit, scratch))` if `out` lacks capacity; performs zero heap
+    /// allocations when `out` was pre-allocated with sufficient capacity.
+    #[allow(clippy::result_large_err)] // Returning scratch inline avoids heap allocation on error.
+    pub fn try_finish_into(self, out: &mut NavPath) -> Result<SearchScratch, (NavError, SearchScratch)> {
         if !matches!(self.phase, SearchPhase::Done) {
-            return Err(NavError::NotReady);
+            return Err((NavError::NotReady, self.scratch));
         }
         let mesh = self.snapshot.mesh();
         let mode = mesh.mode();
@@ -496,23 +519,38 @@ impl NavSearch {
         out.reached_goal = q.dequantize_point(mode, self.reached_pt_q);
         out.graph_cost = self.graph_cost;
 
-        for &rp in &self.scratch.raw_points {
-            out.push_point_checked(PathPoint { position: q.dequantize_point(mode, rp.pos), area: rp.area, action: rp.action }, false)?;
-        }
-        for &rr in &self.scratch.corridor_refs {
-            out.push_corridor_checked(rr, false)?;
-        }
-        for &pa in &self.scratch.pending_actions {
-            out.push_action_checked(pa.to_path_action(mode, q), false)?;
-        }
-        for &tile in &self.scratch.traversed_tiles {
-            out.push_tile_checked(tile, false)?;
-        }
-        for &link_id in &self.scratch.traversed_links {
-            out.push_link_checked(link_id, false)?;
+        let copy = (|| -> Result<(), NavError> {
+            for &rp in &self.scratch.raw_points {
+                out.push_point_checked(PathPoint { position: q.dequantize_point(mode, rp.pos), area: rp.area, action: rp.action }, false)?;
+            }
+            for &rr in &self.scratch.corridor_refs {
+                out.push_corridor_checked(rr, false)?;
+            }
+            for &pa in &self.scratch.pending_actions {
+                out.push_action_checked(pa.to_path_action(mode, q), false)?;
+            }
+            for &tile in &self.scratch.traversed_tiles {
+                out.push_tile_checked(tile, false)?;
+            }
+            for &link_id in &self.scratch.traversed_links {
+                out.push_link_checked(link_id, false)?;
+            }
+            Ok(())
+        })();
+        if let Err(err) = copy {
+            out.clear();
+            return Err((err, self.scratch));
         }
         out.recompute_length();
         Ok(self.scratch)
+    }
+
+    /// Consume the finished search and write its result into a caller-owned reusable [`NavPath`].
+    ///
+    /// Returns `Err(NavError::Limit)` if `out` lacks capacity; performs zero heap allocations when
+    /// `out` was pre-allocated with sufficient capacity.
+    pub fn finish_into(self, out: &mut NavPath) -> Result<SearchScratch, NavError> {
+        self.try_finish_into(out).map_err(|(err, _)| err)
     }
 
     /// Abort the search and reclaim its reusable [`SearchScratch`] without allocation.

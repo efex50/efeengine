@@ -19,8 +19,6 @@ pub mod client;
 #[cfg(feature = "client")]
 mod hud;
 #[cfg(all(feature = "server", not(target_family = "wasm")))]
-pub mod mux;
-#[cfg(all(feature = "server", not(target_family = "wasm")))]
 pub mod server;
 #[cfg(feature = "client")]
 mod stick;
