@@ -122,7 +122,16 @@ fn topdown_outline_generated_variant_switches_and_keeps_clearance() {
     )
     .unwrap();
 
-    // Authored first, then switch to outline-generated via `toggle_topdown_source`.
+    // Run a few frames so the async `topdown-room.efnav` asset finishes streaming and publishes.
+    engine.run_frames(15, 1.0 / 60.0);
+    {
+        let state = engine.resources().get::<DemoState>().unwrap();
+        assert!(state.topdown_baked_error.is_none(), "unexpected .efnav load error: {:?}", state.topdown_baked_error);
+        assert!(state.topdown_baked_map.is_valid(), "topdown-room.efnav did not publish in time");
+        assert_eq!(state.topdown_baked_hash, Some(norm.input_hash()));
+    }
+
+    // Authored first, then switch to the `.efnav` map via `toggle_topdown_source`.
     let authored_map = engine.resources().get::<DemoState>().unwrap().active_map();
     {
         let mut state = engine.resources_mut().remove::<DemoState>().unwrap();

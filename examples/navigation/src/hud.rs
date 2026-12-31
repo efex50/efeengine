@@ -47,12 +47,18 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
     let ds = state.debug_stats;
     let title = if state.scene == crate::DemoScene::TopDown2DRoom {
         if state.topdown_use_baked {
-            format!(
-                "{} · generated · {} regions · loss <= {:.2}",
-                state.scene.label(),
-                state.topdown_baked_regions,
-                state.topdown_baked_loss
-            )
+            if let Some(err) = &state.topdown_baked_error {
+                format!("{} · .efnav error: {err}", state.scene.label())
+            } else if state.topdown_baked_map.is_valid() {
+                format!(
+                    "{} · .efnav · {} regions · loss <= {:.2}",
+                    state.scene.label(),
+                    state.topdown_baked_regions,
+                    state.topdown_baked_loss
+                )
+            } else {
+                format!("{} · loading .efnav…", state.scene.label())
+            }
         } else {
             format!("Navigation Demo — {}", state.scene.label())
         }

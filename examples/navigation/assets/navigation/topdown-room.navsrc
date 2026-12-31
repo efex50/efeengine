@@ -1,0 +1,58 @@
+(
+    format_version: 1,
+    mode: TopDown2D,
+    quantizer: (
+        origin: (0.0, 0.0, 0.0),
+        quanta_per_unit: 1024,
+    ),
+    top_down: Some((
+        radius: 0.45,
+        skin: 0.0,
+        min_cell_size: 0.25,
+        max_cell_size: 4.0,
+        merge_regions: true,
+    )),
+    walkable: [
+        (
+            outer: [(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (-10.0, 10.0)],
+            holes: [
+                [(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)],
+            ],
+            area: 0,
+            source_id: 1,
+        ),
+        (
+            outer: [(11.5, -4.0), (15.5, -4.0), (15.5, 4.0), (11.5, 4.0)],
+            holes: [],
+            area: 0,
+            source_id: 2,
+        ),
+    ],
+    obstacles: [],
+    zones: [
+        (
+            outer: [(2.0, -2.0), (10.0, -2.0), (10.0, 2.0), (2.0, 2.0)],
+            holes: [],
+            area: 1,
+            priority: 1,
+            source_id: 10,
+        ),
+    ],
+    links: [
+        (
+            id: 10,
+            from: (10.0, 0.0),
+            to: (11.5, 0.0),
+            snap_extent: (horizontal: 1.5, up: 0.0, down: 0.0),
+            direction: Both,
+            kind: Door,
+            required_capabilities: 0,
+            area: 0,
+            traversal_cost: 2000,
+            user_tag: 10,
+            enabled: true,
+            initial_velocity: None,
+            duration_ticks: 12,
+        ),
+    ],
+)

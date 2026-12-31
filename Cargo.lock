@@ -1641,6 +1641,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "efe-nav-bake"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-navigation",
+ "efeengine-platform",
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "efe-net-protocol"
 version = "0.1.0"
 
@@ -3802,6 +3813,7 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-navigation",
+ "efeengine-platform",
  "efeengine-render3d",
  "efeengine-ui",
  "web-sys",

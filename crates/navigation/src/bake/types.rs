@@ -492,6 +492,9 @@ pub enum BakeError {
     /// Structural error detected while validating the produced [`NavMesh`].
     #[error("topology error: {0}")]
     Topology(#[from] TopologyError),
+    /// Error reading, verifying, decoding or validating an `.efnav` navigation asset.
+    #[error("navigation asset error: {message}")]
+    Asset { code: NavError, message: String },
     /// A background worker panicked or disconnected before returning a result.
     #[error("bake worker failed: {message}")]
     WorkerFailed { message: String },
