@@ -9,6 +9,7 @@ the world are components from `efeengine-world-ui`.
 | React to clicks, keep text up to date, write view functions | [signals.md](signals.md) |
 | Change colours, classes, hover states, fonts | [theme.md](theme.md) |
 | Name tags, health bars, damage numbers over entities | [world-ui.md](world-ui.md) |
+| Use your own UI, iced directly, another toolkit, or DOM without `efeengine-ui` | [own-ui.md](own-ui.md) |
 
 ## Setup and backends
 
@@ -64,6 +65,9 @@ fn main() {
 ```
 
 Also `set_value`, `set_text`, `set_checked`, `submit`, `value(key)`.
+
+To skip `efeengine-ui` and the editor entirely (bare engine, `RenderOverlay`, iced directly, or
+own DOM UI), see [own-ui.md](own-ui.md).
 
 Full signatures: [plugin](../../reference/rust/ui/plugin.md),
 [testing](../../reference/rust/ui/testing.md). Longer docs: [UI API](../../../ui/API.md).

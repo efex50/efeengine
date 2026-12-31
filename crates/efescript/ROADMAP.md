@@ -80,7 +80,7 @@ _Done 2026-11-15 in the new crate `crates/efevm` (spec: `crates/efevm/SPEC.md`):
 - [x] E1.5 `run(budget) -> Exit`: `Halt(code)`, `Yield`, `Budget` (resumable), `Trap(kind)`. Typed traps: out-of-bounds, division by zero, stack overflow, unreachable, bad host call.
 - [x] E1.6 Complete integer and control set: mul, signed and unsigned div and rem, shifts, rotates, not, neg, count-leading/trailing-zeros, popcount, sign and zero extension, signed and unsigned comparisons, conditional select, jump table, indirect call through a function table. Arithmetic sets no hidden flags; comparisons produce a value or feed the branch directly.
 - [x] E1.7 Floating point: `f32` and `f64` arithmetic, comparisons and conversions.
-- [ ] E1.8 Builds and passes its tests on `wasm32-unknown-unknown`; CI checks it. _Open: `scripts/test_wasm_vm.sh` passes locally on 2026-12-25 (the efevm, efemod and buke tests on wasm32, in node). CI has not run yet for this branch, so the box stays open until it does._
+- [x] E1.8 Builds and passes its tests on `wasm32-unknown-unknown`; CI checks it. _Done: `scripts/test_wasm_vm.sh` runs in the "Wasm check" job of `rust.yml`; green on `main` at 02b3a18 (2026-12-31)._
 - [x] E1.9 Tests: instruction-level tests for every opcode, trap tests, a budget/resume test, and a fuzz target that feeds random bytes to the loader and must never panic.
 
 ### E2: Module format and assembler v2

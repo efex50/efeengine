@@ -4113,6 +4113,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "own_ui"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "iced_core",
+ "iced_runtime",
+ "iced_wgpu",
+ "iced_widget",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "owned_ttf_parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

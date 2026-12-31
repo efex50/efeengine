@@ -139,5 +139,7 @@ fn main() {
   several resources (`cx.res::<T>()`, `cx.world`).
 - Show and hide with the `UiViews` resource: `set_enabled(name, bool)`, `toggle(name)`.
 
+To handle input with your own UI instead of `UiSignal`, see [own-ui.md](own-ui.md).
+
 Full signatures: [view](../../reference/rust/ui/view.md), [signal](../../reference/rust/ui-core/signal.md),
 [bindings](../../reference/rust/ui/bindings.md).

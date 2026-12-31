@@ -386,3 +386,25 @@ fn capture_look_script_reaches_game_as_exact_relative_delta() {
     e.run_frames(1, DT);
     assert_eq!(*seen.borrow(), (120.0, -45.0, 0));
 }
+
+#[test]
+fn backend_closed_event_drops_window_without_duplicate() {
+    let mut e = engine();
+    let closed = Rc::new(RefCell::new(Vec::<u32>::new()));
+    let c2 = closed.clone();
+    e.add_system(Stage::PreUpdate, move |cx| {
+        for ev in cx.input.events() {
+            if matches!(ev.kind, InputEventKind::Window(WindowEvent::Closed)) {
+                c2.borrow_mut().push(ev.window.0);
+            }
+        }
+    });
+    let w = e.create_window(WindowDesc::new("Popup").web_popup().size(320, 240)).unwrap();
+    e.run_frames(1, DT);
+    assert!(e.state.windows.contains(w));
+    e.inject(win_ev(w, WindowEvent::Closed));
+    e.run_frames(2, DT);
+    assert!(!e.state.windows.contains(w));
+    assert!(!e.windows.exists(w));
+    assert_eq!(*closed.borrow(), vec![w.0]);
+}

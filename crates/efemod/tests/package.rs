@@ -4,7 +4,8 @@ use wasm_bindgen_test::wasm_bindgen_test as test;
 
 use efemod::container;
 use efemod::{
-    Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, ShaderPermissions, Version, check_module, is_shader_ns,
+    Dependency, Manifest, Package, PackageError, Permissions, ReadLimits, ShaderPermission, ShaderPermissions, Version, check_module,
+    is_shader_ns,
 };
 use efevm::{ApiType, FuncType, FunctionBuilder, Interface, ModuleBuilder, Param, Provide, ValType};
 
@@ -858,4 +859,42 @@ fn roots_entry_is_size_limited_like_the_module() {
     let bytes = Package::write_with_roots(&manifest(), &mb, Some(&roots), &BTreeMap::new()).unwrap();
     let lim = ReadLimits { module_size: 4000, ..ReadLimits::default() };
     assert!(Package::read(&bytes, &lim).is_err());
+}
+
+#[test]
+fn shader_permission_enum_round_trips_and_all_is_complete() {
+    // Exhaustive match forces every variant to be listed in `ShaderPermission::ALL`.
+    for &p in ShaderPermission::ALL {
+        let (expected_name, expected_key) = match p {
+            ShaderPermission::Vertex => ("shader.vertex", "vertex"),
+            ShaderPermission::Fragment => ("shader.fragment", "fragment"),
+            ShaderPermission::Compute => ("shader.compute", "compute"),
+            ShaderPermission::Loops => ("shader.loops", "loops"),
+            ShaderPermission::Textures => ("shader.textures", "textures"),
+        };
+        assert_eq!(p.name(), expected_name);
+        assert_eq!(p.key(), expected_key);
+        assert_eq!(ShaderPermission::from_name(expected_name), Some(p));
+        assert_eq!(ShaderPermission::from_key(expected_key), Some(p));
+    }
+    for v in [
+        ShaderPermission::Vertex,
+        ShaderPermission::Fragment,
+        ShaderPermission::Compute,
+        ShaderPermission::Loops,
+        ShaderPermission::Textures,
+    ] {
+        assert!(ShaderPermission::ALL.contains(&v), "{v:?} missing from ShaderPermission::ALL");
+    }
+    assert_eq!(ShaderPermission::from_name("shader.nope"), None);
+    assert_eq!(ShaderPermission::from_key("nope"), None);
+
+    let mut perms = ShaderPermissions::default();
+    assert!(perms.enabled().is_empty());
+    perms = perms.with(ShaderPermission::Fragment, true).with(ShaderPermission::Loops, true);
+    assert!(perms.get(ShaderPermission::Fragment) && perms.get(ShaderPermission::Loops));
+    assert!(!perms.get(ShaderPermission::Vertex) && !perms.get(ShaderPermission::Compute));
+    assert_eq!(perms.enabled(), vec![ShaderPermission::Fragment, ShaderPermission::Loops]);
+    perms = perms.with(ShaderPermission::Fragment, false);
+    assert_eq!(perms.enabled(), vec![ShaderPermission::Loops]);
 }

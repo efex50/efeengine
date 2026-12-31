@@ -3,25 +3,47 @@
 use super::*;
 
 impl Engine {
+    /// Create the GPU surface for secondary window `id` and run overlay `init` for it.
+    pub(super) fn add_window_surface(&mut self, id: WindowId) -> Result<(), String> {
+        let Some(gpu) = &mut self.gpu else { return Ok(()) };
+        if gpu.windows.contains_key(&id.0) {
+            return Ok(());
+        }
+        let size = self.windows.size(id);
+        let scale = self.windows.scale_factor(id);
+        gpu.add_window(&self.windows, id, size, scale)?;
+        if let Some(g) = gpu.gpu_for(id.0) {
+            for o in &mut self.overlays {
+                o.init(&g);
+            }
+        }
+        Ok(())
+    }
+
     /// Give every open secondary window a GPU surface (and the overlays their `init` for it).
     pub(super) fn sync_window_surfaces(&mut self) {
-        let Some(gpu) = &mut self.gpu else { return };
-        for &id in self.windows.secondary() {
-            if gpu.windows.contains_key(&id.0) {
+        if self.gpu.is_none() {
+            return;
+        }
+        let ids: Vec<WindowId> = self.windows.secondary().to_vec();
+        let mut close_failed = Vec::new();
+        for id in ids {
+            if self.gpu.as_ref().is_some_and(|g| g.windows.contains_key(&id.0)) {
                 continue;
             }
-            let size = self.windows.size(id);
-            let scale = self.windows.scale_factor(id);
-            match gpu.add_window(&self.windows, id, size, scale) {
-                Ok(()) => {
-                    if let Some(g) = gpu.gpu_for(id.0) {
-                        for o in &mut self.overlays {
-                            o.init(&g);
-                        }
-                    }
-                }
-                Err(e) => self.logger.error(&format!("window {}: no GPU surface ({e}); it will stay blank", id.0)),
+            #[cfg(target_arch = "wasm32")]
+            if !self.windows.has_surface_target(id) {
+                continue;
             }
+            if let Err(e) = self.add_window_surface(id) {
+                self.logger.error(&format!("window {}: no GPU surface ({e}); it will stay blank", id.0));
+                if self.windows.defers_created(id) {
+                    close_failed.push(id);
+                }
+            }
+        }
+        for id in close_failed {
+            self.close_window(id);
         }
     }
 

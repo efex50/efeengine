@@ -9,8 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use efeengine_core::efemod::ShaderPermissions;
-use efeengine_core::mods::{Grant, LoadError, LoadInput, Loaded, ModPolicy, ModRequest};
+use efeengine_core::mods::{DefaultPolicy, Grant, LoadError, LoadInput, Loaded, ModPolicy, ModRequest, PresetPolicy};
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::ModuleId;
 
@@ -103,6 +102,7 @@ impl Drop for GrantGuard {
 
 struct RuinBladePolicy {
     gate: PolicyGate,
+    pending_warnings: Vec<String>,
 }
 
 impl ModPolicy for RuinBladePolicy {
@@ -110,15 +110,24 @@ impl ModPolicy for RuinBladePolicy {
         let bundled =
             self.gate.allow_bundled.load(Ordering::Acquire) && r.manifest.id == MOD_ID && r.manifest.game.as_deref() == Some(GAME);
         if !bundled {
-            return Ok(Grant::default());
+            self.pending_warnings.clear();
+            return DefaultPolicy.grant(r);
         }
-        let fragment = self.gate.allow_fragment.load(Ordering::Acquire);
-        Ok(Grant {
-            namespaces: vec!["engine.shader".to_string(), "engine.math".to_string(), "ruin_blade.spells".to_string()],
-            budget: VM_BUDGET,
-            shader: ShaderPermissions { vertex: false, fragment, compute: false, loops: false, textures: false },
-            ..Grant::default()
-        })
+        let mut policy = PresetPolicy::visual().game("ruin_blade.spells").budget(VM_BUDGET);
+        if !self.gate.allow_fragment.load(Ordering::Acquire) {
+            policy = policy.without("shader.fragment");
+        }
+        let res = policy.grant(r);
+        self.pending_warnings = policy.drain_warnings();
+        res
+    }
+
+    fn drain_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_warnings)
+    }
+
+    fn exact_namespaces(&self) -> bool {
+        true
     }
 }
 
@@ -126,7 +135,7 @@ impl ModPolicy for RuinBladePolicy {
 pub fn setup(engine: &mut Engine) {
     engine.set_game_name(GAME);
     let gate = PolicyGate::default();
-    engine.set_mod_policy(RuinBladePolicy { gate: gate.clone() });
+    engine.set_mod_policy(RuinBladePolicy { gate: gate.clone(), pending_warnings: Vec::new() });
     engine.insert_resource(gate);
 }
 

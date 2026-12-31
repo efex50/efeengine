@@ -54,7 +54,7 @@ In setup: `engine.create_window(desc)` returns a `Result`, `engine.close_window(
 
 - A camera draws into a window with `Camera::target(id)`.
 - Events `Created` / `Closed` (`WindowEvent`) arrive in `ctx.input.events()`. A failed creation is logged and gives `Closed`.
-- Not available on the web, on Android, or in the `sdl` GPU mode. A custom renderer draws only the main window.
+- Not available on Android or in the `sdl` GPU mode. On the web, in-page canvas targets (`Body`, `Element`, `Canvas`) work on WebGPU and WebGL2 (copy path); `WebTarget::Popup` needs WebGPU (returns `"Not Supported"` on WebGL2). A custom renderer draws only the main window.
 - Closing the main window quits the game; closing another removes it.
 - Headless engines have virtual windows, enough for tests.
 

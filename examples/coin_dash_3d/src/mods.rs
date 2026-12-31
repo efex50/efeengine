@@ -8,8 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use efeengine_core::efemod::ShaderPermissions;
-use efeengine_core::mods::{Grant, LoadError, LoadInput, Loaded, ModPolicy, ModRequest};
+use efeengine_core::mods::{LoadError, LoadInput, Loaded, ModPolicy, ModRequest, PresetPolicy};
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::ModuleId;
 
@@ -38,17 +37,25 @@ impl Drop for GrantGuard {
 
 struct CoinDashPolicy {
     gate: PolicyGate,
+    pending_warnings: Vec<String>,
 }
 
 impl ModPolicy for CoinDashPolicy {
-    fn grant(&mut self, r: &ModRequest<'_>) -> Result<Grant, String> {
+    fn grant(&mut self, r: &ModRequest<'_>) -> Result<efeengine_core::mods::Grant, String> {
         let fragment =
             self.gate.allow_bundled_fragment.load(Ordering::Acquire) && r.manifest.id == MOD_ID && r.manifest.game.as_deref() == Some(GAME);
-        Ok(Grant {
-            namespaces: vec!["engine.log".to_string()],
-            shader: ShaderPermissions { vertex: false, fragment, compute: false, loops: false, textures: false },
-            ..Grant::default()
-        })
+        let mut policy = if fragment { PresetPolicy::visual() } else { PresetPolicy::restricted() };
+        let res = policy.grant(r);
+        self.pending_warnings = policy.drain_warnings();
+        res
+    }
+
+    fn drain_warnings(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_warnings)
+    }
+
+    fn exact_namespaces(&self) -> bool {
+        true
     }
 }
 
@@ -56,7 +63,7 @@ impl ModPolicy for CoinDashPolicy {
 pub fn setup(engine: &mut Engine) {
     engine.set_game_name(GAME);
     let gate = PolicyGate::default();
-    engine.set_mod_policy(CoinDashPolicy { gate: gate.clone() });
+    engine.set_mod_policy(CoinDashPolicy { gate: gate.clone(), pending_warnings: Vec::new() });
     engine.insert_resource(gate);
 }
 

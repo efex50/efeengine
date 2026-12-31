@@ -78,7 +78,7 @@ pub mod mods {
     pub use crate::engine::scripting::DirSource;
     pub use crate::engine::scripting::{
         AssetHandler, DefaultPolicy, Grant, LoadError, LoadInput, LoadReport, Loaded, ModBody, ModComponent, ModError, ModItem, ModOptions,
-        ModPolicy, ModRequest, ModSource, PackageInfo, Reloaded, SpawnedBy, UnloadReport,
+        ModOverride, ModPolicy, ModRequest, ModSource, PackageInfo, Preset, PresetPolicy, Reloaded, SpawnedBy, UnloadReport,
     };
 }
 

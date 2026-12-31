@@ -61,6 +61,7 @@ notes! {
     RustUiSignals = "rust/ui/signals.md";
     RustUiTheme = "rust/ui/theme.md";
     RustUiWorldUi = "rust/ui/world-ui.md";
+    RustUiOwnUi = "rust/ui/own-ui.md";
     RustMediaIndex = "rust/media/index.md";
     RustMediaAudio = "rust/media/audio.md";
     RustMediaVideo = "rust/media/video.md";
