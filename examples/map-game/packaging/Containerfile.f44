@@ -1,0 +1,2 @@
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf -y install --setopt=install_weak_deps=False gcc gcc-c++ cmake make pkgconf-pkg-config SDL3-devel rpm-build && dnf clean all

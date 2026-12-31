@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Map Strategy
+Name[tr]=Harita Strateji
+Comment=Lead a country on a world map of provinces against computer opponents
+Comment[tr]=Dünya haritasında bir ülkeyi yönet, bilgisayar rakiplere karşı savaş
+Exec=map-game
+Icon=map-game
+Categories=Game;StrategyGame;
+Terminal=false
+Keywords=strategy;map;war;strateji;harita;
