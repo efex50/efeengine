@@ -1,4 +1,5 @@
-//! CLI tool that bakes `maps/*.svg` and `maps/bake.toml` into `assets/world.map` (and optional debug PNGs).
+//! CLI tool that bakes Natural Earth Admin-1 GeoJSON and `maps/bake.toml` into `assets/world.map`
+//! (plus `assets/names_tr.ron` and optional debug PNGs).
 
 use std::path::{Path, PathBuf};
 
@@ -82,7 +83,7 @@ fn run() -> Result<(), String> {
         let maps = maps_dir.unwrap_or_else(|| default_base.join("maps"));
         let config = config_path.unwrap_or_else(|| maps.join("bake.toml"));
         let out = out_path.unwrap_or_else(|| default_base.join("assets/world.map"));
-        let (map, report) = bake_world(&maps, &config)?;
+        let (map, _names_tr, report) = bake_world(&maps, &config)?;
         let bytes = map.to_bytes().map_err(|e| format!("serialize failed: {e}"))?;
         if let Some(parent) = out.parent()
             && !parent.as_os_str().is_empty()
@@ -90,8 +91,14 @@ fn run() -> Result<(), String> {
             std::fs::create_dir_all(parent).map_err(|e| format!("create dir {}: {e}", parent.display()))?;
         }
         std::fs::write(&out, &bytes).map_err(|e| format!("write {}: {e}", out.display()))?;
+        let t_reload = std::time::Instant::now();
+        let reloaded = MapData::from_bytes(&bytes).map_err(|e| format!("reload verify failed: {e}"))?;
+        let reload_ms = t_reload.elapsed().as_secs_f64() * 1000.0;
+        if reloaded != map {
+            return Err("round-trip mismatch: from_bytes(to_bytes(map)) != map".into());
+        }
         print!("{}", format_report(&report));
-        println!("Wrote {}", out.display());
+        println!("Wrote {} (reload verified in {:.1} ms)", out.display(), reload_ms);
         map
     };
 

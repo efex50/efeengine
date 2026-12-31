@@ -1,56 +1,166 @@
 # Configuration for `bake_map` (examples/map-game).
-# All variant selections, source-SVG fixes, gap tolerances, speck drops and colours live here.
+# Source: Natural Earth 1:10m Admin 1 (States, Provinces) downloaded by `maps/fetch.sh`
+# into `target/map-src/ne_10m_admin_1_states_provinces.geojson`.
 #
-# Dropped world.svg entries (`drop_world`): uninhabited remote oceanic islands, reefs and
-# sub-Antarctic rocks with no permanent civilian population:
-#   BV (Bouvet), HM (Heard & McDonald), GO (Glorioso), JU (Juan de Nova),
-#   TF (French Southern Lands), GS (South Georgia), IO (British Indian Ocean Territory),
-#   UM-* (US Minor Outlying Islands).
-# Inhabited territories, dependencies and microstates (SM, VA, MC, GI, AD, LI, LU, MT, SG,
-# HK, MO, GG, JE, IM, FO, GL, PR, GF, etc.) are kept.
+# NOTE: All top-level keys MUST appear before the first `[table]` or `[[array]]`.
 
-world_file = "world/world.svg"
-countries_dir = "countries"
-gap_tolerance_km = 2.8
-intra_gap_tolerance_km = 2.5
-min_border_units = 0.005
-max_pocket_area_units2 = 12.0
+source_geojson = "target/map-src/ne_10m_admin_1_states_provinces.geojson"
+names_tr_out = "assets/names_tr.ron"
 lod_errors = [0.05, 0.35, 1.50]
+min_border_units = 0.005
 
-drop_world = [
-    "BV", "GO", "GS", "HM", "IO", "JU", "TF",
-    "UM-DQ", "UM-FQ", "UM-HQ", "UM-JQ", "UM-MQ", "UM-WQ",
-]
-
-# Microstates and high-detail territories win border overlaps against larger neighbours.
-overlap_priority = [
-    "VA", "MC", "SM", "GI", "LI", "AD", "MO", "HK", "SG", "MT", "BH", "LU", "PS", "IL", "XK", "BE",
-]
-
-# Raised tolerances for known large inter-country digitization gaps; 0.0 keeps narrow straits open.
+# Natural Earth polygons share exact border vertices except one 4-vertex river-tripoint
+# sliver (AR-BR-UY at -57.62, -30.02, 0.039 units²). Keep default bridging off.
+gap_tolerance_km = 0.0
+intra_gap_tolerance_km = 0.0
+max_pocket_area_units2 = 1.0
 pair_tolerances_km = [
-    { a = "ET", b = "KE", km = 40.0 },
-    { a = "KE", b = "SS", km = 65.0 },
-    { a = "OM", b = "YE", km = 20.0 },
-    { a = "BI", b = "CD", km = 12.0 },
-    { a = "IR", b = "PK", km = 12.0 },
-    { a = "IQ", b = "IR", km = 10.0 },
-    { a = "IQ", b = "SA", km = 10.0 },
-    { a = "LA", b = "MM", km = 10.0 },
-    # Keep real water straits open:
-    { a = "DK", b = "SE", km = 0.0 },
-    { a = "ES", b = "MA", km = 0.0 },
-    { a = "GB", b = "FR", km = 0.0 },
-    { a = "NG", b = "TD", km = 0.0 },
-    { a = "SG", b = "ID", km = 0.0 },
-    { a = "SG", b = "MY", km = 0.0 },
-    { a = "US", b = "RU", km = 0.0 },
+    { a = "AR", b = "BR", km = 1.5 },
+    { a = "AR", b = "UY", km = 1.5 },
+    { a = "BR", b = "UY", km = 1.5 },
 ]
+
+# Drop Antarctica and uninhabited remote oceanic islands / reefs.
+drop_countries = ["AQ", "BV", "GS", "HM", "TF", "UM"]
+drop_units = ["CLP", "CSI", "PGA"]
+
+# Microstates and enclaves win any rare overlap against larger neighbours.
+overlap_priority = [
+    "VA", "MC", "SM", "GI", "LI", "AD", "MO", "HK", "SG", "MT", "BH", "LU", "PS", "IL", "XK", "CY-N", "BE",
+]
+
+# Merge microstates and tiny territories into a single province.
+one_province = [
+    "AD", "AI", "AS", "AW", "AX", "BH", "BL", "BM", "BQ", "CC", "CK", "CW", "CX",
+    "FO", "GG", "GI", "GU", "HK", "IM", "JE", "KN", "KY", "LI", "LU", "MC", "MF",
+    "MO", "MP", "MS", "MT", "MU", "MV", "NF", "NR", "NU", "PM", "PN", "PW", "SC",
+    "SG", "SH", "SM", "SX", "TC", "TK", "VA", "VG", "VI", "WF",
+]
+
+# Countries whose exact province count must remain untouched.
+keep_all_provinces = ["TR", "PS"]
+
+# City-enclave absorption rules (e.g., Hungary's 23 urban counties merge into their counties).
+enclave_max_km2 = 1000.0
+enclave_min_share = 0.85
+keep_city_min_km2 = 100.0
+keep_cities = [
+    "HU-BU",     # Budapest (525 km²)
+    "AT-9",      # Vienna (415 km²)
+    "DE-BE",     # Berlin (892 km²)
+    "DE-HH",     # Hamburg (755 km²)
+    "DE-HB",     # Bremen (419 km²)
+    "BE-BRU",    # Brussels (161 km²)
+    "CZ-PR",     # Prague (496 km²)
+    "RO-B",      # Bucharest (228 km²)
+    "BLR-4825",  # Minsk (349 km²)
+    "RUS-2365",  # Moscow (2,511 km²) — avoids matching Moscow Oblast
+    "RUS-2337",  # Saint Petersburg (1,439 km²)
+    "UKR-4826",  # Kyiv (839 km²) — avoids matching Kyiv Oblast
+    "CN-BJ",     # Beijing
+    "CN-SH",     # Shanghai
+    "CN-TJ",     # Tianjin
+    "CN-CQ",     # Chongqing
+    "JP-13",     # Tokyo
+    "RUS-5482",  # Sevastopol
+    "BGR-2243",  # Sofia city
+    "HRV-1589",  # Zagreb city
+    "KAZ-4829",  # Almaty city
+    "UZB-4828",  # Tashkent city
+]
+
+min_province_km2 = 500.0
+
+# Turkish names kept even when string similarity to the native/English name is low.
+tr_exonym_keep = [
+    "Budapeşte", "Batı Şeria", "Gazze", "Sofya", "Filibe", "Selanik", "Atina", "Mora",
+    "Girit", "Aynoroz", "Viyana", "Prag", "Varşova", "Bükreş", "Belgrad", "Üsküp",
+    "Manastır", "Kalkandelen", "Kırçova", "Görice", "Dıraç", "Ergiri", "Debre",
+    "İşkodra", "Avlonya", "Kerkük", "Musul", "Bağdat", "Basra", "Halep", "Şam",
+    "Humus", "Hama", "Lazkiye", "Rakka", "Kahire", "İskenderiye", "Kızıldeniz", "Sina",
+    "Tebriz", "Urmiye", "Kum", "Yezd", "Tahran", "İsfahan", "Şiraz", "Meşhed", "Elburz",
+    "Moskova", "Kırım", "Acara", "Yakutistan", "Nahçıvan", "Tiflis", "Batum", "Erivan",
+    "Bakü", "Lenkeran", "Şuşa", "Taşkent", "Semerkant", "Buhara", "Almatı", "Aşkabat",
+    "Bişkek", "Duşanbe", "Pekin", "Şanghay", "Tibet", "Münih", "Köln", "Londra", "Paris",
+    "Marsilya", "Roma", "Venedik", "Milano", "Napoli", "Floransa", "Torino", "Cenevre",
+    "Zürih", "Brüksel", "Anvers", "Kudüs", "Hayfa", "Yafa", "Beyrut", "Trablus",
+    "Bingazi", "Kıbrıs", "Kuzey Kıbrıs", "Yukarı Cuma", "Eski Cuma", "Lofça",
+    "Hasköy", "Kırcaali", "Tırnova", "Eskizağra", "Rusçuk", "Vidin", "Silistre",
+    "Kosova", "Priştine", "Prizren", "İpek", "Yakova", "Mitroviça", "Gilan", "Ferizovik",
+    "Batı Yunanistan", "Orta Yunanistan", "Doğu Yunanistan", "Kuzey Ege", "Güney Ege",
+    "Adıge", "Yahudi", "Çeçenistan", "Dağıstan", "Tataristan", "Başkurdistan",
+    "Hızı", "Kah", "Şabran", "Göygöl",
+]
+
+# Countries without usable `region` values merged smallest-first to balanced counts.
+[target_provinces]
+BA = 10
+BN = 2
+BS = 4
+BI = 6
+CH = 12
+CY = 2
+DO = 10
+HR = 12
+JM = 4
+MD = 8
+ME = 6
+SV = 6
+TL = 5
+TT = 2
+TW = 7
+
+# Manual fixes for known wrong or ambiguous Natural Earth `name_en` / `name` fields.
+[name_overrides]
+"KOS-5908" = "Prizren"
+"KOS-5902" = "Priština"
+"GUY-679" = "Essequibo Islands-West Demerara"
+"MDG-5871" = "Bongolava"
+"MDG-5875" = "Itasy"
+"MDG-5881" = "Vakinankaratra"
+"MDG-5860" = "Alaotra-Mangoro"
+"MDG-5863" = "Analanjirofo"
+"MDG-5868" = "Atsinanana"
+"PNG-1245" = "Bougainville"
+"USA-3556" = "Washington, D.C."
+"RUS-2364" = "Moscow Oblast"
+"RUS-2365" = "Moscow"
+"UKR-321" = "Kyiv Oblast"
+"UKR-4826" = "Kyiv"
+"BLR-2345" = "Minsk Region"
+"BLR-4825" = "Minsk"
+"KAZ-3207" = "Almaty Region"
+"KAZ-4829" = "Almaty"
+"UZB-372" = "Tashkent Region"
+"UZB-4828" = "Tashkent"
+"BGR-2244" = "Sofia Province"
+"BGR-2243" = "Sofia"
+"HRV-1588" = "Zagreb County"
+"HRV-1589" = "Zagreb"
+"KAB+00?" = "Baikonur"
+"DEU-1575" = "Bremen"
+"BRA-599" = "Federal District"
+
+[name_tr_overrides]
+"RO-B" = "Bükreş"
+"UA-30" = "Kiev"
+"BY-HM" = "Minsk"
+"RU-MOW" = "Moskova Oblastı"
 
 [country_names]
+CU = "Cuba"
+CY = "Cyprus"
+"CY-N" = "Northern Cyprus"
+CZ = "Czechia"
+IN = "India"
+KZ = "Kazakhstan"
 MF = "Saint Martin (French)"
+MK = "North Macedonia"
+PS = "Palestine"
+"SO-SL" = "Somaliland"
 SX = "Sint Maarten (Dutch)"
 SZ = "Eswatini"
+TR = "Turkey"
 
 [country_colors]
 AT = [225, 220, 210]
@@ -61,6 +171,7 @@ BR = [96, 158, 92]
 CA = [196, 108, 104]
 CH = [196, 110, 108]
 CN = [218, 192, 116]
+"CY-N" = [204, 128, 102]
 DE = [118, 124, 130]
 DK = [184, 120, 124]
 EG = [218, 198, 146]
@@ -85,591 +196,220 @@ RO = [196, 174, 114]
 RU = [94, 134, 106]
 SA = [138, 168, 120]
 SE = [94, 136, 176]
+"SO-SL" = [178, 154, 110]
 SY = [186, 164, 124]
 TR = [178, 68, 64]
 UA = [198, 196, 118]
 US = [92, 126, 168]
 ZA = [122, 158, 132]
 
-# Variant choices: usa-full, france-departments, spain-provinces, portugal,
-# bosnia-herzegovina-1, chile, south-africa, vietnam-with-islands, united-kingdom,
-# serbia-without-kosovo + kosovo.
-
-[[files]]
-file = "andorra.svg"
-country = "AD"
-
-[[files]]
-file = "angola.svg"
-country = "AO"
-
-[[files]]
-file = "argentina.svg"
-country = "AR"
-
-[[files]]
-file = "armenia.svg"
-country = "AM"
-
-[[files]]
-file = "australia.svg"
-country = "AU"
-
-[[files]]
-file = "austria.svg"
-country = "AT"
-
-[[files]]
-file = "azerbaijan.svg"
-country = "AZ"
-drop_ids = ["AM-GR"]
-
-[[files]]
-file = "bahamas.svg"
-country = "BS"
-
-[[files]]
-file = "bahrain.svg"
-country = "BH"
-
-[[files]]
-file = "bangladesh.svg"
-country = "BD"
-
-[[files]]
-file = "belarus.svg"
-country = "BY"
-
-[[files]]
-file = "belgium.svg"
-country = "BE"
-fit_to_world = true
-
-[[files]]
-file = "bhutan.svg"
-country = "BT"
-
-[[files]]
-file = "bolivia.svg"
-country = "BO"
-
-[[files]]
-file = "bosnia-herzegovina-1.svg"
-country = "BA"
-
-[[files]]
-file = "botswana.svg"
-country = "BW"
-
-[[files]]
-file = "brazil.svg"
-country = "BR"
-
-[[files]]
-file = "brunei-darussalam.svg"
-country = "BN"
-
-[[files]]
-file = "bulgaria.svg"
-country = "BG"
-
-[[files]]
-file = "burkina-faso.svg"
-country = "BF"
-
-[[files]]
-file = "burundi.svg"
-country = "BI"
-
-[[files]]
-file = "cambodia.svg"
-country = "KH"
-
-[[files]]
-file = "cameroon.svg"
-country = "CM"
-
-[[files]]
-file = "canada.svg"
-country = "CA"
-
-[[files]]
-file = "cape-verde.svg"
-country = "CV"
-
-[[files]]
-file = "central-african-republic.svg"
-country = "CF"
-
-[[files]]
-file = "chad.svg"
-country = "TD"
-
-[[files]]
-file = "chile.svg"
-country = "CL"
-
-[[files]]
-file = "china.svg"
-country = "CN"
-drop_ids = ["CN-71", "CN-91", "CN-92"]
-
-[[files]]
-file = "colombia.svg"
-country = "CO"
-
-[[files]]
-file = "congo-dr.svg"
-country = "CD"
-
-[[files]]
-file = "congo.svg"
-country = "CG"
-
-[[files]]
-file = "costa-rica.svg"
-country = "CR"
-
-[[files]]
-file = "croatia.svg"
-country = "HR"
-
-[[files]]
-file = "cuba.svg"
-country = "CU"
-
-[[files]]
-file = "cyprus.svg"
-country = "CY"
-
-[[files]]
-file = "czech-republic.svg"
-country = "CZ"
-
-[[files]]
-file = "denmark.svg"
-country = "DK"
-
-[[files]]
-file = "djibouti.svg"
-country = "DJ"
-
-[[files]]
-file = "dominican-republic.svg"
-country = "DO"
-rename_id = { "DO-15 Monte" = { id = "DO-15", name = "Monte Cristi" } }
-
-[[files]]
-file = "ecuador.svg"
-country = "EC"
-
-[[files]]
-file = "egypt.svg"
-country = "EG"
-
-[[files]]
-file = "el-salvador.svg"
-country = "SV"
-
-[[files]]
-file = "estonia.svg"
-country = "EE"
-
-[[files]]
-file = "ethiopia.svg"
-country = "ET"
-rename_id_by_title = { "Oromiya" = "ET-OR" }
-
-[[files]]
-file = "faroeIslands.svg"
-country = "FO"
-
-[[files]]
-file = "finland.svg"
-country = "FI"
-covers_world = ["AX"]
-
-[[files]]
-file = "france-departments.svg"
-country = "FR"
-
-[[files]]
-file = "georgia.svg"
-country = "GE"
-
-[[files]]
-file = "germany.svg"
-country = "DE"
-
-[[files]]
-file = "greece.svg"
-country = "GR"
-
-[[files]]
-file = "guatemala.svg"
-country = "GT"
-
-[[files]]
-file = "guinea.svg"
-country = "GN"
-
-[[files]]
-file = "haiti.svg"
-country = "HT"
-
-[[files]]
-file = "honduras.svg"
-country = "HN"
-
-[[files]]
-file = "hong-kong.svg"
-country = "HK"
-
-[[files]]
-file = "hungary.svg"
-country = "HU"
-
-[[files]]
-file = "iceland.svg"
-country = "IS"
-drop_ids = ["GL1", "GL2", "GL3", "GL4", "GL5", "GL6", "GL7", "GL8", "GL9", "GL10"]
-
-[[files]]
-file = "india.svg"
-country = "IN"
-
-[[files]]
-file = "indonesia.svg"
-country = "ID"
-drop_ids = ["TL", "MY-12", "MY-13", "BN"]
-
-[[files]]
-file = "iran.svg"
-country = "IR"
-
-[[files]]
-file = "iraq.svg"
-country = "IQ"
-
-[[files]]
-file = "ireland.svg"
-country = "IE"
-drop_ids = ["GB-NIR"]
-
-[[files]]
-file = "israel.svg"
-country = "IL"
-drop_ids = ["PS"]
-
-[[files]]
-file = "italy.svg"
-country = "IT"
-drop_ids = ["VA", "SM", "FR-H", "MT"]
-
-[[files]]
-file = "ivory-coast.svg"
-country = "CI"
-
-[[files]]
-file = "jamaica.svg"
-country = "JM"
-
-[[files]]
-file = "japan.svg"
-country = "JP"
-
-[[files]]
-file = "kazakhstan.svg"
-country = "KZ"
-
-[[files]]
-file = "kenya.svg"
-country = "KE"
-
-[[files]]
-file = "kosovo.svg"
-country = "XK"
-
-[[files]]
-file = "kyrgyzstan.svg"
-country = "KG"
-
-[[files]]
-file = "laos.svg"
-country = "LA"
-
-[[files]]
-file = "latvia.svg"
-country = "LV"
-
-[[files]]
-file = "liechtenstein.svg"
-country = "LI"
-
-[[files]]
-file = "lithuania.svg"
-country = "LT"
-
-[[files]]
-file = "luxembourg.svg"
-country = "LU"
-
-[[files]]
-file = "macedonia.svg"
-country = "MK"
-
-[[files]]
-file = "malaysia.svg"
-country = "MY"
-drop_ids = ["BN"]
-
-[[files]]
-file = "mali.svg"
-country = "ML"
-
-[[files]]
-file = "malta.svg"
-country = "MT"
-
-[[files]]
-file = "mexico.svg"
-country = "MX"
-
-[[files]]
-file = "moldova.svg"
-country = "MD"
-
-[[files]]
-file = "montenegro.svg"
-country = "ME"
-
-[[files]]
-file = "morocco.svg"
-country = "MA"
-covers_world = ["EH"]
-
-[[files]]
-file = "mozambique.svg"
-country = "MZ"
-
-[[files]]
-file = "myanmar.svg"
-country = "MM"
-
-[[files]]
-file = "namibia.svg"
-country = "NA"
-
-[[files]]
-file = "nepal.svg"
-country = "NP"
-
-[[files]]
-file = "netherlands.svg"
-country = "NL"
-
-[[files]]
-file = "new-zealand.svg"
-country = "NZ"
-
-[[files]]
-file = "nicaragua.svg"
-country = "NI"
-
-[[files]]
-file = "nigeria.svg"
-country = "NG"
-
-[[files]]
-file = "norway.svg"
-country = "NO"
-
-[[files]]
-file = "oman.svg"
-country = "OM"
-drop_ids = ["AE-SH", "AE-DU", "AE-FU", "AE-RK", "AE-NZ1", "AE-NZ2"]
-
-[[files]]
-file = "pakistan.svg"
-country = "PK"
-
-[[files]]
-file = "palestine.svg"
-country = "PS"
-drop_ids = ["IL"]
-
-[[files]]
-file = "panama.svg"
-country = "PA"
-
-[[files]]
-file = "paraguay.svg"
-country = "PY"
-
-[[files]]
-file = "peru.svg"
-country = "PE"
-
-[[files]]
-file = "philippines.svg"
-country = "PH"
-
-[[files]]
-file = "poland.svg"
-country = "PL"
-
-[[files]]
-file = "portugal.svg"
-country = "PT"
-
-[[files]]
-file = "puerto-rico.svg"
-country = "PR"
-
-[[files]]
-file = "qatar.svg"
-country = "QA"
-
-[[files]]
-file = "romania.svg"
-country = "RO"
-
-[[files]]
-file = "russia.svg"
-country = "RU"
-
-[[files]]
-file = "rwanda.svg"
-country = "RW"
-
-[[files]]
-file = "san-marino.svg"
-country = "SM"
-
-[[files]]
-file = "saudi-arabia.svg"
-country = "SA"
-
-[[files]]
-file = "serbia-without-kosovo.svg"
-country = "RS"
-
-[[files]]
-file = "sierra-leone.svg"
-country = "SL"
-
-[[files]]
-file = "singapore.svg"
-country = "SG"
-
-[[files]]
-file = "slovakia.svg"
-country = "SK"
-
-[[files]]
-file = "slovenia.svg"
-country = "SI"
-
-[[files]]
-file = "south-africa.svg"
-country = "ZA"
-drop_ids = ["LS"]
-
-[[files]]
-file = "south-korea.svg"
-country = "KR"
-
-[[files]]
-file = "spain-provinces.svg"
-country = "ES"
-drop_ids = ["divider", "ES-CE", "ES-ML"]
-fit_paths = [{ ids = ["ES-GC", "ES-TF"], to_file = "spain.svg", to_id = "ES-CN" }]
-
-[[files]]
-file = "sri-lanka.svg"
-country = "LK"
-
-[[files]]
-file = "sudan.svg"
-country = "SD"
-
-[[files]]
-file = "sweden.svg"
-country = "SE"
-
-[[files]]
-file = "switzerland.svg"
-country = "CH"
-drop_ids = ["IT"]
-
-[[files]]
-file = "syria.svg"
-country = "SY"
-
-[[files]]
-file = "taiwan.svg"
-country = "TW"
-
-[[files]]
-file = "tajikistan.svg"
-country = "TJ"
-
-[[files]]
-file = "thailand.svg"
-country = "TH"
-
-[[files]]
-file = "turkey.svg"
-country = "TR"
-
-[[files]]
-file = "uganda.svg"
-country = "UG"
-
-[[files]]
-file = "ukraine.svg"
+# Reassign disputed areas, sovereign enclaves, and far-away inhabited dependencies.
+[[reassign]]
+adm1_code = "RUS-283"
 country = "UA"
 
-[[files]]
-file = "united-arab-emirates.svg"
-country = "AE"
-drop_ids = ["OM-MU"]
+[[reassign]]
+adm1_code = "RUS-5482"
+country = "UA"
 
-[[files]]
-file = "united-kingdom.svg"
+[[reassign]]
+adm0_a3 = "CYN"
+country = "CY-N"
+country_name = "Northern Cyprus"
+
+[[reassign]]
+adm0_a3 = "SOL"
+country = "SO-SL"
+country_name = "Somaliland"
+
+[[reassign]]
+adm0_a3 = "WSB"
+country = "CY"
+
+[[reassign]]
+adm0_a3 = "ESB"
+country = "CY"
+
+[[reassign]]
+adm0_a3 = "KAB"
+country = "KZ"
+
+[[reassign]]
+adm0_a3 = "USG"
+country = "CU"
+
+[[reassign]]
+adm0_a3 = "KAS"
+country = "IN"
+
+# Reassign tiny North African exclaves Ceuta and Melilla so Spain does not merge them
+# across the Strait of Gibraltar into mainland Málaga (keeps the strait open).
+[[reassign]]
+iso_3166_2 = "ES-CE"
+country = "MA"
+
+[[reassign]]
+iso_3166_2 = "ES-ML"
+country = "MA"
+
+[[reassign]]
+adm1_code = "IOA-2652"
+country = "CX"
+country_name = "Christmas Island"
+
+[[reassign]]
+adm1_code = "IOA-1928"
+country = "CC"
+country_name = "Cocos (Keeling) Islands"
+
+# Far-away inhabited dependencies kept as separate countries (matching the previous map).
+[[reassign]]
+iso_3166_2 = "FR-GF"
+country = "GF"
+country_name = "French Guiana"
+
+[[reassign]]
+iso_3166_2 = "FR-GP"
+country = "GP"
+country_name = "Guadeloupe"
+
+[[reassign]]
+iso_3166_2 = "FR-MQ"
+country = "MQ"
+country_name = "Martinique"
+
+[[reassign]]
+iso_3166_2 = "FR-RE"
+country = "RE"
+country_name = "Réunion"
+
+[[reassign]]
+iso_3166_2 = "FR-YT"
+country = "YT"
+country_name = "Mayotte"
+
+[[reassign]]
+iso_3166_2 = "NO-21"
+country = "SJ"
+country_name = "Svalbard"
+
+[[reassign]]
+iso_3166_2 = "NL-BQ1"
+country = "BQ"
+country_name = "Caribbean Netherlands"
+
+[[reassign]]
+iso_3166_2 = "NL-BQ2"
+country = "BQ"
+country_name = "Caribbean Netherlands"
+
+[[reassign]]
+iso_3166_2 = "NL-BQ3"
+country = "BQ"
+country_name = "Caribbean Netherlands"
+
+# Merge countries with over-fragmented admin-1 units by their Natural Earth `region` property.
+[[by_region]]
+country = "MK"
+region_names_tr = { "Greater Skopje" = "Üsküp", "Eastern" = "Doğu", "Northeastern" = "Kuzeydoğu", "Pelagonia" = "Pelagonya", "Polog" = "Polog", "Southeastern" = "Güneydoğu", "Southwestern" = "Güneybatı", "Vardar" = "Vardar" }
+
+[[by_region]]
+country = "LV"
+
+[[by_region]]
+country = "SI"
+
+[[by_region]]
 country = "GB"
-drop_ids = ["GG", "JE", "IM", "IE"]
+[by_region.region_names]
+"East" = "East of England"
+"Eastern" = "Eastern Scotland"
+"North Eastern" = "North East Scotland"
+"South Western" = "South West Scotland"
+[by_region.region_names_tr]
+"Northern Ireland" = "Kuzey İrlanda"
+"Greater London" = "Büyük Londra"
+"North East" = "Kuzeydoğu İngiltere"
+"North West" = "Kuzeybatı İngiltere"
+"South East" = "Güneydoğu İngiltere"
+"South West" = "Güneybatı İngiltere"
+"East of England" = "Doğu İngiltere"
+"East Midlands" = "Doğu Midlands"
+"West Midlands" = "Batı Midlands"
+"Eastern Scotland" = "Doğu İskoçya"
+"North East Scotland" = "Kuzeydoğu İskoçya"
+"South West Scotland" = "Güneybatı İskoçya"
+"Highlands and Islands" = "İskoçya Dağlık Bölgesi"
+"East Wales" = "Doğu Galler"
+"West Wales and the Valleys" = "Batı Galler"
 
-[[files]]
-file = "uruguay.svg"
-country = "UY"
+[[by_region]]
+country = "IT"
+[by_region.region_names_tr]
+"Apulia" = "Puglia"
+"Lombardia" = "Lombardiya"
+"Piemonte" = "Piyemonte"
+"Sardegna" = "Sardinya"
+"Sicily" = "Sicilya"
+"Toscana" = "Toskana"
+"Liguria" = "Ligurya"
+"Calabria" = "Kalabriya"
+"Campania" = "Kampanya"
 
-[[files]]
-file = "usa-full.svg"
-country = "US"
+[[by_region]]
+country = "XK"
+[by_region.region_names_tr]
+"Pristina" = "Priştine"
+"Gnjilane" = "Gilan"
+"Peć" = "İpek"
+"Đakovica" = "Yakova"
+"Uroševac" = "Ferizovik"
 
-[[files]]
-file = "uzbekistan.svg"
-country = "UZ"
-drop_ids = ["TJ-SU"]
+[[by_region]]
+country = "AZ"
+strip_suffixes = [" Economic Region", " Autonomous Republic"]
+[by_region.region_names]
+"Naxçıvan Autonomous Republic" = "Nakhchivan"
+"Absheron Economic Region" = "Absheron"
+"Aran Economic Region" = "Aran"
+"Daghlig Shirvan Economic Region" = "Daghlig Shirvan"
+"Ganja-Gazakh Economic Region" = "Ganja-Gazakh"
+"Guba-Khachmaz Economic Region" = "Guba-Khachmaz"
+"Kalbajar-Lachin Economic Region" = "Kalbajar-Lachin"
+"Lankaran Economic Region" = "Lankaran"
+"Shaki-Zaqatala Economic Region" = "Shaki-Zaqatala"
+"Yukhari Garabakh Economic Region" = "Upper Karabakh"
+[by_region.region_names_tr]
+"Nakhchivan" = "Nahçıvan"
+"Lankaran" = "Lenkeran"
+"Ganja-Gazakh" = "Gence-Kazah"
+"Guba-Khachmaz" = "Kuba-Haçmaz"
+"Kalbajar-Lachin" = "Kelbecer-Laçın"
+"Shaki-Zaqatala" = "Şeki-Zakatala"
+"Upper Karabakh" = "Yukarı Karabağ"
+"Daghlig Shirvan" = "Dağlık Şirvan"
+"Absheron" = "Abşeron"
 
-[[files]]
-file = "venezuela.svg"
-country = "VE"
-drop_ids = ["AW", "BQ", "CW"]
+[[by_region]]
+country = "UG"
 
-[[files]]
-file = "vietnam-with-islands.svg"
-country = "VN"
+[[by_region]]
+country = "PH"
 
-[[files]]
-file = "yemen.svg"
-country = "YE"
+[[by_region]]
+country = "IE"
 
-[[files]]
-file = "zambia.svg"
-country = "ZM"
+[[by_region]]
+country = "BF"
 
-[[files]]
-file = "zimbabwe.svg"
-country = "ZW"
+[[by_region]]
+country = "GN"
+
+[[by_region]]
+country = "LK"
+
+[[by_region]]
+country = "BT"
+
+[[by_region]]
+country = "CV"
