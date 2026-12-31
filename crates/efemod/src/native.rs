@@ -456,7 +456,9 @@ fn api_type_matches(native: &NativeApiType, vm: &efevm::api::ApiType) -> bool {
     }
 }
 
-fn layout_matches(lay: &LayoutDesc, sd: &efevm::api::StructDesc) -> bool {
+/// Returns whether a native ABI [`LayoutDesc`] matches an EFVM [`efevm::api::StructDesc`] exactly
+/// (size, alignment, field count, and per-field name, offset, array count, and primitive type).
+pub fn native_layout_matches(lay: &LayoutDesc, sd: &efevm::api::StructDesc) -> bool {
     if lay.size != sd.size || lay.align != sd.align || lay.fields.len() != sd.fields.len() {
         return false;
     }
@@ -467,6 +469,104 @@ fn layout_matches(lay: &LayoutDesc, sd: &efevm::api::StructDesc) -> bool {
     nf.into_iter().zip(vf).all(|(a, b)| a.name == b.name && a.offset == b.offset && a.count == b.count && prim_matches(a.ty, b.ty))
 }
 
+fn params_match_exact(
+    native: &[efe_native_abi::types::ParamDesc],
+    vm: &[efevm::api::Param],
+    kind: &str,
+    fn_name: &str,
+) -> Result<(), PackageError> {
+    if native.len() != vm.len() {
+        return manifest_err(format!(
+            "{NATIVE_DESCRIPTOR_ENTRY}: fallback export `{fn_name}` {kind} count mismatch: descriptor has {}, module.efvm has {}",
+            native.len(),
+            vm.len()
+        ));
+    }
+    for (idx, (np, vp)) in native.iter().zip(vm).enumerate() {
+        if np.name != vp.name {
+            return manifest_err(format!(
+                "{NATIVE_DESCRIPTOR_ENTRY}: fallback export `{fn_name}` {kind}[{idx}] name mismatch: descriptor has `{}`, module.efvm has `{}`",
+                np.name, vp.name
+            ));
+        }
+        if !api_type_matches(&np.ty, &vp.ty) {
+            return manifest_err(format!(
+                "{NATIVE_DESCRIPTOR_ENTRY}: fallback export `{fn_name}` {kind} `{}` type mismatch: descriptor has `{}`, module.efvm has `{}`",
+                np.name,
+                np.ty,
+                vp.ty.spelling()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks that a fallback `module.efvm` matches `desc` **exactly**: same set of struct layouts
+/// (size, alignment, field names, offsets, counts, types), same set of provided functions (names,
+/// parameter names and types, result names and types), no missing or extra entries, and a scratch
+/// region whenever any parameter is `str`, `bytes`, or a struct.
+pub fn check_fallback_matches_descriptor(desc: &NativeDescriptor, module: &efevm::Module) -> Result<(), PackageError> {
+    let Some(iface) = &module.data().interface else {
+        if desc.layouts.is_empty() && desc.functions.is_empty() {
+            return Ok(());
+        }
+        let expected: Vec<&str> = desc.functions.iter().map(|f| f.name.as_str()).collect();
+        return manifest_err(format!(
+            "{NATIVE_DESCRIPTOR_ENTRY}: fallback module.efvm is missing its section 13 interface (expected exports: [{}])",
+            expected.join(", ")
+        ));
+    };
+
+    for lay in &desc.layouts {
+        let Some(sd) = iface.struct_desc(&lay.name) else {
+            return manifest_err(format!("{NATIVE_DESCRIPTOR_ENTRY}: fallback module.efvm is missing struct layout `{}`", lay.name));
+        };
+        if !native_layout_matches(lay, sd) {
+            return manifest_err(format!(
+                "{NATIVE_DESCRIPTOR_ENTRY}: fallback struct layout `{}` does not match descriptor (descriptor: size {}, align {}, {} field(s); module.efvm: size {}, align {}, {} field(s))",
+                lay.name,
+                lay.size,
+                lay.align,
+                lay.fields.len(),
+                sd.size,
+                sd.align,
+                sd.fields.len()
+            ));
+        }
+    }
+    for sd in &iface.structs {
+        if !desc.layouts.iter().any(|l| l.name == sd.name) {
+            return manifest_err(format!(
+                "{NATIVE_DESCRIPTOR_ENTRY}: fallback module.efvm declares unexpected struct layout `{}` not in descriptor",
+                sd.name
+            ));
+        }
+    }
+
+    for func in &desc.functions {
+        let Some(p) = iface.provides.iter().find(|p| p.name == func.name) else {
+            return manifest_err(format!("{NATIVE_DESCRIPTOR_ENTRY}: fallback module.efvm is missing export `{}`", func.name));
+        };
+        params_match_exact(&func.params, &p.params, "parameter", &func.name)?;
+        params_match_exact(&func.results, &p.results, "result", &func.name)?;
+    }
+    for p in &iface.provides {
+        if !desc.functions.iter().any(|f| f.name == p.name) {
+            return manifest_err(format!(
+                "{NATIVE_DESCRIPTOR_ENTRY}: fallback module.efvm exports unexpected function `{}` not in descriptor",
+                p.name
+            ));
+        }
+    }
+
+    if iface.needs_scratch() && iface.scratch.is_none() {
+        return manifest_err(format!(
+            "{NATIVE_DESCRIPTOR_ENTRY}: fallback module.efvm needs a scratch region for str/bytes/struct parameters"
+        ));
+    }
+    Ok(())
+}
+
 /// Checks that any section-13 structs or provides sharing a name with `desc` agree in layout
 /// and typed signature. Unrelated script provides are permitted (Büke glue).
 pub fn check_native_against_module(desc: &NativeDescriptor, module: &efevm::Module) -> Result<(), PackageError> {
@@ -475,7 +575,7 @@ pub fn check_native_against_module(desc: &NativeDescriptor, module: &efevm::Modu
     };
     for lay in &desc.layouts {
         if let Some(sd) = iface.struct_desc(&lay.name)
-            && !layout_matches(lay, sd)
+            && !native_layout_matches(lay, sd)
         {
             return manifest_err(format!("{NATIVE_DESCRIPTOR_ENTRY}: struct layout `{}` does not match module.efvm interface", lay.name));
         }

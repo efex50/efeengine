@@ -274,7 +274,8 @@ impl Engine {
                 let b = scripting.read_built_at(label, bytes, dir_buf)?;
                 let (manifest, hash) = (b.pkg.manifest.clone(), b.hash.clone());
                 if let Some(idx) = scripting.loaded_mod_idx(&manifest.id)
-                    && scripting.modules[idx].package.as_ref().is_some_and(|p| p.hash != hash)
+                    && (scripting.modules[idx].package.as_ref().is_some_and(|p| p.hash != hash)
+                        || scripting.native_selection_differs(idx, &manifest))
                 {
                     scripting.preflight_consent_and_native(&b, None, false)?;
                 }

@@ -34,6 +34,7 @@ mod fingerprint;
 mod folder;
 #[cfg(test)]
 mod native_refuse_tests;
+mod native_select;
 mod preset;
 mod sources;
 #[cfg(all(test, feature = "efa", not(target_family = "wasm")))]
@@ -45,6 +46,8 @@ pub use consent::{
     ApprovalPolicy, ApprovedDependency, BoundConsent, ConsentDecision, ConsentError, MAX_CONSENT_BYTES, NativeMode, approve_mod,
     load_approved_mod,
 };
+pub use native_select::{NativeBackend, NativeSelection, NativeSelectionReason};
+pub(super) use native_select::{refuse_format3, select_native_backend};
 pub use preset::{ModOverride, Preset, PresetPolicy};
 pub(crate) use sources::Origin;
 
@@ -225,20 +228,7 @@ struct Negotiated {
     grant: Grant,
     allowed: Vec<String>,
     approval: Option<BoundConsent>,
-}
-
-/// Final gate refusing format 3 (native mod) packages until the native loader (D4) is built.
-///
-/// Called only after consent validation and policy negotiation so unapproved or changed native
-/// packages fail with a distinct consent error instead of this message.
-pub(super) fn refuse_format3(manifest: &Manifest, has_native_payload: bool) -> Result<(), ModError> {
-    if consent::is_native_package(manifest, has_native_payload) {
-        return Err(ModError::Denied {
-            id: manifest.id.clone(),
-            reason: "format_version 3 (native mod) cannot be loaded: this build has no native loader".to_string(),
-        });
-    }
-    Ok(())
+    selection: Option<NativeSelection>,
 }
 
 impl Scripting {
@@ -353,9 +343,6 @@ impl Scripting {
             Some(c) => Some(c.clone()),
             None => self.policy.approval(&req),
         };
-        if is_native && approval.is_none() {
-            return (Err(consent::native_not_approved(&manifest.id)), Vec::new());
-        }
         if let Some(ref approved) = approval {
             let hash_res = consent::parse_blake3_hex(package_hash_hex, "package_hash");
             let loaded = check_loaded_deps.then(|| self.loaded_dep_identities());
@@ -366,11 +353,26 @@ impl Scripting {
                 return (Err(ModError::Denied { id: manifest.id.clone(), reason: format!("approval invalid: {e}") }), Vec::new());
             }
         }
+        let host_target = self.external_factory.as_deref().and_then(super::ExternalProviderFactory::host_target);
+        let (selection, script_manifest) = match native_select::select_for_negotiate(
+            manifest,
+            is_native,
+            approval.as_ref(),
+            cfg!(target_family = "wasm"),
+            self.native_host_mode,
+            self.external_factory.is_some(),
+            host_target,
+        ) {
+            Ok(pair) => pair,
+            Err(e) => return (Err(e), Vec::new()),
+        };
+        let policy_req =
+            ModRequest { manifest: script_manifest.as_ref().unwrap_or(manifest), imports: &imports, events: &events, components };
         let (exact, res, warnings) = match (override_consent, &approval) {
             (Some(_), Some(approved)) => (true, Ok(approved.grant.clone()), Vec::new()),
             _ => {
                 let exact = self.policy.exact_namespaces();
-                let res = self.policy.grant(&req);
+                let res = self.policy.grant(&policy_req);
                 let warnings = self.policy.drain_warnings();
                 (exact, res, warnings)
             }
@@ -412,7 +414,7 @@ impl Scripting {
                     reason: format!("{} bytes, the grant allows {}", c.size(), grant.max_component_size),
                 });
             }
-            Ok(Negotiated { grant, allowed, approval })
+            Ok(Negotiated { grant, allowed, approval, selection })
         })();
         (negotiate_res, warnings)
     }
@@ -431,6 +433,15 @@ impl Scripting {
         if !consent::is_native_package(&pkg.manifest, pkg.native.is_some()) {
             return Ok(None);
         }
+        let selection = match pkg.manifest.native.as_ref() {
+            Some(nat) => Some(self.select_native_for(&pkg.manifest.id, nat, consent)?),
+            None => None,
+        };
+        if let Some(sel) = &selection
+            && sel.backend != NativeBackend::InProcess
+        {
+            return Ok(None);
+        }
         let Some(factory) = self.external_factory.as_ref() else {
             refuse_format3(&pkg.manifest, pkg.native.is_some())?;
             return Ok(None);
@@ -438,7 +449,7 @@ impl Scripting {
         let Some(consent) = consent else {
             return Err(consent::native_not_approved(&pkg.manifest.id));
         };
-        if consent.native_mode == NativeMode::Off {
+        if consent.native_mode != NativeMode::InProcess {
             return Ok(None);
         }
         if let Some(p) = prepared {
@@ -572,7 +583,8 @@ impl Scripting {
         self.check_id_clash(&pkg.manifest.id)?;
         self.check_deps(&pkg.manifest)?;
         let components = parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
-        let Negotiated { grant, allowed, approval } = self.negotiate(&pkg, &hash, &components, user_provided, override_consent, true)?;
+        let Negotiated { grant, allowed, approval, selection } =
+            self.negotiate(&pkg, &hash, &components, user_provided, override_consent, true)?;
         let routes = self.route_assets(&pkg.manifest, &pkg.assets)?;
         let prepared_ext = self.prepare_or_refuse_external(&pkg, &hash, approval.as_ref(), package_dir.as_deref(), prepared)?;
         let Package { manifest, module, module_bytes, assets, ignored, roots, native } = pkg;
@@ -596,11 +608,15 @@ impl Scripting {
                 return Err(e.into());
             }
         };
-        if let Some(ext) = prepared_ext {
+        let host_target = self.external_factory.as_deref().and_then(super::ExternalProviderFactory::host_target);
+        if prepared_ext.is_some() || selection.is_some() {
             let slot = &mut self.modules[id.0 as usize];
-            slot.external = Some(ext.into_slot());
-            slot.refresh_external_provides();
-            self.external_count += 1;
+            slot.native_selection = selection;
+            if let Some(ext) = prepared_ext {
+                slot.external = Some(ext.into_slot());
+                self.external_count += 1;
+            }
+            slot.refresh_external_provides(host_target);
         }
         let assets = self.commit_assets(id, &manifest, &grant, assets, routes, res);
         #[cfg(feature = "buke")]
@@ -684,7 +700,7 @@ impl Scripting {
         }
         let system_plan = super::system_plan::SystemPlan::build(&pkg.module, &pkg.manifest.systems)?;
         let (neg_res, warnings) = self.negotiate_raw(&pkg, &hash, &components, user_provided, None, true);
-        let Negotiated { grant, allowed, approval } = match neg_res {
+        let Negotiated { grant, allowed, approval, selection } = match neg_res {
             Ok(n) => n,
             Err(e) => {
                 for w in warnings {
@@ -698,6 +714,7 @@ impl Scripting {
                 Some(fingerprint::package_fingerprint(p)) == new_fp
                     && p.grant == grant
                     && self.modules[idx].allowed.as_deref() == Some(allowed.as_slice())
+                    && self.modules[idx].native_selection == selection
             })
         {
             return Ok(false);
@@ -732,12 +749,14 @@ impl Scripting {
         let reload = self.reload_module_with_plan(idx, module, version, Some(system_plan));
         match reload {
             Ok(()) => {
+                let host_target = self.external_factory.as_deref().and_then(super::ExternalProviderFactory::host_target);
                 let slot = &mut self.modules[idx];
+                slot.native_selection = selection;
                 let old_ext =
                     std::mem::replace(&mut slot.external, prepared_ext.map(super::external_provider::PreparedExternal::into_slot));
                 let had_old = old_ext.is_some();
                 let has_new = slot.external.is_some();
-                slot.refresh_external_provides();
+                slot.refresh_external_provides(host_target);
                 slot.remaining = slot.budget;
                 drop(old_ext);
                 match (had_old, has_new) {

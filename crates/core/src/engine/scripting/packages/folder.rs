@@ -156,7 +156,19 @@ impl Scripting {
         if super::consent::is_native_package(&prep.manifest, prep.native.is_some()) {
             let required = prep.native.as_ref().is_some_and(|n| n.required);
             let has_fallback = prep.native.as_ref().is_some_and(|n| n.fallback.is_some());
-            self.check_native_folder_consent(&prep.manifest, &hash, required, has_fallback)?;
+            let req = super::ModRequest { manifest: &prep.manifest, imports: &[], events: &[], components: &[] };
+            let has_approval = self.policy.approval(&req).is_some();
+            let bypass = !has_approval
+                && super::native_select::may_bypass_folder_precheck(super::native_select::FolderPrecheck {
+                    is_browser: cfg!(target_family = "wasm"),
+                    host_mode: self.native_host_mode,
+                    has_loader: self.external_factory.is_some(),
+                    required,
+                    has_fallback,
+                });
+            if !bypass {
+                self.check_native_folder_consent(&prep.manifest, &hash, required, has_fallback)?;
+            }
         }
         self.check_game(&prep.manifest)?;
         self.check_deps(&prep.manifest)?;
@@ -204,8 +216,17 @@ impl Scripting {
         } else if prep.build.is_wasm() {
             #[cfg(all(feature = "wasm-mods", not(target_family = "wasm")))]
             {
-                let opts = efe_wasm::TranslateOptions { fallback: efa::mod_folder::to_fallback(&prep), ..Default::default() };
-                self.cache.translate_wasm(&game, &prep.entry, &src, &api, &opts).map_err(ModError::Build)?
+                let (aug_api, opts) = if let Some((ref desc, _)) = resolved_native {
+                    use efa::asm::FileSource;
+                    let wasm = src.read_bytes(&prep.entry).map_err(|e| ModError::Build(format!("{}: {e}", prep.entry)))?;
+                    let aug = efa::mod_folder::augment_api_for_native(Some(&api), &prep.manifest.id, desc).map_err(ModError::Build)?;
+                    let opts = efa::mod_folder::wasm_fallback_options(&prep, desc, &wasm).map_err(ModError::Build)?;
+                    (aug, opts)
+                } else {
+                    (None, efe_wasm::TranslateOptions { fallback: efa::mod_folder::to_fallback(&prep), ..Default::default() })
+                };
+                let use_api = aug_api.as_ref().unwrap_or(&api);
+                self.cache.translate_wasm(&game, &prep.entry, &src, use_api, &opts).map_err(ModError::Build)?
             }
             #[cfg(not(all(feature = "wasm-mods", not(target_family = "wasm"))))]
             {
@@ -218,7 +239,11 @@ impl Scripting {
             self.cache.compile(&game, &prep.entry, &src, &api, &asm_options(None, &limits)).map_err(|d| ModError::Build(d.to_string()))?
         };
         if let Some((ref desc, _)) = resolved_native {
-            efemod::check_native_against_module(desc, &module).map_err(|e| ModError::Build(e.to_string()))?;
+            if prep.manifest.native.as_ref().is_some_and(|n| n.has_fallback) {
+                efemod::check_fallback_matches_descriptor(desc, &module).map_err(|e| ModError::Build(e.to_string()))?;
+            } else {
+                efemod::check_native_against_module(desc, &module).map_err(|e| ModError::Build(e.to_string()))?;
+            }
         }
         let built = finish_mod(prep, module, &src, assets, &limits).map_err(ModError::Build)?;
         let native = resolved_native.map(|(descriptor, bn)| efemod::native::NativePackage {
@@ -241,15 +266,21 @@ impl Scripting {
                 pkg.module.data().event_namespaces().into_iter().filter(|ns| *ns != pkg.manifest.id).map(str::to_string).collect();
             let components = crate::engine::scripting::components::parse_components(&pkg.manifest.id, pkg.manifest.meta.as_ref())?;
             let req = super::ModRequest { manifest: &pkg.manifest, imports: &imports, events: &events, components: &components };
-            let Some(consent) = self.policy.approval(&req) else {
+            let consent = self.policy.approval(&req);
+            if let Some(ref consent) = consent {
+                let pkg_hash = super::consent::parse_blake3_hex(&hash, "folder_hash")
+                    .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
+                let loaded = self.loaded_dep_identities();
+                super::consent::validate_consent_for_package(&pkg, pkg_hash, &components, self.registry.game(), Some(&loaded), consent)
+                    .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
+            }
+            if let Some(nat) = pkg.manifest.native.as_ref() {
+                self.select_native_for(&pkg.manifest.id, nat, consent.as_ref())?;
+            } else if consent.is_none() {
                 return Err(super::consent::native_not_approved(&pkg.manifest.id));
-            };
-            let pkg_hash = super::consent::parse_blake3_hex(&hash, "folder_hash")
-                .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
-            let loaded = self.loaded_dep_identities();
-            super::consent::validate_consent_for_package(&pkg, pkg_hash, &components, self.registry.game(), Some(&loaded), &consent)
-                .map_err(|e| ModError::Denied { id: pkg.manifest.id.clone(), reason: format!("approval invalid: {e}") })?;
-            self.refuse_format3_if_no_loader(&pkg.manifest, pkg.native.is_some())?;
+            } else {
+                self.refuse_format3_if_no_loader(&pkg.manifest, pkg.native.is_some())?;
+            }
         }
         Ok(Built { pkg, label: label.to_string(), hash, user_provided: false, package_dir: None, prepared: None })
     }

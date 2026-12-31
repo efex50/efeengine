@@ -21,7 +21,7 @@ crates/efe-native-host/
 ├── src/
 │   ├── lib.rs             crate docs (libloading justification, uncaught in-process faults), re-exports; empty on wasm32
 │   ├── plugin.rs          NativeHostPlugin inserting NativeHost resource + ExternalProviderFactory
-│   ├── loader.rs          NativeHost, NativeHostConfig, StagingMode, metadata/hash checks, ExternalProviderFactory impl
+│   ├── loader.rs          NativeHost, NativeHostConfig, StagingMode, metadata/hash checks, ExternalProviderFactory impl (including `host_target`)
 │   ├── image.rs           process-global pinned ImagePool (no dlclose/FreeLibrary), MappedImageStats, count/byte limits
 │   ├── ffi.rs             isolated unsafe ABI v1 symbol lookup/calls, descriptor probe/comparison, NativeProvider + Drop
 │   ├── target.rs          HOST_TARGET / host_target (Android refusal), ELF64 / Mach-O / PE DLL header pre-checks
@@ -37,6 +37,7 @@ crates/efe-native-host/
     ├── c_mods.rs          C11 header mod e2e and 12 faulty ABI variant checks
     ├── image_limits.rs    dedicated process testing mapped-image count/byte limits and no double mapping
     ├── metadata_and_glue.rs  request/descriptor mismatch checks, Mach-O fat recursion refusal, engine.native glue
+    ├── fallback.rs        D5 parity tests (one Rust source -> cdylib + wasm32 fallback; scalars, structs, strings/bytes writeback), reload library <-> fallback, readable stub traps, no silent fallback, ordinary permissions & user_provided JIT restriction
     └── fixtures/
         ├── sample_c.c     C11 ABI v1 fixture
         ├── bad_mods.c     parameterized faulty ABI v1 fixture

@@ -2,11 +2,15 @@
 id = "fastmath"
 version = "1.0.0"
 name = "Fast Math"
-description = "Minimal ABI v1 native provider example (embedded)."
+description = "Minimal ABI v1 native provider example with portable EFVM fallback (embedded)."
 
 [permissions]
 native = true
 
 [native]
 descriptor = "fastmath.efnative.json"
-required = true
+required = false
+fallback = "fastmath.wasm"
+
+[build]
+scratch = 1024
