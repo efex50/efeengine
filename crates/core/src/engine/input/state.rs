@@ -57,6 +57,38 @@ impl Default for InputState {
 }
 
 impl InputState {
+    /// Copies every field of `other` into `self` in place, reusing existing collection
+    /// allocations (unlike derived `Clone::clone_from`).
+    pub(crate) fn copy_from(&mut self, other: &InputState) {
+        self.held.clone_from(&other.held);
+        self.just_pressed.clone_from(&other.just_pressed);
+        self.just_released.clone_from(&other.just_released);
+        self.mouse_held.clone_from(&other.mouse_held);
+        self.mouse_just_pressed.clone_from(&other.mouse_just_pressed);
+        self.mouse_just_released.clone_from(&other.mouse_just_released);
+        self.pointers.clone_from(&other.pointers);
+        self.pointer_window = other.pointer_window;
+        self.mouse_delta = other.mouse_delta;
+        self.wheel = other.wheel;
+        self.touches.clone_from(&other.touches);
+        self.text.clone_from(&other.text);
+        self.modifiers = other.modifiers;
+        self.focused.clone_from(&other.focused);
+        self.focus_window = other.focus_window;
+        self.cursor_grabbed.clone_from(&other.cursor_grabbed);
+        self.events.clone_from(&other.events);
+        self.capture.set(other.capture.get());
+        self.captured_keys.clone_from(&other.captured_keys);
+        self.captured_buttons.clone_from(&other.captured_buttons);
+        self.game_just_pressed.clone_from(&other.game_just_pressed);
+        self.game_just_released.clone_from(&other.game_just_released);
+        self.game_mouse_just_pressed.clone_from(&other.game_mouse_just_pressed);
+        self.game_mouse_just_released.clone_from(&other.game_mouse_just_released);
+        self.game_mouse_delta = other.game_mouse_delta;
+        self.game_wheel = other.game_wheel;
+        self.game_text.clone_from(&other.game_text);
+    }
+
     pub fn new() -> Self {
         Self {
             held: HashSet::new(),

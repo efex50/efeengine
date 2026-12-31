@@ -34,30 +34,33 @@ mod repl;
 #[cfg(not(target_family = "wasm"))]
 mod stamp;
 mod system;
+mod types;
 
-use std::collections::{HashSet, VecDeque};
-use std::fmt;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use efeengine_platform::time::Instant;
-use efevm::{
-    Args, Caller, EventDesc, HostFn, HostOk, HostRegistry, Instance, LinkError, LoadError as VmLoadError, RegistryError, Results,
-    StructDesc, Trap,
-};
+use efevm::{Args, Caller, EventDesc, HostFn, HostOk, HostRegistry, RegistryError, Results, StructDesc, Trap};
 use hecs::World;
 
 pub use cache::{CACHE_FORMAT, CacheConfig, CacheDir, CacheStats, STORE_PREFIX as CACHE_STORE_PREFIX, ScriptCache};
-pub use components::{ModComponent, SpawnedBy, component_name, parse_components};
+pub use components::{ModComponent, component_name, parse_components};
 pub(crate) use host::ModuleSlot;
-pub use host::{LogLevel, LogLine, ScriptHost};
+pub use host::ScriptHost;
 #[cfg(not(target_family = "wasm"))]
 pub use load::DirSource;
 pub use load::{AssetHandler, LoadError, LoadInput, Loaded, ModBody, ModItem, ModSource};
 pub use mods::ModOptions;
-pub use packages::{DefaultPolicy, Grant, LoadReport, ModError, ModPolicy, ModRequest, PackageInfo, Reloaded, UnloadReport};
+pub use packages::{DefaultPolicy, LoadReport, ModPolicy, ModRequest, Reloaded, UnloadReport};
 #[cfg(feature = "buke")]
-pub use repl::{DEFAULT_REPL_BUDGET, LoadBukeError, REPL_MODULE, RESET_COMMAND, RESET_MESSAGE, ReplSession};
-pub use system::Script;
+pub use repl::{DEFAULT_REPL_BUDGET, LoadBukeError, RESET_COMMAND, RESET_MESSAGE, ReplSession};
+#[cfg(feature = "buke")]
+pub use types::REPL_MODULE;
+pub use types::{
+    CodeStats, DEFAULT_BUDGET, DEFAULT_MAX_COLLECTION_LEN, DEFAULT_MAX_COMPONENT_SIZE, DEFAULT_MAX_COMPONENT_TYPES, DEFAULT_MAX_HEAP_BYTES,
+    DEFAULT_MAX_OBJECTS, DEFAULT_MAX_STRING_BYTES, DEFAULT_MEMORY_PAGES, Grant, LogLevel, LogLine, ModError, ModuleId, ModuleInfo,
+    PackageInfo, Script, ScriptError, ScriptEvent, ScriptEventError, ScriptReloadPolicy, ScriptStats, SpawnedBy,
+};
+pub(crate) use types::{TargetedScriptEvent, monotonic_now};
 
 // Send audit (docs/PARALLEL_SPEC.md 7.1): scripts run on worker threads, so these must stay
 // thread-safe. A `Rc`, `RefCell` or `Cell` added to any of them fails to compile here.
@@ -73,238 +76,10 @@ const _: fn() = || {
 };
 pub(crate) use system::{script_reload, script_system};
 
-/// A monotonic clock in seconds that advances even while the game is frozen (the in-game
-/// editor's Edit and Pause modes freeze game time, but hot reload must still notice file
-/// changes). The origin is arbitrary, only differences matter.
-pub(crate) fn monotonic_now() -> f64 {
-    use std::sync::OnceLock;
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
-}
-
 use crate::engine::config::{JitConfig, ScriptBackend};
 use crate::engine::{input::InputState, time::Time, types::TypeRegistry};
 
-/// Default per-module, per-frame budget in VM units.
-pub const DEFAULT_BUDGET: u64 = 1_000_000;
-
-/// Default most memory pages (64 KiB each) of a module (`efevm::Limits::default()`).
-pub const DEFAULT_MEMORY_PAGES: u32 = 1024;
-
-/// Handle of a loaded module. Ids are never reused: after unload the id stays valid and
-/// every call into it fails cleanly ("module X unloaded").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ModuleId(pub u32);
-
-/// A script event in flight: the registered event it is (`namespace.name`) and its payload
-/// bytes, exactly the size of the event's registered payload struct (empty for an event
-/// without payload). Sent by scripts (`engine.events.send`, which checks it by construction)
-/// or by Rust through [`Ctx::send_script_event`](crate::engine::schedule::Ctx::send_script_event) /
-/// [`Engine::send_script_event`](crate::Engine::send_script_event) /
-/// [`ScriptHost::send_event`], which refuse an unregistered event or a payload of the wrong
-/// size with a [`ScriptEventError`]. Delivered like every `Events<T>`: readable during the
-/// next frame. Build one by hand only if you keep the invariant; readers skip entries whose
-/// payload length differs from the registered size.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScriptEvent {
-    /// Qualified name, `namespace.name`, of a registered event.
-    pub event: String,
-    pub payload: Vec<u8>,
-}
-
-/// A script event delivered to one module only (see
-/// [`Ctx::send_script_event_to`](crate::engine::schedule::Ctx::send_script_event_to) and
-/// [`Ctx::send_script_event_to_now`](crate::engine::schedule::Ctx::send_script_event_to_now)).
-/// The target and its reload generation are decided when the event is queued, so unloading or
-/// hot-reloading the module drops it. Crate-private; scripts read it through
-/// [`ScriptHost::events_named`] like a broadcast one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TargetedScriptEvent {
-    pub module: ModuleId,
-    pub generation: u64,
-    pub event: ScriptEvent,
-}
-
-/// Why a Rust-side send of a script event was refused (the event is not queued).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ScriptEventError {
-    /// No event `event` (`namespace.name`) is registered.
-    Unknown { event: String },
-    /// The payload has `got` bytes, the registered payload struct has `expected`.
-    Payload { event: String, expected: usize, got: usize },
-}
-
-impl fmt::Display for ScriptEventError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ScriptEventError::Unknown { event } => write!(f, "script event `{event}` is not registered"),
-            ScriptEventError::Payload { event, expected, got } => {
-                write!(f, "script event `{event}` carries {expected} payload bytes, {got} were given")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ScriptEventError {}
-
-/// Why loading, unloading or reloading a module failed.
-#[derive(Debug)]
-pub enum ScriptError {
-    Load(VmLoadError),
-    /// Every problem `Imports::check_module` found.
-    Link {
-        module: String,
-        errors: Vec<LinkError>,
-    },
-    /// The module imports namespaces, or refers to events of namespaces, that its
-    /// [`ModOptions::allowed`] list does not permit (its own namespace always is).
-    Disallowed {
-        module: String,
-        namespaces: Vec<String>,
-    },
-    /// Not a valid module name (identifier).
-    InvalidName(String),
-    /// A loaded module, or a namespace of another owner, already has this name.
-    NameTaken(String),
-    NoSuchModule(ModuleId),
-    /// A game module (`load_module`) has a section 13 interface: only mods provide.
-    NotAMod(String),
-    /// A struct the module's interface copies from elsewhere is not in the registry with the
-    /// same layout. `expected` describes the registered layout (or says it is not registered),
-    /// `found` the module's copy.
-    StructMismatch {
-        name: String,
-        expected: String,
-        found: String,
-    },
-    /// Unload refused: loaded modules still depend on `module` (they import from its
-    /// namespaces, refer to its events in section 14 or copy its structs).
-    Needed {
-        module: String,
-        by: Vec<String>,
-    },
-    /// Hot reload refused, the old version keeps running.
-    ReloadRefused {
-        module: String,
-        reasons: Vec<String>,
-    },
-    Registry(RegistryError),
-    Io(String),
-}
-
-impl fmt::Display for ScriptError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ScriptError::Load(e) => write!(f, "{e}"),
-            ScriptError::Link { module, errors } => {
-                write!(f, "module `{module}` cannot be linked:")?;
-                for e in errors {
-                    write!(f, "\n  {e}")?;
-                }
-                Ok(())
-            }
-            ScriptError::Disallowed { module, namespaces } => write!(
-                f,
-                "module `{module}` uses namespace{} {} (imports or events) which it is not allowed to use",
-                if namespaces.len() == 1 { "" } else { "s" },
-                namespaces.join(", ")
-            ),
-            ScriptError::InvalidName(n) => write!(f, "`{n}` is not a valid module name (an identifier)"),
-            ScriptError::NameTaken(n) => write!(f, "the name `{n}` is already used by a loaded module or another owner's namespace"),
-            ScriptError::NoSuchModule(id) => write!(f, "no module with id {}", id.0),
-            ScriptError::NotAMod(n) => {
-                write!(f, "module `{n}` has an interface section (it provides functions), which only mods may have: load it with load_mod")
-            }
-            ScriptError::StructMismatch { name, expected, found } => {
-                write!(f, "struct `{name}` differs from the registered layout: registered ({expected}), the module has ({found})")
-            }
-            ScriptError::Needed { module, by } => write!(f, "module `{module}` is still needed by {}", by.join(", ")),
-            ScriptError::ReloadRefused { module, reasons } => {
-                write!(f, "module `{module}` cannot be reloaded:")?;
-                for r in reasons {
-                    write!(f, "\n  {r}")?;
-                }
-                Ok(())
-            }
-            ScriptError::Registry(e) => write!(f, "{e}"),
-            ScriptError::Io(e) => f.write_str(e),
-        }
-    }
-}
-
-impl std::error::Error for ScriptError {}
-
-impl From<RegistryError> for ScriptError {
-    fn from(e: RegistryError) -> Self {
-        ScriptError::Registry(e)
-    }
-}
-
-/// Summary of a module slot (see [`Scripting::modules`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModuleInfo {
-    pub id: ModuleId,
-    pub name: String,
-    pub loaded: bool,
-    pub version: u32,
-    pub budget: u64,
-    /// Units left of the budget after the last run (`budget - budget_left` were used).
-    pub budget_left: u64,
-    /// The instance currently runs on the JIT (see [`Scripting::runs_on_jit`]).
-    pub jit: bool,
-    /// The module may use the JIT: always for game modules, the grant's `jit` for mods.
-    pub jit_allowed: bool,
-    /// Most memory pages (64 KiB each) the instance may have.
-    pub memory_pages: u32,
-    /// Id and version of the `.efmod` package behind it; `None` for game modules and bare mods.
-    pub package: Option<(String, String)>,
-    /// Number of dependencies the package declares (0 without a package).
-    pub dependencies: usize,
-}
-
 const HISTORY: usize = 256;
-
-/// How script and mod hot reload behaves while the game runs. A resource; the default keeps the
-/// historical behaviour (reload runs `init` at once). The in-game editor sets `defer_init` while
-/// the game is frozen in Edit / Pause mode, so a reloaded script or mod compiles and swaps in
-/// place without running `init` (or spawning entities) into the frozen world; the pending `init`s
-/// run on the next frame after `defer_init` becomes false.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ScriptReloadPolicy {
-    /// While `true`, a reload compiles and swaps the module in place (resetting `Script.state`)
-    /// but leaves its `init` pending instead of running it.
-    pub defer_init: bool,
-}
-
-/// What the most recent run of scripts did (see [`Scripting::stats`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ScriptStats {
-    /// `(entity, component)` pairs written by more than one lane (the later lane won).
-    pub write_conflicts: u64,
-    /// `engine.world.spawn` calls refused because a module's pool was empty.
-    pub spawn_overflows: u64,
-    /// Number of lanes that ran.
-    pub lanes: usize,
-    /// Script events dropped over the per-frame cap.
-    pub dropped_events: usize,
-    /// Native code reuse since the engine started, not only the last run.
-    pub code: CodeStats,
-}
-
-/// What the in-memory cache of native code did (all zero without feature `jit`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CodeStats {
-    /// Modules compiled.
-    pub compiles: u64,
-    /// Instances that got code (or a remembered refusal) without compiling.
-    pub hits: u64,
-    /// Modules the JIT refused; they run in the interpreter.
-    pub failures: u64,
-    pub evictions: u64,
-    /// Modules cached now, and their machine code bytes.
-    pub entries: usize,
-    pub code_bytes: usize,
-}
 
 /// The scripting runtime of an engine: the host registry (the API index), the host state and
 /// the loaded modules.
@@ -323,8 +98,28 @@ pub struct Scripting {
     events_out: Vec<ScriptEvent>,
     /// Commands of the merged lanes of the current frame, appended to the stage by `leave`.
     pending: crate::engine::commands::Commands,
-    /// The snapshot between `enter` and `leave`.
-    frame: Option<host::FrameView>,
+    /// Reusable empty snapshot held by idle lane hosts between frames.
+    empty_frame: Arc<host::FrameView>,
+    /// The snapshot reused between `enter` and `leave` (no per-frame `Arc` allocation).
+    frame_arc: Option<Arc<host::FrameView>>,
+    /// Reusable buffers for `script_system` event snapshots between frames.
+    events_in_buf: Vec<ScriptEvent>,
+    events_to_buf: Vec<(u32, ScriptEvent)>,
+    /// Cached topology rebuilt only when modules load, unload or reload.
+    topology_dirty: bool,
+    module_names: Arc<[String]>,
+    lanes: Vec<Vec<usize>>,
+    module_owner: Arc<[(u32, u32)]>,
+    /// Reusable staging vector for moving module slots into lane hosts and back.
+    master_slots: Vec<Option<host::ModuleSlot>>,
+    /// Reusable lane hosts keeping buffer capacities across frames.
+    lane_hosts: Vec<ScriptHost>,
+    /// Reusable merge scratch maps.
+    written_buf: std::collections::HashMap<(hecs::Entity, u32), usize>,
+    overflow_buf: BTreeMap<ModuleId, u64>,
+    /// Cached map of registered event payload sizes, rebuilt only when registry events/types change.
+    event_sizes_dirty: bool,
+    event_sizes: Arc<BTreeMap<String, usize>>,
     /// `TypeRegistry` copy shared with the snapshot, refreshed when the registry changes.
     types: Arc<TypeRegistry>,
     stats: ScriptStats,
@@ -364,6 +159,7 @@ impl Scripting {
         api_engine::register_engine_api(&mut registry).expect("the engine API registers");
         #[cfg(feature = "buke")]
         buke_api::register_buke_api(&mut registry).expect("the buke API registers");
+        let empty_frame = Arc::new(host::FrameView::empty());
         Scripting {
             registry,
             api_open: true,
@@ -371,7 +167,20 @@ impl Scripting {
             logs: Vec::new(),
             events_out: Vec::new(),
             pending: crate::engine::commands::Commands::new(),
-            frame: None,
+            empty_frame,
+            frame_arc: Some(Arc::new(host::FrameView::empty())),
+            events_in_buf: Vec::new(),
+            events_to_buf: Vec::new(),
+            topology_dirty: true,
+            module_names: Arc::from([]),
+            lanes: Vec::new(),
+            module_owner: Arc::from([]),
+            master_slots: Vec::new(),
+            lane_hosts: Vec::new(),
+            written_buf: std::collections::HashMap::new(),
+            overflow_buf: BTreeMap::new(),
+            event_sizes_dirty: true,
+            event_sizes: Arc::new(BTreeMap::new()),
             types: Arc::new(TypeRegistry::new()),
             stats: ScriptStats::default(),
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
@@ -502,6 +311,7 @@ impl Scripting {
         }
         let check = desc.clone();
         self.registry.register_event(desc)?;
+        self.invalidate_events();
         self.warn_shared_event_payload(&check);
         Ok(())
     }
@@ -553,7 +363,24 @@ impl Scripting {
 
     /// Put a struct or component layout in the index (called by `Engine::register_*`).
     pub(crate) fn register_type(&mut self, desc: StructDesc) -> Result<(), RegistryError> {
+        self.event_sizes_dirty = true;
         self.registry.register_type(desc)
+    }
+
+    pub(crate) fn invalidate_topology(&mut self) {
+        self.topology_dirty = true;
+    }
+
+    pub(crate) fn invalidate_events(&mut self) {
+        self.event_sizes_dirty = true;
+    }
+
+    pub(crate) fn take_events_in_buf(&mut self) -> Vec<ScriptEvent> {
+        std::mem::take(&mut self.events_in_buf)
+    }
+
+    pub(crate) fn take_events_to_buf(&mut self) -> Vec<(u32, ScriptEvent)> {
+        std::mem::take(&mut self.events_to_buf)
     }
 
     pub(crate) fn set_game(&mut self, name: &str) {
@@ -651,7 +478,8 @@ impl Scripting {
         Arc::make_mut(&mut self.host_only_events).insert(qualified.to_string());
     }
 
-    /// Move the world and this frame's data into the snapshot the lanes will share.
+    /// Move the world and this frame's data into the snapshot the lanes will share,
+    /// reusing the `Arc<FrameView>` allocation and cached event-size table.
     pub(crate) fn enter(
         &mut self,
         world: &mut World,
@@ -661,35 +489,45 @@ impl Scripting {
         events: Vec<ScriptEvent>,
         events_to: Vec<(u32, ScriptEvent)>,
     ) {
-        let event_sizes = self
-            .registry
-            .events()
-            .map(|e| {
-                let size = e.payload.as_ref().and_then(|p| self.registry.struct_type(p)).map_or(0, |t| t.size as usize);
-                (e.qualified(), size)
-            })
-            .collect();
+        if self.event_sizes_dirty {
+            self.event_sizes_dirty = false;
+            self.event_sizes = Arc::new(
+                self.registry
+                    .events()
+                    .map(|e| {
+                        let size = e.payload.as_ref().and_then(|p| self.registry.struct_type(p)).map_or(0, |t| t.size as usize);
+                        (e.qualified(), size)
+                    })
+                    .collect(),
+            );
+        }
         if self.types.generation() != types.generation() {
             self.types = Arc::new(types.clone());
         }
-        self.frame = Some(host::FrameView {
-            world: std::mem::take(world),
-            types: self.types.clone(),
-            time: time.clone(),
-            input: input.clone(),
-            events_in: events,
-            events_to,
-            host_only: self.host_only_events.clone(),
-            event_sizes,
-            module_names: Vec::new(),
-            jobs: Vec::new(),
-        });
+        let mut frame_arc = self.frame_arc.take().unwrap_or_else(|| Arc::new(host::FrameView::empty()));
+        let f = Arc::get_mut(&mut frame_arc).expect("no lane holds the frame snapshot between phases");
+        std::mem::swap(&mut f.world, world);
+        f.types = Arc::clone(&self.types);
+        f.time = time.clone();
+        f.input.copy_from(input);
+        f.events_in = events;
+        f.events_to = events_to;
+        f.host_only = Arc::clone(&self.host_only_events);
+        f.event_sizes = Arc::clone(&self.event_sizes);
+        f.jobs.clear();
+        self.frame_arc = Some(frame_arc);
     }
 
     /// Move the world back and append the merged lanes' commands to `commands`.
     pub(crate) fn leave(&mut self, world: &mut World, commands: &mut crate::engine::commands::Commands) {
-        if let Some(f) = self.frame.take() {
-            *world = f.world;
+        if let Some(mut frame_arc) = self.frame_arc.take() {
+            let f = Arc::get_mut(&mut frame_arc).expect("no lane holds the frame snapshot between phases");
+            std::mem::swap(world, &mut f.world);
+            self.events_in_buf = std::mem::take(&mut f.events_in);
+            self.events_in_buf.clear();
+            self.events_to_buf = std::mem::take(&mut f.events_to);
+            self.events_to_buf.clear();
+            self.frame_arc = Some(frame_arc);
         }
         commands.append(&mut self.pending);
         if self.stats.dropped_events > 0 {

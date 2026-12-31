@@ -18,9 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use efemod::{Manifest, ResolveProblem};
 
+use super::Scripting;
 use super::load::{FolderKept, ModBody, ModItem};
-use super::packages::{Built, LoadReport, ModError, Origin, Reloaded, UnloadReport};
-use super::{LogLevel, ModuleId, ScriptError, Scripting};
+use super::packages::{Built, LoadReport, Origin, Reloaded, UnloadReport, rebuilt};
+use super::types::{LogLevel, ModError, ModuleId, ScriptError};
 use crate::engine::resources::Resources;
 use crate::engine::types::TypeRegistry;
 use hecs::World;
@@ -239,7 +240,7 @@ impl Scripting {
         let mut saved: Vec<Saved> = Vec::new();
         for &i in &affected {
             let id = ModuleId(i as u32);
-            let built = self.modules[i].package.as_ref().map(|p| p.rebuilt()).expect("checked: a package");
+            let built = self.modules[i].package.as_ref().map(rebuilt).expect("checked: a package");
             let origin = self.origins.iter().position(|o| o.id == id).map(|p| self.origins.remove(p));
             saved.push(Saved { idx: i, name: names[&i].clone(), built, origin });
         }

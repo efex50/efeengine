@@ -4,9 +4,11 @@
 
 use efevm::Instance;
 
+use super::Scripting;
+use super::host::ScriptHost;
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-use super::LogLevel;
-use super::{ModuleId, ScriptHost, Scripting};
+use super::types::LogLevel;
+use super::types::ModuleId;
 use crate::engine::config::ScriptBackend;
 
 impl Scripting {

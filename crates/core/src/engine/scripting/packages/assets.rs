@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 use efemod::Manifest;
 
-use super::{Grant, ModError};
+use super::super::Scripting;
+use super::super::load::AssetHandler;
+use super::super::types::{Grant, ModError, ModuleId};
 use crate::engine::resources::Resources;
-use crate::engine::scripting::load::AssetHandler;
-use crate::engine::scripting::{ModuleId, Scripting};
 
 impl Scripting {
     /// Reject reserved names, run every handler's `check_package`, then route every asset to

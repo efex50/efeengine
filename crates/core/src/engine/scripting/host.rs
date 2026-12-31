@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
-use efevm::{Exit, ExportKind, Instance, Module, SpawnError, Trap};
+use efevm::{Exit, ExportKind, Instance, Module, SpawnError, Trap, ValType};
 use hecs::{Entity, World};
 
-use super::{ModuleId, ScriptEvent, ScriptEventError};
+use super::types::{LogLevel, LogLine, ModuleId, PackageInfo, ScriptEvent, ScriptEventError, SpawnedBy};
 use crate::engine::{
     commands::Commands,
     input::InputState,
@@ -16,19 +16,76 @@ use crate::engine::{
     types::{CompError, TypeRegistry},
 };
 
-/// Severity of a script log line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogLevel {
-    Info,
-    Warn,
-    Error,
+/// Resolved export target cached on [`ModuleSlot`] so steady-state dispatch skips export scans
+/// and `FuncType` allocations.
+pub(crate) enum CallTarget {
+    Missing,
+    Mismatch(String),
+    Func(u32),
 }
 
-/// One line a script (or the script system) logged.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LogLine {
-    pub level: LogLevel,
-    pub text: String,
+/// Returns whether `module` could call `ScriptHost::spawn` (directly through
+/// `engine.world.spawn`, or indirectly through any non-built-in host function).
+fn module_may_spawn(module: &Module) -> bool {
+    module.data().imports.iter().any(|imp| {
+        !(imp.namespace == "buke"
+            || (imp.namespace == "engine.world" && imp.name != "spawn")
+            || matches!(
+                imp.namespace.as_str(),
+                "engine.script"
+                    | "engine.random"
+                    | "engine.math"
+                    | "engine.input"
+                    | "engine.time"
+                    | "engine.events"
+                    | "engine.log"
+                    | "engine.mods"
+            ))
+    })
+}
+
+/// Checks export `name` of `module` against slice signatures without allocating a `FuncType`.
+pub(crate) fn resolve_target(module: &Module, name: &str, params: &[ValType], results: &[ValType]) -> CallTarget {
+    let Some(idx) = module.export_func(name) else { return CallTarget::Missing };
+    match module.func_type(idx) {
+        Some(t) if t.params.as_slice() == params && t.results.as_slice() == results => CallTarget::Func(idx),
+        Some(t) => CallTarget::Mismatch(format!(
+            "`{name}` is {t}, expected {}",
+            efevm::FuncType::new(params.iter().copied(), results.iter().copied())
+        )),
+        None => CallTarget::Missing,
+    }
+}
+
+/// Inline buffer for VM call results (up to 8 values without heap allocation).
+pub(crate) struct CallResults {
+    inline: [u64; 8],
+    len: usize,
+    overflow: Vec<u64>,
+}
+
+impl CallResults {
+    pub(crate) const fn empty() -> Self {
+        CallResults { inline: [0; 8], len: 0, overflow: Vec::new() }
+    }
+
+    pub(crate) fn from_slice(src: &[u64]) -> Self {
+        if src.len() <= 8 {
+            let mut inline = [0u64; 8];
+            inline[..src.len()].copy_from_slice(src);
+            CallResults { inline, len: src.len(), overflow: Vec::new() }
+        } else {
+            CallResults { inline: [0; 8], len: src.len(), overflow: src.to_vec() }
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u64] {
+        if self.len <= 8 { &self.inline[..self.len] } else { &self.overflow }
+    }
+
+    pub(crate) fn first(&self) -> Option<&u64> {
+        self.as_slice().first()
+    }
 }
 
 /// At most this many log lines are kept per frame; the rest are dropped.
@@ -82,15 +139,28 @@ pub(crate) struct ModuleSlot {
     pub state_reset_pending: bool,
     /// State of `engine.random` of this module (xorshift64*, never 0).
     pub rng: u64,
-    /// Entities reserved for `engine.world.spawn` this frame.
+    /// Whether this module can call `ScriptHost::spawn` (false only when every import is in a
+    /// known non-spawning engine/`buke` namespace, avoiding 64 wasted reserve+despawn ops/frame).
+    pub may_spawn: bool,
+    /// Entities reserved for `engine.world.spawn` this frame (capacity kept across frames).
     pub spawn_pool: VecDeque<Entity>,
     /// How many entities to reserve for the next frame.
     pub pool_size: usize,
+    /// Number of entities reserved into `spawn_pool` at the start of the current frame.
+    pub pool_initial: usize,
+    /// Precomputed `init() -> ()` target for steady-state dispatch.
+    pub init_target: CallTarget,
+    /// Precomputed `frame(dt: f32) -> ()` target for steady-state dispatch.
+    pub frame_target: CallTarget,
+    /// Cached entity script entry targets `(name, target)`, cleared on reload/unload.
+    pub entry_targets: Vec<(String, CallTarget)>,
+    /// Precomputed section-13 provide descriptors, sorted by name.
+    pub provides: Vec<Arc<super::provides::ProvideMeta>>,
     /// Doc of the namespace the mod's provides live in (only used with section 13).
     pub doc: String,
     /// What a loaded `.efmod` package adds (manifest, grant, assets); `None` for game modules
     /// and bare `load_mod` mods.
-    pub package: Option<super::packages::PackageInfo>,
+    pub package: Option<PackageInfo>,
     /// The module's Buke heap, created on the first `buke.*` call; dropped at unload.
     #[cfg(feature = "buke")]
     pub buke: Option<super::buke_rt::BukeHeap>,
@@ -198,6 +268,10 @@ impl ModuleSlot {
     ) -> Self {
         #[cfg(feature = "buke")]
         let buke_tasks = super::buke_tasks::SlotTasks::for_module(&module);
+        let init_target = resolve_target(&module, "init", &[], &[]);
+        let frame_target = resolve_target(&module, "frame", &[ValType::F32], &[]);
+        let provides = super::provides::build_provides(&module);
+        let may_spawn = module_may_spawn(&module);
         let rng = seed_for(&name);
         ModuleSlot {
             name,
@@ -215,8 +289,14 @@ impl ModuleSlot {
             pending_init,
             state_reset_pending: false,
             rng,
+            may_spawn,
             spawn_pool: Default::default(),
             pool_size: MIN_POOL,
+            pool_initial: 0,
+            init_target,
+            frame_target,
+            entry_targets: Vec::new(),
+            provides,
             doc,
             package: None,
             #[cfg(feature = "buke")]
@@ -238,11 +318,24 @@ impl ModuleSlot {
         }
     }
 
+    pub(super) fn refresh_targets(&mut self) {
+        self.may_spawn = module_may_spawn(&self.module);
+        self.init_target = resolve_target(&self.module, "init", &[], &[]);
+        self.frame_target = resolve_target(&self.module, "frame", &[ValType::F32], &[]);
+        self.entry_targets.clear();
+        self.provides = super::provides::build_provides(&self.module);
+    }
+
     pub(super) fn clear_for_unload(&mut self) {
         self.loaded = false;
         self.instance = None;
         self.package = None;
         self.state_reset_pending = false;
+        self.may_spawn = false;
+        self.init_target = CallTarget::Missing;
+        self.frame_target = CallTarget::Missing;
+        self.entry_targets.clear();
+        self.provides.clear();
         #[cfg(feature = "buke")]
         {
             self.buke = None;
@@ -266,6 +359,7 @@ impl ModuleSlot {
         self.generation = self.generation.wrapping_add(1);
         self.pending_init = true;
         self.state_reset_pending = true;
+        self.refresh_targets();
         // The new instance has fresh memory, so every handle of the old heap (and the old
         // module's root maps) is meaningless: both are replaced, only now that linking succeeded.
         #[cfg(feature = "buke")]
@@ -303,11 +397,29 @@ pub(crate) struct FrameView {
     /// Events scripts may not send.
     pub host_only: Arc<std::collections::HashSet<String>>,
     /// Registered events and their payload sizes (qualified name).
-    pub event_sizes: BTreeMap<String, usize>,
+    pub event_sizes: Arc<BTreeMap<String, usize>>,
     /// Name of every module slot, by id (for error messages about modules outside a lane).
-    pub module_names: Vec<String>,
+    pub module_names: Arc<[String]>,
     /// `(module id, entity)` of every `Script`, sorted by module (stable, so entity order stays).
     pub jobs: Vec<(u32, Entity)>,
+}
+
+impl FrameView {
+    /// Creates an empty placeholder snapshot stored in idle lane hosts between frames.
+    pub(crate) fn empty() -> Self {
+        FrameView {
+            world: World::new(),
+            types: Arc::new(TypeRegistry::new()),
+            time: Time::default(),
+            input: InputState::default(),
+            events_in: Vec::new(),
+            events_to: Vec::new(),
+            host_only: Arc::new(std::collections::HashSet::new()),
+            event_sizes: Arc::new(BTreeMap::new()),
+            module_names: Arc::from([]),
+            jobs: Vec::new(),
+        }
+    }
 }
 
 /// The state host functions see while a lane of scripts runs (the `H` of the VM).
@@ -318,8 +430,12 @@ pub(crate) struct FrameView {
 /// lanes, so lanes can run on different threads without any ordering dependence.
 pub struct ScriptHost {
     pub(crate) frame: Arc<FrameView>,
-    /// The slots of this lane's modules, by module id; `None` for modules of other lanes.
-    pub(crate) modules: Vec<Option<ModuleSlot>>,
+    /// Index of this lane in `Scripting::lanes`.
+    pub(crate) lane_id: usize,
+    /// Shared map from module id to `(lane_id, local_slot_index)`.
+    pub(crate) module_owner: Arc<[(u32, u32)]>,
+    /// The slots of this lane's modules only (dense; `None` only while outside a script phase).
+    pub(crate) slots: Vec<Option<ModuleSlot>>,
     /// Buffered `engine.world.set` calls, in call order.
     pub(crate) writes: Vec<(Entity, u32, Vec<u8>)>,
     /// Latest entry of `writes` per `(entity, component)`, for read-your-own-writes.
@@ -339,13 +455,17 @@ pub struct ScriptHost {
     /// Spawns refused because the module's pool was empty, per module.
     pub(crate) overflow: BTreeMap<ModuleId, u64>,
     pub(crate) current: Option<ModuleId>,
+    /// Reusable temporary buffers for cross-mod calls that copy slice/struct arguments.
+    pub(crate) provide_scratch: Vec<super::provides::ProvideScratch>,
 }
 
 impl ScriptHost {
-    pub(crate) fn lane(frame: Arc<FrameView>, modules: Vec<Option<ModuleSlot>>, defer_init: bool) -> Self {
+    pub(crate) fn lane(frame: Arc<FrameView>, lane_id: usize, module_owner: Arc<[(u32, u32)]>, slots_cap: usize, defer_init: bool) -> Self {
         ScriptHost {
             frame,
-            modules,
+            lane_id,
+            module_owner,
+            slots: Vec::with_capacity(slots_cap),
             writes: Vec::new(),
             write_index: HashMap::new(),
             defer_init,
@@ -357,28 +477,83 @@ impl ScriptHost {
             warns: Vec::new(),
             overflow: BTreeMap::new(),
             current: None,
+            provide_scratch: Vec::new(),
         }
+    }
+
+    /// Clears per-frame output buffers while retaining allocations for reuse in the next frame.
+    pub(crate) fn prepare_for_frame(&mut self, frame: Arc<FrameView>, lane_id: usize, module_owner: Arc<[(u32, u32)]>, defer_init: bool) {
+        self.frame = frame;
+        self.lane_id = lane_id;
+        self.module_owner = module_owner;
+        self.defer_init = defer_init;
+        self.slots.clear();
+        self.writes.clear();
+        self.write_index.clear();
+        self.script_state.clear();
+        self.events_out.clear();
+        self.dropped_events = 0;
+        self.logs.clear();
+        self.warns.clear();
+        self.overflow.clear();
+        self.current = None;
+    }
+
+    /// Releases this lane's reference to the active frame snapshot, keeping buffer capacities.
+    pub(crate) fn release_frame(&mut self, empty: Arc<FrameView>) {
+        self.frame = empty;
+    }
+
+    /// Local slot index of module `id` if it belongs to this lane.
+    pub(crate) fn local_index(&self, id: ModuleId) -> Option<usize> {
+        let &(lane, local) = self.module_owner.get(id.0 as usize)?;
+        (lane as usize == self.lane_id).then_some(local as usize)
+    }
+
+    /// Local slot index of module `id`, or the reason it is not available.
+    pub(crate) fn slot_index(&self, id: ModuleId) -> Result<usize, RunError> {
+        let Some(&(lane, local)) = self.module_owner.get(id.0 as usize) else {
+            return Err(RunError::NoModule);
+        };
+        if lane as usize != self.lane_id {
+            return Err(RunError::OtherLane(self.frame.module_names.get(id.0 as usize).cloned().unwrap_or_default()));
+        }
+        let local = local as usize;
+        if self.slots.get(local).and_then(Option::as_ref).is_some() { Ok(local) } else { Err(RunError::NoModule) }
     }
 
     /// The slot of module `id` if it belongs to this lane.
     pub(crate) fn slot(&self, id: ModuleId) -> Option<&ModuleSlot> {
-        self.modules.get(id.0 as usize).and_then(Option::as_ref)
+        let local = self.local_index(id)?;
+        self.slots.get(local).and_then(Option::as_ref)
+    }
+
+    /// The mutable slot of module `id` if it belongs to this lane.
+    pub(crate) fn slot_mut(&mut self, id: ModuleId) -> Option<&mut ModuleSlot> {
+        let local = self.local_index(id)?;
+        self.slots.get_mut(local).and_then(Option::as_mut)
     }
 
     /// The slot of module `id`, or the reason it is not available.
     pub(crate) fn slot_checked(&self, id: ModuleId) -> Result<&ModuleSlot, RunError> {
-        match self.modules.get(id.0 as usize) {
-            None => Err(RunError::NoModule),
-            Some(None) => Err(RunError::OtherLane(self.frame.module_names.get(id.0 as usize).cloned().unwrap_or_default())),
-            Some(Some(s)) => Ok(s),
+        let local = self.slot_index(id)?;
+        Ok(self.slots[local].as_ref().expect("checked above"))
+    }
+
+    pub(crate) fn take_provide_scratch(&mut self) -> super::provides::ProvideScratch {
+        self.provide_scratch.pop().unwrap_or_default()
+    }
+
+    pub(crate) fn return_provide_scratch(&mut self, scratch: super::provides::ProvideScratch) {
+        if self.provide_scratch.len() < 8 {
+            self.provide_scratch.push(scratch);
         }
     }
 
     /// The next pseudo-random 64 bits of the current module's stream (xorshift64*; never 0).
     pub(crate) fn next_random(&mut self) -> u64 {
-        let Some(slot) = self.current.and_then(|id| self.modules.get_mut(id.0 as usize)).and_then(Option::as_mut) else {
-            return 0;
-        };
+        let Some(id) = self.current else { return 0 };
+        let Some(slot) = self.slot_mut(id) else { return 0 };
         let mut x = slot.rng;
         x ^= x >> 12;
         x ^= x << 25;
@@ -389,7 +564,9 @@ impl ScriptHost {
 
     /// Reseed the current module's `engine.random` stream. Seed 0 is mapped to a fixed non-zero value.
     pub(crate) fn seed_random(&mut self, seed: u64) {
-        if let Some(slot) = self.current.and_then(|id| self.modules.get_mut(id.0 as usize)).and_then(Option::as_mut) {
+        if let Some(id) = self.current
+            && let Some(slot) = self.slot_mut(id)
+        {
             slot.rng = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
         }
     }
@@ -444,10 +621,10 @@ impl ScriptHost {
     /// frame and module) or no module is running.
     pub fn spawn(&mut self) -> Option<Entity> {
         let id = self.current?;
-        let e = self.modules.get_mut(id.0 as usize).and_then(Option::as_mut).and_then(|s| s.spawn_pool.pop_front());
+        let e = self.slot_mut(id).and_then(|s| s.spawn_pool.pop_front());
         match e {
             Some(e) => {
-                self.commands.spawn_reserved_with(e, (super::SpawnedBy::new(id),));
+                self.commands.spawn_reserved_with(e, (SpawnedBy::new(id),));
                 Some(e)
             }
             None => {
@@ -571,42 +748,61 @@ impl ScriptHost {
     /// Call export `export` of module `id` with raw argument bits, from the module's
     /// remaining budget. The instance is taken out of its slot while it runs, so calling a
     /// module that is already running (directly or through another module) is a clean error.
-    pub(crate) fn run_export(&mut self, id: ModuleId, export: &str, args: &[u64]) -> Result<Vec<u64>, RunError> {
+    pub(crate) fn run_export(&mut self, id: ModuleId, export: &str, args: &[u64]) -> Result<CallResults, RunError> {
         #[cfg(feature = "buke")]
         let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_spawn());
         #[cfg(not(feature = "buke"))]
         let ctx: RunCtx = ();
-        self.run_inner(id, Target::Export(export), args, 0, &[], ctx).map(|(r, _)| r)
+        self.run_inner(id, Target::Export(export), args, 0, &[], None, ctx)
     }
 
     #[cfg(feature = "buke")]
-    pub(crate) fn run_export_with_ctx(&mut self, id: ModuleId, export: &str, args: &[u64], ctx: RunCtx) -> Result<Vec<u64>, RunError> {
-        self.run_inner(id, Target::Export(export), args, 0, &[], ctx).map(|(r, _)| r)
+    pub(crate) fn run_export_with_ctx(&mut self, id: ModuleId, export: &str, args: &[u64], ctx: RunCtx) -> Result<CallResults, RunError> {
+        self.run_inner(id, Target::Export(export), args, 0, &[], None, ctx)
     }
 
     /// Call function `func` (module index space) of module `id`: the same as
-    /// [`run_export`](Self::run_export) but by index, for provides, which need not be exports.
-    #[allow(dead_code)]
-    pub(crate) fn run_func(&mut self, id: ModuleId, func: u32, args: &[u64]) -> Result<Vec<u64>, RunError> {
+    /// [`run_export`](Self::run_export) but by index, for precomputed call targets.
+    pub(crate) fn run_func(&mut self, id: ModuleId, func: u32, args: &[u64]) -> Result<CallResults, RunError> {
         #[cfg(feature = "buke")]
         let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_spawn());
         #[cfg(not(feature = "buke"))]
         let ctx: RunCtx = ();
-        self.run_inner(id, Target::Func(func), args, 0, &[], ctx).map(|(r, _)| r)
+        self.run_inner(id, Target::Func(func), args, 0, &[], None, ctx)
+    }
+
+    #[cfg(feature = "buke")]
+    pub(crate) fn run_func_with_ctx(&mut self, id: ModuleId, func: u32, args: &[u64], ctx: RunCtx) -> Result<CallResults, RunError> {
+        self.run_inner(id, Target::Func(func), args, 0, &[], None, ctx)
+    }
+
+    /// Run a scalar-only provide for a call from another module (zero allocations).
+    pub(crate) fn run_provide_scalar(&mut self, id: ModuleId, func: u32, args: &[u64], units: u64) -> Result<CallResults, RunError> {
+        #[cfg(feature = "buke")]
+        let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_none());
+        #[cfg(not(feature = "buke"))]
+        let ctx: RunCtx = ();
+        self.run_inner(id, Target::Func(func), args, units, &[], None, ctx)
     }
 
     /// Run a provide for a call from another module (the copy ABI, e8-design section 7):
     /// charge `call.units` from the module's remaining budget, write the copied arguments into
     /// the module's memory, run `call.func` and, only after a normal return, read the ranges
-    /// marked `back` out again (in order).
-    pub(crate) fn run_provide(&mut self, id: ModuleId, call: &ProvideCall) -> Result<(Vec<u64>, Vec<Vec<u8>>), RunError> {
+    /// marked `back` out into `back_out` (in order).
+    pub(crate) fn run_provide_into(
+        &mut self,
+        id: ModuleId,
+        call: &ProvideCall<'_>,
+        back_out: &mut Vec<Vec<u8>>,
+    ) -> Result<CallResults, RunError> {
         #[cfg(feature = "buke")]
         let ctx: RunCtx = Some(super::buke_rt::ExecutionContext::sync_none());
         #[cfg(not(feature = "buke"))]
         let ctx: RunCtx = ();
-        self.run_inner(id, Target::Func(call.func), &call.args, call.units, &call.copies, ctx)
+        self.run_inner(id, Target::Func(call.func), call.args, call.units, call.copies, Some(back_out), ctx)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_inner(
         &mut self,
         id: ModuleId,
@@ -614,11 +810,11 @@ impl ScriptHost {
         args: &[u64],
         units: u64,
         copies: &[CopyIn],
+        back_out: Option<&mut Vec<Vec<u8>>>,
         #[cfg_attr(not(feature = "buke"), allow(unused_variables))] ctx: RunCtx,
-    ) -> Result<(Vec<u64>, Vec<Vec<u8>>), RunError> {
-        let idx = id.0 as usize;
-        self.slot_checked(id)?;
-        let slot = self.modules[idx].as_mut().expect("checked above");
+    ) -> Result<CallResults, RunError> {
+        let local = self.slot_index(id)?;
+        let slot = self.slots[local].as_mut().expect("checked above");
         if !slot.loaded {
             return Err(RunError::Unloaded(slot.name.clone()));
         }
@@ -642,7 +838,7 @@ impl ScriptHost {
             Ok(()) => {
                 #[cfg(feature = "buke")]
                 let saved_ctx = {
-                    let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                    let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                     let prev_ctx = slot.buke_tasks.tasks.replace_context(ctx.unwrap_or_else(super::buke_rt::ExecutionContext::sync_none));
                     let prev_active = slot.buke_tasks.tasks.replace_active(None);
                     (prev_ctx, prev_active)
@@ -652,7 +848,7 @@ impl ScriptHost {
                 self.current = prev;
                 #[cfg(feature = "buke")]
                 {
-                    let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+                    let slot = self.slots[local].as_mut().expect("slot stays in the lane");
                     slot.buke_tasks.tasks.replace_active(saved_ctx.1);
                     slot.buke_tasks.tasks.restore_context(saved_ctx.0);
                 }
@@ -660,9 +856,11 @@ impl ScriptHost {
             }
             Err(e) => (Err(e), 0),
         };
-        let mut back = Vec::new();
         let mut result = result;
-        if result.is_ok() {
+        if result.is_ok()
+            && let Some(back) = back_out
+        {
+            back.clear();
             for c in copies.iter().filter(|c| c.back) {
                 let mut buf = vec![0u8; c.data.len()];
                 match inst.memory().read(c.dst, &mut buf) {
@@ -674,13 +872,13 @@ impl ScriptHost {
                 }
             }
         }
-        let slot = self.modules[idx].as_mut().expect("slot stays in the lane");
+        let slot = self.slots[local].as_mut().expect("slot stays in the lane");
         slot.remaining = slot.remaining.saturating_sub(spent);
         if matches!(result, Err(RunError::OutOfBudget)) {
             slot.remaining = 0;
         }
         slot.instance = Some(inst);
-        result.map(|r| (r, back))
+        result
     }
 }
 
@@ -705,12 +903,12 @@ pub(crate) struct CopyIn {
     pub back: bool,
 }
 
-/// Everything [`ScriptHost::run_provide`] needs for one call.
-pub(crate) struct ProvideCall {
+/// Everything [`ScriptHost::run_provide_into`] needs for one copy-ABI call.
+pub(crate) struct ProvideCall<'a> {
     pub func: u32,
     /// Raw argument slots as the provider's function takes them (pointers already rewritten).
-    pub args: Vec<u64>,
-    pub copies: Vec<CopyIn>,
+    pub args: &'a [u64],
+    pub copies: &'a [CopyIn],
     /// Budget units to charge before the run.
     pub units: u64,
 }
@@ -721,7 +919,7 @@ fn drive(
     args: &[u64],
     host: &mut ScriptHost,
     budget: u64,
-) -> (Result<Vec<u64>, RunError>, u64) {
+) -> (Result<CallResults, RunError>, u64) {
     let spawned = match target {
         Target::Export(name) => inst.spawn(name, args),
         Target::Func(f) => inst.spawn_func(f, args),
@@ -734,23 +932,23 @@ fn drive(
     let (result, units) = {
         let (outcome, units) = super::buke_tasks::drive_host_buke(inst, fiber, host, budget);
         let result = match outcome {
-            ::buke_rt::DriveOutcome::Done(r) => Ok(r),
-            ::buke_rt::DriveOutcome::Trap(trap, trace) => Err(RunError::Trap(format_trap(inst.module(), &trap, &trace))),
-            ::buke_rt::DriveOutcome::OutOfBudget => Err(RunError::OutOfBudget),
-            ::buke_rt::DriveOutcome::UnrecognizedYield => Err(RunError::Yielded),
-            ::buke_rt::DriveOutcome::Waiting(w) => {
+            super::buke_tasks::DriveOutcomeBuf::Done(r) => Ok(r),
+            super::buke_tasks::DriveOutcomeBuf::Trap(trap, trace) => Err(RunError::Trap(format_trap(inst.module(), &trap, &trace))),
+            super::buke_tasks::DriveOutcomeBuf::OutOfBudget => Err(RunError::OutOfBudget),
+            super::buke_tasks::DriveOutcomeBuf::UnrecognizedYield => Err(RunError::Yielded),
+            super::buke_tasks::DriveOutcomeBuf::Waiting(w) => {
                 inst.remove_fiber(w.fiber);
                 Err(RunError::Yielded)
             }
-            ::buke_rt::DriveOutcome::Exit(code) => {
+            super::buke_tasks::DriveOutcomeBuf::Exit(code) => {
                 if let Some(id) = host.current
-                    && let Some(slot) = host.modules.get_mut(id.0 as usize).and_then(Option::as_mut)
+                    && let Some(slot) = host.slot_mut(id)
                 {
                     slot.buke_tasks.tasks.cancel_all(inst);
                 }
                 Err(RunError::Trap(format!("buke: exited with code {code}")))
             }
-            ::buke_rt::DriveOutcome::TaskLimit(msg) => Err(RunError::Trap(format!("buke: {msg}"))),
+            super::buke_tasks::DriveOutcomeBuf::TaskLimit(msg) => Err(RunError::Trap(format!("buke: {msg}"))),
         };
         (result, units)
     };
@@ -758,7 +956,7 @@ fn drive(
     let (result, units) = {
         let (exit, units) = inst.resume_units(fiber, host, budget);
         let result = match exit {
-            Exit::Done => Ok(inst.results(fiber).map(<[u64]>::to_vec).unwrap_or_default()),
+            Exit::Done => Ok(inst.results(fiber).map(CallResults::from_slice).unwrap_or_else(CallResults::empty)),
             Exit::Trap(trap) => {
                 let trace = inst.backtrace(fiber).map(<[(u32, u32)]>::to_vec).unwrap_or_default();
                 Err(RunError::Trap(format_trap(inst.module(), &trap, &trace)))

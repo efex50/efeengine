@@ -9,7 +9,7 @@ use std::fmt;
 
 use efemod::Manifest;
 
-use super::{Grant, ModError, ModuleId, ScriptError};
+use super::types::{Grant, ModError, ModuleId, ScriptError};
 use crate::engine::resources::Resources;
 
 /// What `Engine::load_input` loads.
@@ -24,7 +24,7 @@ pub enum LoadInput<'a> {
     /// `root` is read from `files`. It needs `FileSource`, which lives in `efa`, so this variant
     /// exists with both features `buke` and `efa` (`Scripting::load_buke` takes plain text and
     /// needs only `buke`). A module with a section 13 interface (`@provide`) is refused with
-    /// [`ScriptError::NotAMod`](super::ScriptError::NotAMod): only mod folders provide.
+    /// [`ScriptError::NotAMod`](super::types::ScriptError::NotAMod): only mod folders provide.
     #[cfg(all(feature = "buke", feature = "efa"))]
     Buke { name: &'a str, files: &'a dyn efa::asm::FileSource, root: &'a str },
     /// A compiled game module.
@@ -328,7 +328,8 @@ mod tests {
     #[test]
     fn folder_mods_load_and_hot_reload_through_a_dir_source() {
         use crate::engine::config::EngineConfig;
-        use crate::engine::scripting::{CacheDir, LogLevel};
+        use crate::engine::scripting::CacheDir;
+        use crate::engine::scripting::types::LogLevel;
         let d = temp("hot");
         std::fs::create_dir_all(d.join("a/src")).unwrap();
         std::fs::write(d.join("a/mod.toml"), "[mod]\nid = \"a\"\nversion = \"1.0.0\"\n").unwrap();
