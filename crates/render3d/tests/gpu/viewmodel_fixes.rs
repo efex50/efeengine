@@ -510,6 +510,7 @@ struct Params { slots: array<vec4<f32>, 16> }
                 fragment: Some("fs_custom".to_owned()),
                 compute: None,
                 params: vec![[0.9, 0.9, 0.1, 1.0]],
+                textures: Vec::new(),
             },
         )
         .unwrap();

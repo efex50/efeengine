@@ -7,6 +7,7 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, ArraySize, Block, Function, Handle, ImageClass, Module, ShaderStage, Statement, Type, TypeInner, VectorSize};
 
 use super::abi::{ShaderBinding, check_bindings, check_stage_io};
+use super::textures::{MAX_SPRITE_TEXTURES, SpriteFilter, SpriteWrap, check_descriptor_textures, check_sprite_texture_bindings};
 use super::types::{MAX_PARAM_SLOTS, ShaderAccess, ShaderDesc, ShaderError, ShaderKind, ShaderLimits, Stages, TrustLevel, check_name};
 
 const MAX_COMPUTE_INVOCATIONS_PER_WORKGROUP: u64 = 256;
@@ -30,12 +31,19 @@ pub struct ValidatedShader {
     pub bindings: Vec<ShaderBinding>,
     /// Number of writable parameter slots defined by `ShaderDesc::params.len()`.
     pub param_count: usize,
+    /// Number of declared sprite texture slots (`ShaderDesc::textures.len()`, always 0 for non-sprites).
+    pub texture_count: usize,
+    /// Bitmask of sprite texture slots (`bit i` = slot `i` in `0..MAX_SPRITE_TEXTURES`) present in
+    /// the shader module's group 2 bindings. Always `0` for non-sprite shaders.
+    pub texture_slots: u8,
+    /// Per-slot `(filter, wrap)` sampler configuration from `ShaderDesc::textures`.
+    pub texture_modes: [(SpriteFilter, SpriteWrap); MAX_SPRITE_TEXTURES],
 }
 
 impl ValidatedShader {
     /// Permissions required to enable this shader, derived solely from the parsed module.
     pub const fn required_access(&self) -> ShaderAccess {
-        ShaderAccess { stages: self.stages, loops: self.uses_loops }
+        ShaderAccess { stages: self.stages, loops: self.uses_loops, textures: self.texture_slots != 0 }
     }
 }
 
@@ -48,6 +56,7 @@ pub fn validate_shader(desc: &ShaderDesc, trust: TrustLevel) -> Result<Validated
 pub fn validate_shader_with_limits(desc: &ShaderDesc, trust: TrustLevel, limits: &ShaderLimits) -> Result<ValidatedShader, ShaderError> {
     check_name("shader", &desc.name)?;
     check_descriptor_params(desc, limits)?;
+    let texture_modes = check_descriptor_textures(desc)?;
 
     let wgsl_bytes = desc.wgsl.len();
     if trust == TrustLevel::Untrusted && wgsl_bytes > limits.max_wgsl_bytes {
@@ -73,6 +82,7 @@ pub fn validate_shader_with_limits(desc: &ShaderDesc, trust: TrustLevel, limits:
     let uses_loops = module_has_loops(&module);
     let stages = check_entry_points(&module, desc)?;
     let bindings = check_bindings(&module, &info, desc.kind)?;
+    let texture_slots = check_sprite_texture_bindings(desc.kind, &bindings, desc.textures.len())?;
     check_stage_io(&module, desc.kind)?;
 
     Ok(ValidatedShader {
@@ -87,6 +97,9 @@ pub fn validate_shader_with_limits(desc: &ShaderDesc, trust: TrustLevel, limits:
         compute: desc.compute.clone(),
         bindings,
         param_count: desc.params.len(),
+        texture_count: desc.textures.len(),
+        texture_slots,
+        texture_modes,
     })
 }
 

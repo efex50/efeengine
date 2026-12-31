@@ -69,6 +69,7 @@ fn effect_desc(name: &str, order: i16) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 2.0, 3.0, 4.0], [0.0, 0.0, 0.0, 1.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -81,6 +82,7 @@ fn effect_loop_desc(name: &str, order: i16) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[1.0, 0.0, 0.0, 1.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -93,6 +95,7 @@ fn mat_frag_desc(name: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: vec![[0.2, 0.3, 0.4, 1.0]],
+        textures: Vec::new(),
     }
 }
 
@@ -105,6 +108,7 @@ fn mat_vs_fs_desc(name: &str) -> ShaderDesc {
         fragment: Some("fs_main".into()),
         compute: None,
         params: Vec::new(),
+        textures: Vec::new(),
     }
 }
 
@@ -117,6 +121,7 @@ fn compute_desc(name: &str) -> ShaderDesc {
         fragment: None,
         compute: Some("cs_main".into()),
         params: Vec::new(),
+        textures: Vec::new(),
     }
 }
 
@@ -138,15 +143,16 @@ fn status_codes_and_params_layout_match_design() {
 }
 
 #[test]
-fn all_sixteen_access_grant_combinations_for_every_shader_kind() {
-    for mask in 0u8..16 {
+fn all_thirty_two_access_grant_combinations_for_every_shader_kind() {
+    for mask in 0u8..32 {
         let granted = ShaderAccess {
             stages: Stages { vertex: mask & 1 != 0, fragment: mask & 2 != 0, compute: mask & 4 != 0 },
             loops: mask & 8 != 0,
+            textures: mask & 16 != 0,
         };
         let cases = [
             ("fx", effect_desc("fx", 0), ShaderAccess::stages(Stages::FRAGMENT), false),
-            ("fx_loop", effect_loop_desc("fx_loop", 0), ShaderAccess { stages: Stages::FRAGMENT, loops: true }, false),
+            ("fx_loop", effect_loop_desc("fx_loop", 0), ShaderAccess { stages: Stages::FRAGMENT, loops: true, textures: false }, false),
             ("mat_fs", mat_frag_desc("mat_fs"), ShaderAccess::stages(Stages::FRAGMENT), false),
             (
                 "mat_vs_fs",

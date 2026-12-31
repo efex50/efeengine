@@ -19,7 +19,7 @@ What a script or mod can call when the game installs the audio, UI, video, shade
 | [engine.particles2d](engine/engine.particles2d.md) | `burst`, `clear`, `count` |
 | [engine.random](engine/engine.random.md) | `f32`, `range`, `seed` |
 | [engine.script](engine/engine.script.md) | `attach` |
-| [engine.shader](engine/engine.shader.md) | `disable`, `draw_sprite`, `draw_sprite_ex`, `enable`, `material_id`, `set4`, `status` |
+| [engine.shader](engine/engine.shader.md) | `disable`, `draw_sprite`, `draw_sprite_ex`, `enable`, `material_id`, `set4`, `set_texture`, `status` |
 | [engine.text2d](engine/engine.text2d.md) | `remove`, `set` |
 | [engine.time](engine/engine.time.md) | `delta`, `elapsed`, `fixed_delta`, `frame` |
 | [engine.world](engine/engine.world.md) | `alive`, `changed`, `component_id`, `despawn`, `get`, `has`, `insert`, `query`, `remove`, `set`, `spawn`, `tick` |

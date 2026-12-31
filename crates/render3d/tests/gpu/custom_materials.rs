@@ -67,6 +67,7 @@ struct FsIn {
                 fragment: Some("fs_main".to_owned()),
                 compute: None,
                 params: Vec::new(),
+                textures: Vec::new(),
             },
         )
         .expect("passes naga and ABI v1");
@@ -153,6 +154,7 @@ struct VertexOut {
                 fragment: Some("fs_main".to_owned()),
                 compute: None,
                 params: vec![[1.0, 0.0, 0.0, 1.0]],
+                textures: Vec::new(),
             },
         )
         .unwrap();
@@ -167,6 +169,7 @@ struct VertexOut {
                 fragment: Some("fs_custom".to_owned()),
                 compute: None,
                 params: vec![[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 1.0]],
+                textures: Vec::new(),
             },
         )
         .unwrap();
@@ -243,6 +246,7 @@ pub fn custom_mixed_with_shadows(device: &Device) {
                 fragment: Some("fs_main".to_owned()),
                 compute: None,
                 params: Vec::new(),
+                textures: Vec::new(),
             },
         )
         .unwrap();
@@ -357,6 +361,7 @@ pub fn custom_skinned_fallback(device: &Device) {
                 fragment: Some("fs_main".to_owned()),
                 compute: None,
                 params: Vec::new(),
+                textures: Vec::new(),
             },
         )
         .unwrap();
