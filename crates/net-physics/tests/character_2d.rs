@@ -86,6 +86,26 @@ fn motor_layout_input_validation_and_static_world_hash() {
     assert_ne!(geometry_digest_2d(&w1, &m1), geometry_digest_2d(&w4, &m4));
 }
 
+/// The digest decides whether a client may join. With the platform's `atan2` in it, a browser and
+/// a native server disagreed about the same turned walls.
+#[test]
+fn digest_of_turned_walls_is_the_same_on_every_platform() {
+    let mut world = World::new();
+    let base = world.spawn((Transform { position: vec2(3.0, -2.0), rotation: 0.2294, scale: vec2(1.5, 0.75) },));
+    for i in 0..40 {
+        let t = Transform { position: vec2(i as f32, 1.0), rotation: i as f32 * 0.37, scale: Vec2::ONE };
+        let wall = Collider2D::cuboid(1.0, 0.25);
+        if i % 2 == 0 {
+            world.spawn((t, wall));
+        } else {
+            world.spawn((t, wall, Parent::new(base)));
+        }
+    }
+    let collision = StaticCollision2d::from_world(&world, Physics2DConfig::meters(), 1).unwrap();
+    // the value of x86-64 Linux and of wasm32
+    assert_eq!(collision.content_hash(), 4_804_766_519_808_630_706, "angles must go through libm, not through the platform");
+}
+
 #[test]
 fn same_inputs_give_bit_exact_results_at_pixel_and_meter_scales() {
     for scale in [32.0_f32, 1.0_f32] {

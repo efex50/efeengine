@@ -401,7 +401,7 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - [x] Joint components with limits, motors and breaking (#15).
   - [x] Continuous forces, impulses at a point, explosions, impact and contact data (#16).
   - [x] Draw colliders in the 3D view; a visual example with a web build, checked in a browser (#17).
-  - [ ] Multiplayer: decide whether clients predict physics or only show the server's result; `enhanced-determinism` is measured (docs/reports/2027-01-01-physics-determinism.md): same result native and web except where our own code calls the platform's `sin`/`cos`/`atan2`; remove those calls before relying on it.
+  - [ ] Multiplayer: decide whether clients predict physics or only show the server's result; `enhanced-determinism` is measured (docs/reports/2027-01-01-physics-determinism.md): with it 19 of 19 scenes are bit-identical on x86-64 Linux and wasm32; Windows, macOS and ARM are not measured yet.
   - _Done when_ stacked boxes come to rest, a character walks up a slope and a sensor event reaches a Büke script, natively and in the browser.
 
 ## Later: networking with renet

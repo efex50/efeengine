@@ -235,6 +235,10 @@ fn canonical_collider_key(col: &Collider3D, pos: Vec3, rot: Quat, scale: Vec3) -
 
 fn hash_collider(buf: &mut Vec<u8>, entry: &StaticCollider3d, pos: Vec3, rot: [f32; 4], scale: Vec3) {
     buf.extend_from_slice(&entry.id.to_le_bytes());
+    // Games make quaternions with `Quat::from_rotation_y` and the like, which call the platform's
+    // sine: the last bits differ between a native server and a browser, and the browser would be
+    // refused. Steps of 2^-14 hide that, and any wall that is really turned still counts.
+    let rot = rot.map(|v| (v * 16384.0).round() / 16384.0);
     for v in [pos.x, pos.y, pos.z, rot[0], rot[1], rot[2], rot[3], scale.x, scale.y, scale.z] {
         push_f32(buf, v);
     }

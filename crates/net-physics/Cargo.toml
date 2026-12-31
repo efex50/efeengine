@@ -18,6 +18,7 @@ efeengine-multiplayer = { path = "../multiplayer", default-features = false }
 efeengine-physics2d = { path = "../physics2d", optional = true }
 efeengine-physics3d = { path = "../physics3d", optional = true }
 log = "0.4.35"
+libm = "0.2.16"
 thiserror = "2.0.21"
 
 [lints]

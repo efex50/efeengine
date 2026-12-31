@@ -46,7 +46,7 @@ pub(crate) struct MoveParams2D {
 /// Unsigned angle in `[0, PI]` between two unit 2D vectors.
 #[inline]
 fn unsigned_angle(a: Vector, b: Vector) -> f32 {
-    a.dot(b).clamp(-1.0, 1.0).acos()
+    libm::acosf(a.dot(b).clamp(-1.0, 1.0))
 }
 
 /// Normalize `v` if its length exceeds `min_len`.
@@ -63,7 +63,7 @@ fn one_way_blocks_hit(col: &Collider, start_center: Vector, desired: Vector, hit
     if desired.dot(plat_up) > 1.0e-4 * params.length_unit {
         return false;
     }
-    if hit.normal1.dot(plat_up) < ONE_WAY_ALLOWED_ANGLE.cos() {
+    if hit.normal1.dot(plat_up) < libm::cosf(ONE_WAY_ALLOWED_ANGLE) {
         return false;
     }
     let sign = if params.up.dot(plat_up) >= 0.0 { 1.0 } else { -1.0 };
@@ -441,7 +441,7 @@ fn try_step_up(
         return None;
     }
     let probe_y = (probe_origin - params.up * probe_hit.time_of_impact).dot(params.up);
-    let max_slope_delta = probe_shift * params.max_slope_climb_angle.tan() + 0.03 * lu;
+    let max_slope_delta = probe_shift * libm::tanf(params.max_slope_climb_angle) + 0.03 * lu;
     if probe_y <= start_feet_y + 1.0e-4 * lu || probe_y > start_feet_y + max_h + 1.0e-4 * lu || (probe_y - lip_y).abs() > max_slope_delta {
         return None;
     }

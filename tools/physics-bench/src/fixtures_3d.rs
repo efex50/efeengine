@@ -221,12 +221,7 @@ fn dynamic_pile_3d(ticks: u64, cp: u64, seed: u64, all_ticks: bool) -> FixtureRe
             let x = ((i % 2) as f32 - 0.5) * 1.5 + rng.range_f32(-0.2, 0.2);
             let z = (((i / 2) % 2) as f32 - 0.5) * 1.5 + rng.range_f32(-0.2, 0.2);
             let y = 1.4 + (i / 4) as f32 * 1.4 + rng.range_f32(0.0, 0.2);
-            let rot = Quat::from_euler(
-                efeengine_core::math::EulerRot::YXZ,
-                rng.range_f32(-0.4, 0.4),
-                rng.range_f32(-0.3, 0.3),
-                rng.range_f32(-0.3, 0.3),
-            );
+            let rot = rot_y(rng.range_f32(-0.4, 0.4)) * rot_x(rng.range_f32(-0.3, 0.3)) * rot_z(rng.range_f32(-0.3, 0.3));
             let shape = if i % 3 == 0 {
                 Collider3D::ball(0.42).with_friction(0.4).with_restitution(0.2)
             } else {
@@ -321,12 +316,12 @@ fn character_slopes_stairs_3d(ticks: u64, cp: u64, all_ticks: bool) -> FixtureRe
             w.spawn((Transform3D::from_position(vec3(px, 5.0, pz)), RigidBody3D::fixed(), Collider3D::cuboid(hx, 6.0, hz)));
         }
         w.spawn((
-            Transform3D::from_position(vec3(4.0, 0.9, 0.0)).set_rotation(Quat::from_rotation_z(25.0_f32.to_radians())),
+            Transform3D::from_position(vec3(4.0, 0.9, 0.0)).set_rotation(rot_z(25.0_f32.to_radians())),
             RigidBody3D::fixed(),
             Collider3D::cuboid(3.0, 0.25, 4.0),
         ));
         w.spawn((
-            Transform3D::from_position(vec3(-6.0, 1.8, 0.0)).set_rotation(Quat::from_rotation_z(-60.0_f32.to_radians())),
+            Transform3D::from_position(vec3(-6.0, 1.8, 0.0)).set_rotation(rot_z(-60.0_f32.to_radians())),
             RigidBody3D::fixed(),
             Collider3D::cuboid(2.8, 0.25, 4.0),
         ));
@@ -349,7 +344,7 @@ fn character_slopes_stairs_3d(ticks: u64, cp: u64, all_ticks: bool) -> FixtureRe
     for tick in 1..=ticks {
         let phase = (tick / 240) % 4;
         let move_x = if phase < 2 { 1.0 } else { -1.0 };
-        let move_z = ((tick as f32) * 0.01).sin() * 0.25;
+        let move_z = libm::sinf((tick as f32) * 0.01) * 0.25;
         if grounded && tick % 180 == 30 {
             vy = 6.5;
         }
@@ -516,7 +511,7 @@ fn impulse_explosion_3d(ticks: u64, cp: u64, seed: u64, all_ticks: bool) -> Fixt
         for i in 0..16 {
             let x = ((i % 4) as f32 - 1.5) * 1.6;
             let z = ((i / 4) as f32 - 1.5) * 1.6;
-            let rot = Quat::from_rotation_y(rng.range_f32(-0.3, 0.3));
+            let rot = rot_y(rng.range_f32(-0.3, 0.3));
             dynamic.push(w.spawn((
                 Transform3D::from_position(vec3(x, 0.8, z)).set_rotation(rot),
                 RigidBody3D::dynamic(),
@@ -552,10 +547,8 @@ fn predicted_character_3d(ticks: u64, cp: u64, all_ticks: bool) -> FixtureReport
         StaticCollider3d::new(3, vec3(24.0, 5.0, 0.0), Collider3D::cuboid(0.5, 6.0, 16.0)),
         StaticCollider3d::new(4, vec3(0.0, 5.0, -10.0), Collider3D::cuboid(30.0, 6.0, 0.5)),
         StaticCollider3d::new(5, vec3(0.0, 5.0, 10.0), Collider3D::cuboid(30.0, 6.0, 0.5)),
-        StaticCollider3d::new(6, vec3(4.0, 0.9, 0.0), Collider3D::cuboid(3.0, 0.25, 4.0))
-            .with_rotation(Quat::from_rotation_z(25.0_f32.to_radians())),
-        StaticCollider3d::new(7, vec3(-6.0, 1.8, 0.0), Collider3D::cuboid(2.8, 0.25, 4.0))
-            .with_rotation(Quat::from_rotation_z(-60.0_f32.to_radians())),
+        StaticCollider3d::new(6, vec3(4.0, 0.9, 0.0), Collider3D::cuboid(3.0, 0.25, 4.0)).with_rotation(rot_z(25.0_f32.to_radians())),
+        StaticCollider3d::new(7, vec3(-6.0, 1.8, 0.0), Collider3D::cuboid(2.8, 0.25, 4.0)).with_rotation(rot_z(-60.0_f32.to_radians())),
         StaticCollider3d::new(8, vec3(0.0, 3.3, 0.0), Collider3D::cuboid(3.0, 0.2, 4.0)),
     ];
     for s in 0..5 {
@@ -573,7 +566,7 @@ fn predicted_character_3d(ticks: u64, cp: u64, all_ticks: bool) -> FixtureReport
     let mut motor = CharacterMotor3d::at(vec3(-2.0, half_h + cfg.controller.offset, 0.0));
     let mut rec = FixtureRecorder::new("predicted_character_3d", 3, "predicted_character", ticks, cp, 1.0, 1, all_ticks);
     for tick in 1..=ticks {
-        let yaw = ((tick as f32) * 0.017).sin() * PI * 0.95;
+        let yaw = libm::sinf((tick as f32) * 0.017) * PI * 0.95;
         let phase = (tick / 200) % 4;
         let (move_x, move_z) = match phase {
             0 => (0.6, 0.8),
@@ -607,4 +600,20 @@ fn predicted_character_3d(ticks: u64, cp: u64, all_ticks: bool) -> FixtureReport
         });
     }
     rec.finish(wall_start.elapsed().as_secs_f64() * 1000.0)
+}
+
+// The fixtures' own angles must not depend on the platform either.
+fn rot_x(angle: f32) -> Quat {
+    let (sin, cos) = libm::sincosf(angle * 0.5);
+    Quat::from_xyzw(sin, 0.0, 0.0, cos)
+}
+
+fn rot_y(angle: f32) -> Quat {
+    let (sin, cos) = libm::sincosf(angle * 0.5);
+    Quat::from_xyzw(0.0, sin, 0.0, cos)
+}
+
+fn rot_z(angle: f32) -> Quat {
+    let (sin, cos) = libm::sincosf(angle * 0.5);
+    Quat::from_xyzw(0.0, 0.0, sin, cos)
 }

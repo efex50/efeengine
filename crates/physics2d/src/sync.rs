@@ -522,6 +522,11 @@ fn apply_body_state(
         }
     };
 
+    // Without a parent the angle is the one the game wrote: the way through the matrix loses bits.
+    let world_rot = match local_bits {
+        Some((_, rotation)) if raw_parent.is_none() && parent_bits.is_none() => f32::from_bits(rotation),
+        _ => world_rot,
+    };
     let rapier_pose = pose_to_rapier(world_pos, world_rot);
 
     if let Some(rec) = physics.body_records.get_mut(&e) {
