@@ -164,8 +164,9 @@ pub(crate) fn behavioral_fingerprint(
             h.update(&p.to_le_bytes());
         }
     }
-    let sh = manifest.permissions.shader;
-    h.update(&[u8::from(sh.vertex), u8::from(sh.fragment), u8::from(sh.compute), u8::from(sh.loops)]);
+    // Every field by name: a new permission does not compile until it is part of the fingerprint.
+    let efemod::ShaderPermissions { vertex, fragment, compute, loops, textures } = manifest.permissions.shader;
+    h.update(&[vertex, fragment, compute, loops, textures].map(u8::from));
     h.update(&[u8::from(user_provided)]);
 
     BehavioralFingerprint(*h.finalize().as_bytes())
@@ -288,6 +289,13 @@ mod tests {
         assert_ne!(
             behavioral_fingerprint(&p1, b"mod-v1", Some(b"roots-v1"), false),
             behavioral_fingerprint(&p4, b"mod-v1", Some(b"roots-v1"), false),
+        );
+
+        let mut p5 = p4.clone();
+        p5.permissions.shader.textures = true;
+        assert_ne!(
+            behavioral_fingerprint(&p4, b"mod-v1", Some(b"roots-v1"), false),
+            behavioral_fingerprint(&p5, b"mod-v1", Some(b"roots-v1"), false),
         );
 
         // Meta JSON is object-key-order-insensitive, value-sensitive.

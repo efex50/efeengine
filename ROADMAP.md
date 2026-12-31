@@ -421,9 +421,9 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
 
 ## Later: mod support
 
-- [ ] **Multiplayer system sides in mods.** Let mod authors, including Büke authors, mark each system as `Server`, `Client` or `Hybrid` within the same mod. Follow the [Rust side model](docs/MULTIPLAYER.md#the-side-model). _Built: `@server_system` and so on in Büke, `[[system]]` in `mod.toml`, package format 2, scheduling by role. Missing: a reload that changes only metadata (A5)._
-  - [ ] Preserve the side through packaging and hot reload. Keep existing untagged mods working.
-  - [ ] Test one mod with all three kinds on server, client and single-player, before and after reload. Each multiplayer role runs its own systems plus hybrid systems. With no role, all three run.
+- [x] **Multiplayer system sides in mods.** Let mod authors, including Büke authors, mark each system as `Server`, `Client` or `Hybrid` within the same mod. Follow the [Rust side model](docs/MULTIPLAYER.md#the-side-model). _Built: `@server_system` and so on in Büke, `[[system]]` in `mod.toml`, package format 2, scheduling by role. A reload that changes only metadata works too._
+  - [x] Preserve the side through packaging and hot reload. Keep existing untagged mods working.
+  - [x] Test one mod with all three kinds on server, client and single-player, before and after reload. Each multiplayer role runs its own systems plus hybrid systems. With no role, all three run.
 
 Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane_sparks`, 2026-12-26), most useful first.
 
