@@ -177,3 +177,5 @@ Raw Rapier sets (`bodies_mut`, `colliders_mut`, `impulse_joints_mut`, `multibody
 by `length_unit`).
 
 Back to [the Rust hub](index.md).
+
+To turn synchronized colliders into navigation input, see [From colliders and models](../../NAVIGATION.md#from-colliders-and-models).

@@ -1,4 +1,4 @@
-//! Headless integration tests for `examples/navigation`: runs all 5 authored scenes (all 3 modes)
+//! Headless integration tests for `examples/navigation`: runs all six scenes (all 3 modes)
 //! for simulated seconds, switches layers, updates start/goal, fires request bursts and verifies
 //! debug extraction counts and zero mutation of `Navigation` stats.
 

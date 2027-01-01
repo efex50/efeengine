@@ -18,7 +18,8 @@ dependencies = ["sdl3"]
 
 [dependencies]
 efeengine-core = { path = "../../crates/core" }
-efeengine-navigation = { path = "../../crates/navigation", features = ["draw2d", "draw3d"] }
+efeengine-navigation = { path = "../../crates/navigation", features = ["draw2d", "draw3d", "physics2d"] }
+efeengine-physics2d = { path = "../../crates/physics2d", default-features = false }
 efeengine-platform = { path = "../../crates/platform" }
 efeengine-render3d = { path = "../../crates/render3d" }
 efeengine-ui = { path = "../../crates/ui", default-features = false, features = ["fallback"] }

@@ -77,6 +77,7 @@ fn camera_2d_params(scene: DemoScene) -> (Vec2, f32) {
         // Right of the HUD panel at the default window size.
         DemoScene::TopDown2DRoom => (vec2(-6.4, 0.0), 21.0),
         DemoScene::Platform2DArena => (vec2(1.5, 0.5), 28.0),
+        DemoScene::TopDown2DColliders => (Vec2::ZERO, 24.0),
         _ => (vec2(0.0, 0.0), 24.0),
     }
 }
@@ -143,8 +144,10 @@ pub fn install(engine: &mut Engine) {
     }
 
     // TopDown2D room floor, central obstacle hole, mud patch and annex room.
+    spawn_sprite_2d(world, DemoScene::TopDown2DColliders, Vec2::ZERO, Vec2::splat(20.0), [0.10, 0.14, 0.20, 1.0], 0);
     spawn_sprite_2d(world, DemoScene::TopDown2DRoom, vec2(0.0, 0.0), vec2(20.0, 20.0), [0.10, 0.14, 0.20, 1.0], 0);
     spawn_sprite_2d(world, DemoScene::TopDown2DRoom, vec2(6.0, 0.0), vec2(8.0, 4.0), [0.24, 0.17, 0.09, 1.0], 1);
+    spawn_sprite_2d(world, DemoScene::TopDown2DColliders, Vec2::ZERO, Vec2::splat(20.0), [0.10, 0.14, 0.20, 1.0], 0);
     spawn_sprite_2d(world, DemoScene::TopDown2DRoom, vec2(0.0, 0.0), vec2(4.0, 4.0), [0.28, 0.14, 0.15, 1.0], 2);
     spawn_sprite_2d(world, DemoScene::TopDown2DRoom, vec2(13.5, 0.0), vec2(4.0, 8.0), [0.12, 0.17, 0.24, 1.0], 0);
 
@@ -177,6 +180,7 @@ fn handle_input(cx: &mut Ctx<'_>) {
         (KeyCode::Key3, DemoScene::Ground3DAssault),
         (KeyCode::Key4, DemoScene::TopDown2DRoom),
         (KeyCode::Key5, DemoScene::Platform2DArena),
+        (KeyCode::Key6, DemoScene::TopDown2DColliders),
     ] {
         if cx.input.just_pressed(key) {
             new_scene = Some(scene);
