@@ -142,5 +142,7 @@ For a game script these return -1, -1 and the default. A mod declares at most 16
 of 256 bytes each, unless the game allows more. `@provide` cannot `await` or `spawn_task`, and
 passes no lists, dicts or classes.
 
-Packing: [workflow](../../buke/workflow.md). Loading and policy in Rust: [mods](../rust/scripting/mods.md).
+Two different things are called native: `[permissions] native = true` with a `[native]` table ships a native library, which the player must approve; the namespace `engine.native` only lets the mod load, unload and call that library by hand ([native mods](../../NATIVE_MODS.md)).
+
+Packing: [workflow](../../buke/workflow.md). Keys of `mod.toml`: [package format](../../../crates/efevm/MOD_PACKAGE.md). Loading and policy in Rust: [mods](../rust/scripting/mods.md).
 Full signatures: [engine.mods](../reference/buke/engine/engine.mods.md). Neighbours: [events](events.md).

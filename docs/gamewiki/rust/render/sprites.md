@@ -39,6 +39,7 @@ fn main() {
 Traps:
 
 - Setting `size` in a struct literal does nothing while `auto_size` is 1. Use `with_size`.
+- `Camera::new_2d()` and `Camera::orthographic_2d()` are the same camera.
 - `size` of zero with `auto_size: 0` is invisible.
 - An untextured sprite with `auto_size` is 1x1 world unit.
 - Draw order is `(layer, entity id)`. There is no y sorting: write `layer` yourself for that.

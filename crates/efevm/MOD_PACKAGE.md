@@ -241,7 +241,7 @@ export = "score_tick"       # exported function name
 kind = "frame"              # "frame" ((f32) -> ()) or "entity" ((i64, f32, i64) -> i64)
 side = "Server"             # "Server", "Client", or "Hybrid"
 
-[[native]]                   # optional table `[native]`; produces format_version 3 (requires `[permissions] native = true`)
+[native]                     # optional; produces format_version 3 (requires `[permissions] native = true`)
 # descriptor = "fastmath.efnative.json"  # required declarative symbol table
 # required = false                       # optional, default false
 # fallback = "fastmath.wasm"             # optional (.wasm/.efa/.buke); omit (with no [build] entry) for a trapping EFVM stub

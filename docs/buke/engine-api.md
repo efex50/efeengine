@@ -37,7 +37,7 @@ func frame(dt: float):
 |---|---|
 | `Transform` | `position: Vec2`, `rotation: float` (radians), `scale: Vec2` |
 | `Velocity` | `linear: Vec2`, `angular: float` |
-| `Sprite` | `texture`, `color: Vec4`, `size: Vec2`, `uv_min`, `uv_max`, `layer`, `flip`, `auto_size` |
+| `Sprite` | `texture`, `color: Vec4`, `size: Vec2`, `uv_min`, `uv_max`, `layer`, `flip`, `auto_size` (1 = take the texture's size and ignore `size`) |
 | `NineSlice2D` | `insets: Vec4` (left, top, right, bottom in image px), `scale` (0 = 1), `repeat`, `hollow` |
 | `ParticleEmitter2D` | `texture`, `layer`, `max_particles` (0 = 256), `rate`, `lifetime: Vec2`, `speed: Vec2`, `direction`, `spread`, `gravity: Vec2`, `drag`, `size: Vec2`, `spin: Vec2`, `color_start: Vec4`, `color_end: Vec4`, `additive`, `local_space`, `paused` (0 = running), `seed` (with `Particles2DPlugin`; set `size` and colours) |
 | `Parent` | `entity` |

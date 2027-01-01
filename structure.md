@@ -18,6 +18,7 @@ efeengine/
 │   ├── serve.py                local HTTP server with COOP/COEP headers
 │   ├── remote.py               remote build helper
 │   ├── check_platform_boundary.sh  checks that runtime crates reach the host only through efeengine-platform
+│   ├── pack_docs.py            makes the documentation package (AGENTS.md, docs, wiki)
 │   ├── check_server_deps.sh    checks that the server build has no sdl3 or wgpu
 │   ├── test_wasm_vm.sh         wasm32 check and tests of efevm
 │   └── sync_efescript.py       efescript sync helper
@@ -35,6 +36,9 @@ efeengine/
 │   ├── text2d/                 efeengine-text2d: world-space 2D text pushed via Quads2D (rank 20), engine.text2d
 │   ├── particles/              efeengine-particles: shared spawn clock and 2D CPU particle emitters pushed via Quads2D
 │   ├── render3d/               efeengine-render3d: opt-in 3D renderer plugin (GLB models, materials, lights)
+│   ├── shaders/                efeengine-shaders: shader contracts, registry, WGSL validation, mod bridge
+│   ├── shader-build/           efeengine-shader-build: build-time WESL to WGSL compiler and the `efe::` shader contract
+│   ├── sprite-shaders/         efeengine-sprite-shaders: custom 2D sprite shaders (`SpriteShaderPlugin`)
 │   ├── physics2d/              efeengine-physics2d: opt-in 2D physics plugin (Rapier 0.36.1, headless, wasm32)
 │   ├── physics3d/              efeengine-physics3d: opt-in 3D physics plugin (Rapier 0.36.1, headless, wasm32)
 │   ├── navigation/             efeengine-navigation: headless quantized navigation graph, weighted A*, funnel smoothing, scheduler, top-down bake, collider and model adapters, `.efnav` assets, `nav` for Büke, debug lines
@@ -50,8 +54,10 @@ efeengine/
 │   ├── storage/                efeengine-storage: user storage for saved scenes, prefabs, save slots and web mods
 │   ├── net-protocol/           efe-net-protocol: multiplayer wire format (codecs and messages)
 │   ├── multiplayer/            efeengine-multiplayer: replication, prediction, system sides, rooms; TCP, UDP and WebSocket
+│   ├── net-physics/            efeengine-net-physics: authoritative physics replication, predicted 2D/3D character
 │   ├── gamewiki/               efeengine-gamewiki: tests that keep docs/gamewiki true (test code only)
 │   ├── buke/                   buke: Büke language compiler (lexer, parser, gradual checker, efevm codegen, REPL compiler); wasm32-compatible
+│   ├── buke-rt/                buke-rt: engine-independent Büke runtime (heap, quotas, operators, GC)
 │   ├── efa/                    efa: `.efa` assembler, linker, and mod-folder builder (optional `.wasm` translation)
 │   ├── efemod/                 efemod: `.efmod` mod package reader/writer, manifest, components, dependency resolution
 │   ├── efe-wasm/               efe-wasm: WebAssembly (`.wasm`) → `.efvm` module translator for Rust/C mods
@@ -68,11 +74,12 @@ efeengine/
 │       └── page_size_macro/    build-time PAGE_SIZE constant for efepages
 ├── examples/                   example games/demos: aot_demo, audio_demo, coin_dash*, colour_check, custom_renderer, editor_demo, input_test, model_viewer, multi_window, native_mod, navigation, net_game, own_ui, ruin_blade, script_demo, server_demo, test_example, ui_demo, video_demo
 ├── buke/                       Büke language spec (buke_lang_en.md / buke_lang_tr.md)
-├── docs/                       design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
+├── AGENTS.md                   start page for coding agents, also the first page of the documentation package
+├── docs/                       README.md lists every document; design notes and specs (rendering, threading, scenes, editor, UI, JIT, mod loading, etc.)
 │   ├── buke/                   linked notes on writing Büke, for AI agents and people (start: SKILL.md); examples tested by examples/coin_dash_buke/tests/wiki.rs
 │   └── archive/                out-of-date documents, kept for their history
 ├── dist/                       generated web builds (gitignored)
-└── .github/workflows/          CI: rust.yml and pwa.yml (they have not run on GitHub for this branch yet)
+└── .github/workflows/          CI: rust.yml and pwa.yml (they run for `main`)
 ```
 
 ## Crates

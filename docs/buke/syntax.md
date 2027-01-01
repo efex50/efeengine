@@ -25,18 +25,20 @@ print(SPEED, hp, name, anything)
 | `float` | 64 bit; an `int` is accepted where a `float` is expected |
 | `bool`, `str`, `bytes` | text cannot be changed in place |
 | `List`, `List[int]` | `[1, 2]` |
-| `Dict`, `Dict[str, int]` | `{"a": 1}`, keeps insertion order; lists and dicts cannot be keys |
+| `Dict`, `Dict[str, int]` | `{"a": 1}`, keeps insertion order; an `Entity` can be a key, lists and dicts cannot |
 | `Vec2`, `Vec3`, `Vec4` | values, copied on assignment; fields `x y z w` |
 | `Entity` | see [[engine-api]] |
 | `Callable` | a function, see [[functions]] |
 | your classes | references, see [[classes]] |
 | `Any` | unknown, checked while running |
 
-`Vec2` has arithmetic (`v * 2.0`, `a + b`), `length()`, `normalized()` and `dot(b)`. `Vec3` and `Vec4` only have their fields: compute per component.
+There is no type for "a value or `null`" (no `int?`). A function that may return `null` has no return type, and its caller tests `x == null`. Component and event fields use the exact types `i32`, `f32`, ... ([[mods]]); they read as `int` and `float`.
+
+`Vec2` has arithmetic (`v * 2.0`, `2.0 * v`, `a + b`), `length()`, `normalized()` and `dot(b)`. `Vec3` and `Vec4` only have their fields: compute per component.
 
 ## Operators
 
-`+ - * / // % **`, `& | ^ ~ << >>`, `== != < <= > >=`, `and or not`, `in`, `is`, `is not`, and `+= -= *= /= //= %= &= |= ^= <<= >>=`. `//` and `%` round down, like Python.
+`+ - * / // % **`, `& | ^ ~ << >>`, `== != < <= > >=`, `and or not`, `in`, `is`, `is not`, and `+= -= *= /= //= %= &= |= ^= <<= >>=`. `/` always gives a `float`, also for two `int`s. `//` and `%` round down, like Python.
 
 Bit operators work on `int` only (64-bit signed two's complement; not `float` or `bool` — use `and`/`or`/`not` for booleans or `int(...)`). Like Python and GDScript, they bind tighter than comparisons (`a & b == c` parses as `(a & b) == c`) and looser than `+ -`. From lowest to highest: `|`, `^`, `&`, `<< >>`, `+ -`, `* / // %`, unary `- + ~`, `**`. `>>` is arithmetic (keeps the sign bit: `-8 >> 1` is `-4`). Shift counts outside `0..63` stop the program (or fail to compile in a constant expression). For a logical right shift of `x` by `n` in `1..63`, write `(x >> n) & ~(-1 << (64 - n))`.
 

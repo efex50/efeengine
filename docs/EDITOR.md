@@ -2,7 +2,7 @@
 
 > **Deprecated:** the separate editor app (`crates/editor`, `crates/editor-link`) is replaced by the in-game editor, see [`IN_GAME_EDITOR.md`](IN_GAME_EDITOR.md). Kept for the ideas (modes, play-mode fidelity).
 
-Status: planned. Nothing of the editor exists yet. Roadmap items: 7.2 (schema export), 7.4 (editor protocol), 7.5 (edit and play modes), 7.6 (hot-patching), 7.7 (seamless restart), and the editor panels in 6.4. Scenes (S1–S3) are done and are the editor's document format; see [`SCENES.md`](SCENES.md).
+Status: design of the replaced app. `crates/editor` has a working part of it, nothing new is added. Roadmap items: 7.2 (schema export), 7.4 (editor protocol), 7.5 (edit and play modes), 7.6 (hot-patching), 7.7 (seamless restart), and the editor panels in 6.4. Scenes (S1–S3) are done and are the editor's document format; see [`SCENES.md`](SCENES.md).
 
 ## Goals
 

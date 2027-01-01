@@ -46,12 +46,12 @@ fn main() {
 | `Engine::with_config(EngineConfig::headless())` | engine without window, GPU or thread pool |
 | `engine.run_frames(n, dt)` | run `n` frames, `dt` seconds apart; stops if the game quits |
 | `engine.frame(now_secs)` | run one frame at the time you give |
-| `engine.inject(InputEvent)` | delivered in the next frame |
+| `engine.inject(InputEvent)` | delivered in the next frame you run; before the first `run_frames` that is the first frame |
 | `engine.world()`, `world_mut()` | read and change entities |
 | `engine.resources()`, `resources_mut()` | read and change resources |
 | `engine.render_frame()` | what would be drawn: `.d2.camera`, `.d2.sprites` |
 | `engine.time()` | frame count, elapsed time |
-| `engine.is_running()` | `false` after quit |
+| `engine.is_running()` | `false` after quit (`ctx.commands.quit()` in a system) |
 | `engine.sender()` | a channel for `Message`s (`Kill`, `Stop`, `Start`) |
 | `engine.config().headless` | whether it is headless |
 

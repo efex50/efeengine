@@ -10,6 +10,8 @@
 | mod | `efescript pack my_mod --api game.efapi -o my_mod.efmod` |
 | game script | run the game; compile errors go to its log |
 
+`pack` compiles the mod, writes the package and next to it its API as `.efapi`. Without `-o` the name is `<id>-<version>.efmod` in the current folder. It does not check that `game` in `mod.toml` is the game of the `--api` file: a wrong name is refused only when the game loads the mod.
+
 `game.efapi` lists everything a game offers. Make it with `cargo xtask api-export <example>`, and read it with `efescript api game.efapi`. If your mod depends on another one, add that mod's `.efmod` or `.efapi` with another `--api`.
 
 Errors look like this. Fix the first one first; later ones are often caused by it.

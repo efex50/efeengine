@@ -29,7 +29,11 @@ path = "src/main.rs"
 efeengine-core = { path = "../efeengine/crates/core" }   # point at your engine checkout
 ```
 
-The native build needs SDL3. Either install it, or add `features = ["static"]` to build it from source (needs cmake and a C compiler).
+A game in its own repository also needs the engine's `rust-toolchain` and, for the web and `cargo xtask`, its `.cargo/config.toml`: see [standalone games](../../STANDALONE.md).
+
+A package outside the engine's workspace needs an empty `[workspace]` table in its `Cargo.toml` when one of its parent folders has a workspace.
+
+The native build needs SDL3, also for headless tests, because the game links it. Either install it, or add `features = ["static"]` to build it from source (needs cmake and a C compiler).
 
 ## The game
 
@@ -146,7 +150,7 @@ Use `..EngineConfig::new("My game")` to set only some fields.
 ## Traps
 
 - No camera: a black window and no error.
-- `Sprite::default()` is sized by its texture. Without a texture call `with_size`.
+- `Sprite::default()` is sized by its texture. Without a texture call `with_size`; `size` in the struct literal is ignored while `auto_size` is 1, the default.
 - A texture is PNG bytes: `engine.textures_mut().add_png(include_bytes!("..."))`, see [textures](render/textures.md). Embedding them also works on the web.
 - Read input through `game_input()`, so typing in a UI field does not move the player.
 

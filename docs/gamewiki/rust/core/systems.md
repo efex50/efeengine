@@ -40,7 +40,11 @@ fn main() {
 
 ## Order
 
-Within a stage systems run by `(order, registration order)`. Set it with `.order(n)`. Constants in `order`: `INPUT` -1000, `EARLY` -500, `SCRIPTS` -100, `USER` 0 (default), `PHYSICS` 500, `TRANSFORM` 900, `LATE` 1000. A camera follow that reads `GlobalTransform` goes in `PostUpdate` with `order::LATE`.
+Within a stage systems run by `(order, registration order)`. Set it with `.order(n)`. Constants in `order`: `INPUT` -1000, `EARLY` -500, `SCRIPTS` -100, `USER` 0 (default), `PHYSICS` 500, `TRANSFORM` 900, `LATE` 1000. 
+
+The engine's own `velocity` system moves each `Transform` by its `Velocity` in `FixedUpdate` at `order::PHYSICS - 1`: logic in `FixedUpdate` with the default order runs before the move, logic in `Update` after all of the frame's steps.
+
+A camera follow that reads `GlobalTransform` goes in `PostUpdate` with `order::LATE`.
 
 ## The entry returned by `add_system`
 
@@ -64,7 +68,7 @@ Later: `engine.set_system_enabled(name, on)`, `engine.remove_system(name)`, or f
 | `ctx.query::<Q>()` | query with change ticks |
 | `ctx.spawn(bundle)` | returns the `Entity` at once; alive when the stage ends |
 | `ctx.commands.despawn(e)`, `.insert(e, c)`, `.remove::<T>(e)` | queued |
-| `ctx.commands.quit()`, `.load_scene(s)`, `.set_title(t)` | engine requests |
+| `ctx.commands.quit()`, `.load_scene(s)`, `.set_title(t)` | engine requests, done after the system returns. `quit` ends the game: `Shutdown` runs, `engine.is_running()` becomes `false` |
 | `ctx.send(ev)`, `ctx.events::<T>()` | events |
 
 Commands apply when the stage ends (each fixed step too). A later system of the same stage does not see a spawned entity yet. A command on a dead entity is ignored.

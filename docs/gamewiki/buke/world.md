@@ -27,7 +27,7 @@ func frame(dt: float):
 | `world.spawn()` | `Entity` (null handle if the pool is empty) | new empty entity |
 | `world.despawn(e)` | `int`: 0 ok, 1 stale | removes it |
 | `world.alive(e)` | `bool` | |
-| `world.query(T)` | `List` of entities, at most 1024 | all that have `T` |
+| `world.query(T)` | `List` of entities, at most 1024: the rest is left out without an error | all that have `T` |
 | `world.get(e, T)` | a copy of the component, or `null` | |
 | `world.has(e, T)` | `bool` | |
 | `world.set(e, value)` | `int`: 0, 1 stale, 2 has no such component, 5 read only | overwrites an existing one |

@@ -72,7 +72,7 @@ Only on `ctx.input`: `touches()` (`(id, pos)`), `modifiers()`, `focused()`, `is_
 - `is_cursor_grabbed()` shows the actual pointer-lock state reported by `WindowEvent::PointerLockChanged`, not whether `set_cursor_grab` was requested. On the web, pressing Esc releases the lock without a key event.
 - `text()` and text events need `ctx.commands.set_text_input(true)` natively.
 - `mouse_pos()` is `None` until the pointer first moves or clicks.
-- Injected events are delivered in the next frame ([testing](../testing.md)).
+- Injected events are delivered in the next frame that runs ([testing](../testing.md)).
 - A UI claims input through `set_capture`; your own overlay can use `engine.add_input_filter`.
 
 Full signatures: [input](../../reference/rust/core/input.md). Neighbours: [windows](windows.md), [time](time.md).

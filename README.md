@@ -15,12 +15,20 @@ Monorepo for the efe game engine.
 | `crates/text2d` | `efeengine-text2d` | World-space 2D text rendered as textured quads via `Quads2D` |
 | `crates/particles` | `efeengine-particles` | Shared particle spawn clock and opt-in 2D CPU particle emitter plugin |
 | `crates/render3d` | `efeengine-render3d` | Opt-in 3D renderer: GLB models, materials, lights (not in SDL mode) |
+| `crates/shaders` | `efeengine-shaders` | Shader contracts, registry, WGSL validation and the mod bridge shared by the renderers |
+| `crates/shader-build` | `efeengine-shader-build` | Build-time WESL to WGSL compiler |
+| `crates/sprite-shaders` | `efeengine-sprite-shaders` | Custom shaders on 2D sprites, from the game or a mod |
+| `crates/physics2d` | `efeengine-physics2d` | Opt-in 2D physics on Rapier: bodies, one-way platforms, character controller, queries |
+| `crates/physics3d` | `efeengine-physics3d` | Opt-in 3D physics on Rapier: bodies, character controller, queries |
+| `crates/navigation` | `efeengine-navigation` | Pathfinding for 3D ground, top-down and platformer maps: baking, agents, obstacles, carving |
+| `crates/nav-bake` | `efe-nav-bake` | Command line tool that bakes and checks `.efnav` maps |
 | `crates/audio` | `efeengine-audio` | Opus / Vorbis decoding, mixer, buses and effects; SDL3, web and headless output |
 | `crates/video` | `efeengine-video` | In-game video (WebM with AV1 and Opus / Vorbis) as a texture |
 | `crates/platform` | `efeengine-platform` | The engine's std-like library: files, network, time, threads, environment, processes; native or web |
 | `crates/storage` | `efeengine-storage` | User storage for saved scenes, prefabs, save slots and imported mods |
 | `crates/net-protocol` | `efe-net-protocol` | Multiplayer wire format (codecs and messages) |
 | `crates/multiplayer` | `efeengine-multiplayer` | Multiplayer: replication, prediction, interpolation, rooms; TCP, UDP and WebSocket |
+| `crates/net-physics` | `efeengine-net-physics` | Server-simulated physics for multiplayer, with a predicted character (2D and 3D) |
 
 ### Editor and projects
 
@@ -37,11 +45,14 @@ Monorepo for the efe game engine.
 | `crates/efevm` | `efevm` | Bytecode VM for scripts: verified `.efvm` modules, interpreter, fibers, budgets, host registry and API index (`.efapi`); no dependencies |
 | `crates/efevm-jit` | `efevm-jit` | Optional Cranelift JIT backend for `efevm` (native only) |
 | `crates/buke` | `buke` | Compiler of the Büke language ([spec](buke/buke_lang_en.md), [how to write it](docs/buke/SKILL.md)) |
+| `crates/buke-rt` | `buke-rt` | Runtime of Büke: heap, garbage collection, operators, quotas |
 | `crates/efevm-aot` | `efevm-aot` | Build-time AOT compiler for `efevm` modules (code for Linux x86-64 only) |
 | `crates/efa` | `efa` | `.efa` assembler, linker and mod-folder builder |
 | `crates/efemod` | `efemod` | `.efmod` mod packages: container, manifest, dependency resolution |
 | `crates/efe-wasm` | `efe-wasm` | Translates `.wasm` modules to `efevm`, for mods in Rust or C |
 | `crates/efe-guest` | `efe-guest` | Guest SDK for those mods (Rust, and a C header) |
+| `crates/efe-native` | `efe-native` | SDK for native mods in Rust, C and C++ (`efe-native-abi`, `efe-native-macros`) |
+| `crates/efe-native-host` | `efe-native-host` | Opt-in loader for native mods the player approved (not on the web) |
 | `crates/efescript` | `efescript` | Scripting toolchain: the `efescript` CLI (run, build, dis, bundle, pack, api, lsp, debug) with the `std` host |
 
 ### Other
@@ -50,6 +61,7 @@ Monorepo for the efe game engine.
 |---|---|---|
 | `crates/calc` | `calc` | Expression parser / printer / simplifier, used by `efa` |
 | `crates/efepages` | `efepages` | Paged memory (`page_size_macro` inside); no longer used since the old `.efe` VM was removed |
+| `crates/gamewiki` | `efeengine-gamewiki` | Tests that keep [docs/gamewiki](docs/gamewiki/SKILL.md) true |
 | `xtask` | `xtask` | Build, run, serve and project commands (`cargo xtask`) |
 
 ## Examples
@@ -71,6 +83,11 @@ Each directory under `examples/` is a game or demo. Most have a native binary an
 | `script_demo` | `.efa` scripts, mod folders and WASM mods |
 | `coin_dash` | Small complete game |
 | `coin_dash_3d` | The same game in 3D, for desktop and phone browsers |
+| `own_ui` | Four ways to build UI without `efeengine-ui` |
+| `colour_check` | Checks colours and 2D rendering across platforms |
+| `native_mod` | A native mod with a portable fallback from the same Rust source |
+| `map-game` | Country strategy map (work in progress) |
+| `adana1.6` | 3D tactical shooter with bots, offline and over WebSocket |
 | `physics2d` | 2D platformer room on `physics2d`: crates to push, a ramp, a one-way platform, a coin sensor and a ball driven by a Büke script |
 | `physics_playground` | Interactive 3D physics sandbox (native and web): stacked boxes, ramp/stairs, dominoes, seesaw, trigger zone, raycast shooter, Büke `physics3d` fountain & patrol bot, `DebugLines3D` wireframes (`F1`) |
 | `coin_dash_scripts` | The same game with its rules in `.efa` |
@@ -91,7 +108,7 @@ The core crate is named `efeengine-core` rather than `core` because a crate call
 - Native (SDL3) and web builds of the examples. The web build is a PWA with a service worker, a manifest and offline reload.
 - Scripts run in the `efevm` interpreter (`.efa` and Büke). A JIT (`--jit`) is available on native builds, and AOT only on Linux x86-64.
 - Multiplayer: `net_game` runs over TCP, UDP and WebSocket. Its tests pass locally with `cargo test -p efeengine-multiplayer --features websocket` (the WebSocket tests need the feature).
-- Not checked: Safari, Android, iOS, and AOT on Windows and macOS. The in-game editor is work in progress. CI has never run on GitHub for this branch.
+- Not checked: Safari, Android, iOS, and AOT on Windows and macOS. Native mods, navigation and network physics were run on Linux and (where they exist there) in Chromium and Firefox only. The in-game editor is work in progress. CI runs on GitHub for `main`.
 
 The roadmap with the state of each item is in [ROADMAP.md](ROADMAP.md).
 
@@ -163,6 +180,8 @@ offline play and adds those headers on hosts that cannot set them (GitHub Pages)
 [templates/web/README.md](templates/web/README.md).
 
 ## Making a game
+
+AI agents start at [AGENTS.md](AGENTS.md). [docs/README.md](docs/README.md) lists every document and says which are only plans.
 
 [docs/gamewiki](docs/gamewiki/SKILL.md) documents the API for people and AI agents: notes with compiled
 examples for Rust and Büke, and a generated reference of every public item.
