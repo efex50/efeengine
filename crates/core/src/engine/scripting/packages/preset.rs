@@ -73,6 +73,7 @@ const KNOWN_NAMESPACES: &[&str] = &[
     "engine.native",
     "engine.particles2d",
     "engine.text2d",
+    "nav",
 ];
 
 /// Built-in permission level for [`PresetPolicy`].

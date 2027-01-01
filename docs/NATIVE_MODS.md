@@ -334,7 +334,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Risk | Stable ids |
 |---|---|
-| Low | `engine.log`, `engine.math`, `engine.time`, `engine.random`, `engine.mods`, `buke`, `engine.shader`, `audio`, `ui`, `video`, `physics2d`, `physics3d`, `engine.particles2d`, `engine.text2d`, `shader.vertex`, `shader.fragment`, `shader.compute`, `shader.textures` |
+| Low | `engine.log`, `engine.math`, `engine.time`, `engine.random`, `engine.mods`, `buke`, `engine.shader`, `audio`, `ui`, `video`, `physics2d`, `physics3d`, `engine.particles2d`, `engine.text2d`, `nav`, `shader.vertex`, `shader.fragment`, `shader.compute`, `shader.textures` |
 | Medium | `limits.budget`, `limits.memory_pages` |
 | High | `engine.world`, `engine.input`, `engine.events`, `engine.script`, `console`, `engine.native`, `shader.loops`, `jit`, unknown namespaces |
 | Full access | `native` |

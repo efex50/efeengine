@@ -1787,6 +1787,7 @@ dependencies = [
  "efeengine-audio",
  "efeengine-core",
  "efeengine-multiplayer",
+ "efeengine-navigation",
  "efeengine-particles",
  "efeengine-physics2d",
  "efeengine-physics3d",

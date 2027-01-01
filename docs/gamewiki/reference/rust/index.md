@@ -8,10 +8,10 @@ Search here instead of reading a page from top to bottom, for example `grep -rn 
 
 | Pages | Library | Items | What it is |
 |---|---|---|---|
-| [core](core/index.md) | `efeengine_core` | 356 | Engine, world, systems, input, time, scenes, windows, 2D rendering, script and mod host. |
+| [core](core/index.md) | `efeengine_core` | 384 | Engine, world, systems, input, time, scenes, windows, 2D rendering, script and mod host. |
 | [macros](macros/index.md) | `efeengine_macros` | 8 | `#[main]`, component, script type and network system macros (use them through the other crates). |
 | [ecs](ecs/index.md) | `hecs` | 74 | The ECS (a fork of `hecs`), reached as `efeengine_core::hecs` and `efeengine_core::ecs`. |
-| [ui](ui/index.md) | `efeengine_ui` | 147 | efeengine-ui: the common UI API (see `docs/ui/API.md`). |
+| [ui](ui/index.md) | `efeengine_ui` | 152 | efeengine-ui: the common UI API (see `docs/ui/API.md`). |
 | [ui-core](ui-core/index.md) | `efeui_core` | 92 | efeui-core: the engine-agnostic UI model (see `docs/ui/API.md`). |
 | [world-ui](world-ui/index.md) | `efeengine_world_ui` | 18 | Display-only world-space UI: text, rectangles, bars, sprites and containers drawn over the 2D or 3D scene. |
 | [particles](particles/index.md) | `efeengine_particles` | 30 | Shared deterministic particle spawn clock and 2D CPU particle emitter plugin. |
@@ -19,6 +19,7 @@ Search here instead of reading a page from top to bottom, for example `grep -rn 
 | [render3d](render3d/index.md) | `efeengine_render3d` | 138 | Opt-in 3D rendering for efeengine: GLB models, materials, lights and a forward renderer installed in the engine's `Renderer3D` slot. See `structure.md` for the module map and `docs/reports/2026-12-25-3d-renderer.md` for the design. |
 | [physics2d](physics2d/index.md) | `efeengine_physics2d` | 56 | Opt-in 2D physics plugin for `efeengine` built on `rapier2d` `0.36.1`. |
 | [physics3d](physics3d/index.md) | `efeengine_physics3d` | 66 | Opt-in 3D physics plugin for `efeengine` built on `rapier3d` `0.36.1`. |
+| [navigation](navigation/index.md) | `efeengine_navigation` | 569 | Shared deterministic navigation graph, weighted A* search, funnel smoothing, runtime scheduler plugin and optional Büke scripting bridge for `efeengine`. |
 | [shaders](shaders/index.md) | `efeengine_shaders` | 57 | Shared shader contract types, registry, WGSL ABI v1 validation, mod bridge and non-blocking GPU error-scope helpers for efeengine renderers. |
 | [sprite-shaders](sprite-shaders/index.md) | `efeengine_sprite_shaders` | 12 | 2D sprite shader renderer wrapper, error-scoped pipeline cache, GPU budgets and engine plugin. |
 | [audio](audio/index.md) | `efeengine_audio` | 99 | EfeEngine audio: Ogg Opus / Ogg Vorbis decoding, mixing and output (see `docs/AUDIO_PLAN.md`). |
@@ -27,3 +28,11 @@ Search here instead of reading a page from top to bottom, for example `grep -rn 
 | [storage](storage/index.md) | `efeengine_storage` | 23 | Saved scenes, prefabs, save slots and imported mods in the player's storage, natively and in the browser (docs/STORAGE.md). |
 | [platform](platform/index.md) | `efeengine_platform` | 82 | The engine's own std-like library: everything that talks to the host (files, network, clocks, threads, environment, processes) goes through here and is done natively with `std`, or in the browser with web APIs. |
 | [project](project/index.md) | `efeengine_project` | 34 | The `.efproj` project file (docs/PROJECT_FILE.md): parse, write, find, check, scaffold. No dependency on the engine or the editor. |
+| [efemod](efemod/index.md) | `efemod` | 68 | Mod packages (`.efmod`) for efeengine, specified in `crates/efevm/MOD_PACKAGE.md`. |
+| [efe-guest](efe-guest/index.md) | `efe_guest` | 20 | Guest runtime for efescript mods written in Rust (roadmap E7.4a). |
+| [efe-native](efe-native/index.md) | `efe_native` | 5 | Rust author SDK for efeengine native mods (ABI v1, package D1). |
+| [efe-native-abi](efe-native-abi/index.md) | `efe_native_abi` | 84 | Stable C ABI v1 contract for efeengine native mods (package D1). |
+| [efe-native-macros](efe-native-macros/index.md) | `efe_native_macros` | 3 | Procedural macros for the `efe-native` SDK (package D1). |
+| [efe-native-host](efe-native-host/index.md) | `efe_native_host` | 9 | Opt-in in-process loader for approved native mods (ABI v1, package D4). |
+| [net-protocol](net-protocol/index.md) | `efe_net_protocol` | 32 | The efeengine multiplayer wire format: message types, explicit field codecs, limits, sequence arithmetic and fragmentation. No engine, ECS or network dependency. |
+| [net-physics](net-physics/index.md) | `efeengine_net_physics` | 63 | Authoritative multiplayer physics replication (2D and 3D) and opt-in 2D/3D static-world character prediction for `efeengine`. |

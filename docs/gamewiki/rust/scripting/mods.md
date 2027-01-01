@@ -122,6 +122,8 @@ fn configure(engine: &mut Engine) {
 | `console` | No | No | No | Opt-in only via `.with("console")` (developer console helpers) |
 | `engine.native` | No | No | No | Opt-in only via `.with("engine.native")`; lifecycle/call glue (`load`, `unload`, `loaded`, `call`) for a mod's own already-approved native part (never grants native execution without content-bound approval) |
 | `engine.particles2d`, `engine.text2d` | No | No | No | Opt-in via `.with(...)`; 2D particles and in-world text |
+| `nav` | No | No | No | Opt-in only via `.with("nav")`; paths, obstacles and maps of the mod itself |
+| `native` | No | No | No | Native-code approval id (`NATIVE_PERMISSION`); stored per package in `BoundConsent`, never granted by `PresetPolicy` |
 | `engine.shader`, `buke` | Exempt | Exempt | Exempt | Always importable; shader execution checks `shader.*` at runtime |
 | `shader.vertex` | No | Yes | Yes | Vertex shader stage |
 | `shader.fragment` | No | Yes | Yes | Fragment shader stage |
@@ -145,7 +147,7 @@ To add a new shader permission, add the field to `efemod::ShaderPermissions` and
 
 ## Refusals to expect (`ModError`)
 
-`Denied` (policy said no), `NotGranted`, `GameMismatch` (`game` differs from `set_game_name`), `IdClash` (the id equals or prefixes a namespace, e.g. `audio` or your `game`), `Resolve` (missing dependency, wrong version, cycle), `AlreadyLoaded` (use `reload_mod`), `Asset`, `Component`, `Build` (compile error text).
+`Package` (container, manifest or undeclared import), `Denied` (policy said no), `NotGranted`, `GameMismatch` (`game` differs from `set_game_name`), `IdClash` (the id equals or prefixes a namespace, e.g. `audio` or your `game`), `Resolve` (missing dependency, wrong version, cycle), `Script` (link/reload/name error), `AlreadyLoaded` (use `reload_mod`), `Asset`, `Component`, `Build` (compile error text).
 
 ## Assets
 
@@ -170,6 +172,33 @@ efescript inspect my_mod.efmod
 Full signatures: [engine](../../reference/rust/core/engine.md), [scripting](../../reference/rust/core/scripting.md).
 See also: [host.md](host.md), [game-api.md](game-api.md).
 
-For player-reviewed mods, build a clean consent request from inspection, and use the
-approval store to supply the normal loader's policy. A game may display the reusable
-screen or send the typed request to its own launcher. See [native mod consent](../../../NATIVE_MODS.md#your-own-launcher).
+## Native mods and consent screen
+
+- **Host loader (native only):** add `efe_native_host::NativeHostPlugin` (compiles empty on
+  `wasm32`). Configure limits and staging (`StagingMode::{Auto, PrivateDir}`) via `NativeHost` and
+  `NativeHostConfig`. Adding the plugin does not approve any mod.
+- **Mod author SDKs:** Rust native mods use `efe_native` (re-exports `efe_native_abi` as `abi`,
+  plus `#[export]`, `#[derive(NativeStruct)]` and `module!`). Rust wasm mods use `efe_guest`.
+- **Inspection and consent API (no UI required):** inspect package bytes with
+  `efemod::inspect_mod(bytes, &ReadLimits::HARD)`, keep decisions in
+  `efeengine_core::mods::consent_store::ConsentStore`, build a sanitized `ConsentRequest` with
+  `ConsentContext`, and answer against fresh bytes with `Choice::{Deny, Script, Fallback,
+  Native(NativeRiskAccepted::player_confirmed())}`.
+- **Enforcement and revocation:** install `store.approval_policy()` (or `ApprovalPolicy`), or
+  approve one package via `approve_mod` and load with `load_approved_mod`. Revoke with
+  `revoke_loaded_consent` or `revoke_to_fallback`.
+- **Built-in consent UI:** add `UiPlugin`, then `efeengine_ui::mod_consent::ModConsentPlugin`.
+  Open a request on `ModConsent`, override text with `ConsentLabels` (`TextKey`), and poll
+  `ModConsent::take_reply()` -> `ConsentReply`. Deny is shown first, native execution needs a
+  second confirmation step, and Escape/Close yields `choice: None`.
+- **Selection and diagnostics:** `Scripting::set_native_host_mode` (`NativeMode::{Off,
+  InProcess, WasmOnly}`), `native_host_mode`, `native_selection`,
+  `set_provider_stats_enabled(true)` + `provider_stats()` (`Vec<ProviderDiagnostics>`), and
+  `external_provider_stats` / `external_provider_loaded`.
+
+References: [efemod](../../reference/rust/efemod/index.md),
+[efe-native](../../reference/rust/efe-native/index.md),
+[efe-native-abi](../../reference/rust/efe-native-abi/index.md),
+[efe-native-host](../../reference/rust/efe-native-host/index.md),
+[efe-guest](../../reference/rust/efe-guest/index.md).
+Full walkthrough: [native mod consent](../../../NATIVE_MODS.md#your-own-launcher).

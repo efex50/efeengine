@@ -536,7 +536,198 @@ fn main() {
 
 A game normally uses `engine.add_plugin(efeengine_storage::plugin!()?)?` instead of `with_root`.
 
+## Enemy follows the player
+
+Updates `NavGoal` from the player position each fixed tick and moves the enemy along
+`NavSteering::direction`. See [navigation](navigation.md).
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_navigation::{
+    BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, NavAgent, NavGoal,
+    NavPoint, NavPosition, NavSteering, Navigation, NavigationPlugin, Polygon2, Quantizer,
+    TopDownInput,
+};
+
+struct Player;
+struct Enemy;
+
+fn follow_player(cx: &mut Ctx<'_>) {
+    let dt = cx.time.fixed_delta();
+    let Some(goal_pos) = cx.world.query_mut::<(&Transform, &Player)>().into_iter().next().map(|(t, _)| t.position) else {
+        return;
+    };
+    for (t, pos, goal, steer, _) in cx.world.query_mut::<(&mut Transform, &mut NavPosition, &mut NavGoal, &NavSteering, &Enemy)>() {
+        goal.position = NavPoint::Two(goal_pos);
+        let dir = steer.direction.as_two().unwrap_or(Vec2::ZERO);
+        t.position += dir * 4.0 * dt;
+        pos.feet = NavPoint::Two(t.position);
+    }
+}
+
+fn main() {
+    let input = TopDownInput {
+        walkable: vec![Polygon2::rect(0.0, 0.0, 12.0, 8.0, 0, 1)],
+        obstacles: vec![Polygon2::rect(5.0, 2.5, 7.0, 5.5, 0, 2)],
+        ..Default::default()
+    };
+    let cfg = BakeConfig::top_down(0.35).with_quantizer(Quantizer::meters());
+    let mut job = BakeJob::new(BakeInput::TopDown2D(input), cfg, BakeLimits::default()).expect("job");
+    let baked = loop {
+        if let BakeProgress::Complete(map) = job.step(BakeBudget::unlimited()).expect("step") {
+            break map;
+        }
+    };
+
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(NavigationPlugin::new().with_agents()).expect("nav");
+    let map = engine.resources_mut().get_mut::<Navigation>().expect("nav").insert_map("arena", baked.mesh).expect("map");
+    engine.world_mut().spawn((Player, Transform::from_position(vec2(10.0, 4.0))));
+    let enemy = engine.world_mut().spawn((
+        Enemy,
+        Transform::from_position(vec2(1.0, 4.0)),
+        NavAgent::new(1, map),
+        NavPosition { feet: NavPoint::Two(vec2(1.0, 4.0)), grounded: true },
+        NavGoal { position: NavPoint::Two(vec2(10.0, 4.0)), allow_partial: false },
+    ));
+    engine.add_system(Stage::FixedUpdate, follow_player).order(order::EARLY + 41);
+    engine.run_frames(90, 1.0 / 60.0);
+    let x = engine.world().get::<&Transform>(enemy).expect("alive").position.x;
+    assert!(x > 3.0, "enemy should advance toward player, x = {x}");
+}
+```
+
+## Door closes the way
+
+Joins two rooms with a `Door` link (`link_id = 10`) and toggles it with `set_link_enabled`. Changes
+take effect at the next `nav_publish` tick (`FixedUpdate`, `order::EARLY + 10`).
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_navigation::{
+    ActionKind, AgentProfile, FilterId, NavExtent, NavGraphBuilder, NavMode, NavPoint, Navigation,
+    NavigationPlugin, PathQuery, Quantizer, RequestStatus, TransitionSpec,
+};
+
+fn door_map() -> efeengine_navigation::NavMesh {
+    let mut b = NavGraphBuilder::new(NavMode::TopDown2D, AgentProfile::top_down(0.35)).with_quantizer(Quantizer::meters());
+    let a = b.add_polygon(&[NavPoint::Two(vec2(0.0, 0.0)), NavPoint::Two(vec2(4.0, 0.0)), NavPoint::Two(vec2(4.0, 4.0)), NavPoint::Two(vec2(0.0, 4.0))], 0).expect("a");
+    let c = b.add_polygon(&[NavPoint::Two(vec2(6.0, 0.0)), NavPoint::Two(vec2(10.0, 0.0)), NavPoint::Two(vec2(10.0, 4.0)), NavPoint::Two(vec2(6.0, 4.0))], 0).expect("c");
+    b.connect_both(a, c, TransitionSpec::Link {
+        kind: ActionKind::Door,
+        takeoff: NavPoint::Two(vec2(4.0, 2.0)),
+        landing: NavPoint::Two(vec2(6.0, 2.0)),
+        area: 0,
+        traversal_cost: 500,
+        required_capabilities: 0,
+        link_id: 10,
+        initial_velocity: None,
+        duration_ticks: 0,
+        user_tag: 0,
+        enabled: true,
+    }).expect("link");
+    b.build().expect("mesh")
+}
+
+fn main() {
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(NavigationPlugin::new()).expect("nav");
+    let map = engine.resources_mut().get_mut::<Navigation>().expect("nav").insert_map("rooms", door_map()).expect("map");
+    let q = PathQuery::new(map, NavPoint::Two(vec2(1.0, 2.0)), NavPoint::Two(vec2(9.0, 2.0)), FilterId::INVALID, NavExtent::uniform(1.0));
+
+    engine.resources_mut().get_mut::<Navigation>().expect("nav").set_link_enabled(map, 10, false).expect("close");
+    engine.run_frames(2, 1.0 / 60.0);
+    let closed = engine.resources_mut().get_mut::<Navigation>().expect("nav").request_path(q).expect("req");
+    engine.run_frames(5, 1.0 / 60.0);
+    assert_eq!(engine.resources().get::<Navigation>().expect("nav").status(closed), Ok(RequestStatus::NoPath));
+    engine.resources_mut().get_mut::<Navigation>().expect("nav").release(closed).expect("release");
+
+    engine.resources_mut().get_mut::<Navigation>().expect("nav").set_link_enabled(map, 10, true).expect("open");
+    engine.run_frames(2, 1.0 / 60.0);
+    let open = engine.resources_mut().get_mut::<Navigation>().expect("nav").request_path(q).expect("req");
+    engine.run_frames(5, 1.0 / 60.0);
+    assert_eq!(engine.resources().get::<Navigation>().expect("nav").status(open), Ok(RequestStatus::Complete));
+    engine.resources_mut().get_mut::<Navigation>().expect("nav").release(open).expect("release");
+}
+```
+
+## Platformer enemy that jumps and climbs
+
+Bakes a `Platform2D` stage with a jumpable gap and a ladder to an upper ledge, then asks for a path
+from the left floor to the upper platform. Handle `NavActionStarted` to trigger jump velocity and
+ladder climbing animations.
+
+```rust
+use efeengine_core::prelude::*;
+use efeengine_navigation::{
+    ActionKind, BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, FilterId,
+    LinkDirection, NavActionStarted, NavAgent, NavExtent, NavGoal, NavPoint, NavPosition,
+    NavSteering, Navigation, NavigationPlugin, PathQuery, PlatformBakeConfig, PlatformInput,
+    PlatformLadder, PlatformProfile, PlatformSolid, PlatformSurfaceInput, RequestStatus,
+};
+
+fn main() {
+    let profile = PlatformProfile::default_meters();
+    let input = PlatformInput {
+        surfaces: vec![
+            PlatformSurfaceInput::solid(vec2(-4.0, 0.0), vec2(2.0, 0.0), 0, 1),
+            PlatformSurfaceInput::solid(vec2(3.5, 0.0), vec2(9.0, 0.0), 0, 2),
+            PlatformSurfaceInput::one_way(vec2(5.0, 2.5), vec2(9.0, 2.5), 0, 3),
+        ],
+        solids: vec![
+            PlatformSolid::rect(-4.0, -1.0, 2.0, 0.0, 0, 1),
+            PlatformSolid::rect(3.5, -1.0, 9.0, 0.0, 0, 2),
+        ],
+        ladders: vec![PlatformLadder {
+            id: 7,
+            bottom: vec2(7.0, 0.0),
+            top: vec2(7.0, 2.5),
+            half_width: 0.4,
+            direction: LinkDirection::Both,
+            required_capabilities: 0,
+        }],
+        ..Default::default()
+    };
+    let cfg = BakeConfig::platformer(PlatformBakeConfig::new(profile));
+    let mut job = BakeJob::new(BakeInput::Platform2D(input), cfg, BakeLimits::default()).expect("job");
+    let baked = loop {
+        if let BakeProgress::Complete(map) = job.step(BakeBudget::unlimited()).expect("step") {
+            break map;
+        }
+    };
+
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("engine");
+    engine.add_plugin(NavigationPlugin::new().with_agents()).expect("nav");
+    let map = engine.resources_mut().get_mut::<Navigation>().expect("nav").insert_map("level", baked.mesh).expect("map");
+    let q = PathQuery::new(map, NavPoint::Two(vec2(-2.0, 0.0)), NavPoint::Two(vec2(7.0, 2.5)), FilterId::INVALID, NavExtent::uniform(1.0));
+    let req = engine.resources_mut().get_mut::<Navigation>().expect("nav").request_path(q).expect("req");
+    engine.run_frames(5, 1.0 / 60.0);
+    let nav = engine.resources().get::<Navigation>().expect("nav");
+    assert_eq!(nav.status(req), Ok(RequestStatus::Complete));
+    let kinds: Vec<ActionKind> = nav.path(req).expect("path").actions().iter().map(|a| a.kind).collect();
+    assert!(kinds.contains(&ActionKind::Jump) && kinds.contains(&ActionKind::Ladder), "got {kinds:?}");
+    drop(nav);
+
+    engine.world_mut().spawn((
+        NavAgent::new(1, map),
+        NavPosition { feet: NavPoint::Two(vec2(-2.0, 0.0)), grounded: true },
+        NavGoal { position: NavPoint::Two(vec2(7.0, 2.5)), allow_partial: false },
+    ));
+    engine.add_system(Stage::FixedUpdate, |cx| {
+        for ev in cx.events::<NavActionStarted>() {
+            let _anim = match ev.action.kind {
+                ActionKind::Jump => "jump",
+                ActionKind::Ladder => "climb",
+                _ => "walk",
+            };
+        }
+        for _st in cx.world.query_mut::<&NavSteering>() { /* drive CharacterController2D */ }
+    }).order(order::EARLY + 41);
+    engine.run_frames(5, 1.0 / 60.0);
+}
+```
+
 Full signatures: [engine](../reference/rust/core/engine.md), [schedule](../reference/rust/core/schedule.md),
 [audio](../reference/rust/audio/index.md), [ui](../reference/rust/ui/index.md), [storage](../reference/rust/storage/index.md),
-[physics3d](../reference/rust/physics3d/index.md).
+[physics3d](../reference/rust/physics3d/index.md), [navigation](../reference/rust/navigation/index.md).
 Neighbours: [start](start.md), [core](core/index.md).

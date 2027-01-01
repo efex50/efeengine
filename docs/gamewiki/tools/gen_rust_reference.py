@@ -36,6 +36,7 @@ CRATES = [
     ("render3d", "efeengine-render3d", "efeengine_render3d", ["--features", "shader-mods"]),
     ("physics2d", "efeengine-physics2d", "efeengine_physics2d", []),
     ("physics3d", "efeengine-physics3d", "efeengine_physics3d", []),
+    ("navigation", "efeengine-navigation", "efeengine_navigation", ["--features", "scripts,draw2d,draw3d,physics2d,physics3d,scene3d"]),
     ("shaders", "efeengine-shaders", "efeengine_shaders", ["--features", "mods"]),
     ("sprite-shaders", "efeengine-sprite-shaders", "efeengine_sprite_shaders", []),
     ("audio", "efeengine-audio", "efeengine_audio", []),
@@ -44,6 +45,14 @@ CRATES = [
     ("storage", "efeengine-storage", "efeengine_storage", []),
     ("platform", "efeengine-platform", "efeengine_platform", ["--features", "websocket"]),
     ("project", "efeengine-project", "efeengine_project", []),
+    ("efemod", "efemod", "efemod", ["--features", "write"]),
+    ("efe-guest", "efe-guest", "efe_guest", []),
+    ("efe-native", "efe-native", "efe_native", []),
+    ("efe-native-abi", "efe-native-abi", "efe_native_abi", []),
+    ("efe-native-macros", "efe-native-macros", "efe_native_macros", []),
+    ("efe-native-host", "efe-native-host", "efe_native_host", []),
+    ("net-protocol", "efe-net-protocol", "efe_net_protocol", []),
+    ("net-physics", "efeengine-net-physics", "efeengine_net_physics", ["--features", "dim2,dim3"]),
 ]
 # For crates without a doc comment of their own.
 ABOUT = {

@@ -15,6 +15,7 @@ How to write a game with efeengine in Rust. A game is an `Engine`, a world of en
 | saves, platform services, multiplayer | [online/index.md](online/index.md) |
 | 2D physics, one-way platforms, character movement, raycasts, sensors | [physics2d.md](physics2d.md) |
 | 3D physics, character movement, raycasts, sensors | [physics3d.md](physics3d.md) |
+| pathfinding, agents, obstacles, carving, `.efnav` | [navigation.md](navigation.md) |
 | test without a window, take screenshots | [testing.md](testing.md) |
 | capture video, audio and scripted input (`EFE_CAPTURE*`) | [capture.md](capture.md) |
 | build, run, package for web or Android | [tools.md](tools.md) |
@@ -46,9 +47,16 @@ How to write a game with efeengine in Rust. A game is an `Engine`, a world of en
 | `efeengine-render3d` | `Render3DPlugin` | 3D models, lights | |
 | `efeengine-physics2d` | `Physics2DPlugin` | 2D physics, one-way platforms, character controller, queries | |
 | `efeengine-physics3d` | `Physics3DPlugin` | 3D physics, character controller, queries | |
+| `efeengine-navigation` | `NavigationPlugin` | 2D/3D pathfinding, agents, obstacles, carving | features: `scripts`, `draw2d`, `draw3d`, `physics2d`, `physics3d`, `scene3d` |
 | `efeengine-sprite-shaders` | `SpriteShaderPlugin` | custom sprite shaders | |
 | `efeengine-storage` | `StoragePlugin` | player saves | |
 | `efeengine-multiplayer` | `MultiplayerPlugin` | replication, prediction | |
+| `efeengine-net-physics` | `NetPhysics2dPlugin`, `NetPhysics3dPlugin` | authoritative physics replication and character prediction | features: `dim2`, `dim3` |
+| `efe-net-protocol` | (library) | multiplayer wire codecs and message types | |
+| `efe-native-host` | `NativeHostPlugin` | opt-in in-process loader for approved native mods | native only |
+| `efemod` | (library) | `.efmod` package reader, manifest, inspection | feature: `write` |
+| `efe-native` | (library) | Rust SDK for native mods (ABI v1) | |
+| `efe-guest` | (library) | guest runtime for Rust wasm mods | |
 | `efeengine-editor-link` | `EditorLink` | link to the standalone editor | |
 | `efeengine-platform` | (library) | files, network, time, threads on every target | |
 | `efeengine-shaders` | (library) | shader registry used by the renderers | |

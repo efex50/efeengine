@@ -106,97 +106,6 @@ over which they may retain handles of despawned entities.
 
 **Methods**
 
-- `fn new() -> Self`
-  Create an empty world
-- `fn spawn(&mut self, components: impl DynamicBundle) -> Entity`
-  Create an entity with certain components
-
-  Returns the ID of the newly created entity.
-
-  Arguments can be tuples, structs annotated with [`#[derive(Bundle)]`](macro@Bundle), or the
-  result of calling `build` on an
-  `EntityBuilder`, which is useful if the set of components isn't
-  statically known. To spawn an entity with only one component, use a one-element tuple like
-  `(x,)`.
-
-  Any type that satisfies `Send + Sync + 'static` can be used as a component.
-
-  **Example**
-  ```
-  # use hecs::*;
-  let mut world = World::new();
-  let a = world.spawn((123, "abc"));
-  let b = world.spawn((456, true));
-  ```
-- `fn spawn_at(&mut self, handle: Entity, components: impl DynamicBundle)`
-  Create an entity with certain components and a specific `Entity` handle.
-
-  See `spawn`.
-
-  Despawns any existing entity with the same `Entity::id`.
-
-  Useful for easy handle-preserving deserialization. Be cautious resurrecting old `Entity`
-  handles in already-populated worlds as it vastly increases the likelihood of collisions.
-
-  **Example**
-  ```
-  # use hecs::*;
-  let mut world = World::new();
-  let a = world.spawn((123, "abc"));
-  let b = world.spawn((456, true));
-  world.despawn(a);
-  assert!(!world.contains(a));
-  // all previous Entity values pointing to 'a' will be live again, instead pointing to the new entity.
-  world.spawn_at(a, (789, "ABC"));
-  assert!(world.contains(a));
-  ```
-- `fn spawn_batch<I>(&mut self, iter: I) -> SpawnBatchIter<'_, I::IntoIter> where I: IntoIterator, I::Item: Bundle + 'static,`
-  Efficiently spawn a large number of entities with the same statically-typed components
-
-  Faster than calling `spawn` repeatedly with the same components, but requires
-  that component types are known at compile time.
-
-  **Example**
-  ```
-  # use hecs::*;
-  let mut world = World::new();
-  let entities = world.spawn_batch((0..1_000).map(|i| (i, "abc"))).collect::<Vec<_>>();
-  for i in 0..1_000 {
-      assert_eq!(*world.get::<&i32>(entities[i]).unwrap(), i as i32);
-  }
-  ```
-- `fn spawn_column_batch(&mut self, batch: ColumnBatch) -> SpawnColumnBatchIter<'_>`
-  Super-efficiently spawn the contents of a `ColumnBatch`
-
-  The fastest, but most specialized, way to spawn large numbers of entities. Useful for high
-  performance deserialization. Supports dynamic component types.
-- `fn spawn_column_batch_at(&mut self, handles: &[Entity], batch: ColumnBatch)`
-  Hybrid of `spawn_column_batch` and `spawn_at`
-- `fn reserve_entities(&self, count: u32) -> ReserveEntitiesIterator<'_>`
-  Allocate many entities ID concurrently
-
-  Unlike `spawn`, this can be called concurrently with other operations on the
-  `World` such as queries, but does not immediately create the entities. Reserved entities
-  are not visible to queries or world iteration, but can be otherwise operated on
-  freely. Operations that add or remove components or entities, such as `insert` or `despawn`,
-  will cause all outstanding reserved entities to become real entities before proceeding. This
-  can also be done explicitly by calling `flush`.
-
-  Useful for reserving an ID that will later have components attached to it with `insert`.
-- `fn reserve_entity(&self) -> Entity`
-  Allocate an entity ID concurrently
-
-  See `reserve_entities`.
-- `fn despawn(&mut self, entity: Entity) -> Result<(), NoSuchEntity>`
-  Destroy an entity and all its components
-
-  See also `take`.
-- `fn reserve<T: Bundle + 'static>(&mut self, additional: u32)`
-  Ensure at least `additional` entities with exact components `T` can be spawned without reallocating
-- `fn clear(&mut self)`
-  Despawn all entities
-
-  Preserves allocated storage for reuse but clears metadata so that `Entity` values will repeat (in contrast to `despawn`).
 - `fn contains(&self, entity: Entity) -> bool`
   Whether `entity` still exists
 - `fn query<Q: Query>(&self) -> QueryBorrow<'_, Q>`
@@ -377,6 +286,154 @@ over which they may retain handles of despawned entities.
   assert!(ids.contains(&a));
   assert!(ids.contains(&b));
   ```
+- `unsafe fn get_unchecked<'a, T: ComponentRef<'a>>(&'a self, entity: Entity) -> Result<T, ComponentError>`
+  Borrow a single component of `entity` without safety checks
+
+  `T` must be a shared or unique reference to a component type.
+
+  Should only be used as a building block for safe abstractions.
+
+  **Safety**
+
+  `entity` must have been previously obtained from this `World`, and no unique borrow of the
+  same component of `entity` may be live simultaneous to the returned reference.
+- `fn archetypes(&self) -> impl ExactSizeIterator<Item = &'_ Archetype> + '_`
+  Inspect the archetypes that entities are organized into
+
+  Useful for dynamically scheduling concurrent queries by checking borrows in advance, and for
+  efficient serialization.
+- `fn archetypes_generation(&self) -> ArchetypesGeneration`
+  Returns a distinct value after `archetypes` is changed
+
+  Store the current value after deriving information from `archetypes`,
+  then check whether the value returned by this function differs before attempting an
+  operation that relies on its correctness. Useful for determining whether e.g. a concurrent
+  query execution plan is still correct.
+
+  The generation may be, but is not necessarily, changed as a result of adding or removing any
+  entity or component.
+
+  **Example**
+  ```
+  # use hecs::*;
+  let mut world = World::new();
+  let initial_gen = world.archetypes_generation();
+  world.spawn((123, "abc"));
+  assert_ne!(initial_gen, world.archetypes_generation());
+  ```
+- `fn len(&self) -> u32`
+  Number of currently live entities
+- `fn is_empty(&self) -> bool`
+  Whether no entities are live
+- `fn freelist(&self) -> impl ExactSizeIterator<Item = Entity> + '_`
+  Entity handles that will be yielded by future spawns
+
+  `Entity` handles will be allocated deterministically between different
+  worlds (e.g. across serialization) if they have the same live entities
+  and the same freelist.
+
+  To deserialize a world that will match the entity allocation behavior of
+  a previously serialized world, first create a new world, then use
+  `spawn_at` or similar to reconstruct the serialized
+  world's entities in place, then call
+  `set_freelist` with the serialized world's
+  freelist.
+- `fn set_freelist(&mut self, freelist: &[Entity])`
+  Designate entity IDs to be reused by future spawns
+
+  See `freelist`. May only be called when the set of
+  live entity IDs exactly matches those that were live when the supplied
+  freelist was captured. For example, spawning, despawning, or reserving
+  an entity ID would invalidate a previously captured freelist.
+- `fn spawn(&mut self, components: impl DynamicBundle) -> Entity`
+  Create an entity with certain components
+
+  Returns the ID of the newly created entity.
+
+  Arguments can be tuples, structs annotated with [`#[derive(Bundle)]`](macro@Bundle), or the
+  result of calling `build` on an
+  `EntityBuilder`, which is useful if the set of components isn't
+  statically known. To spawn an entity with only one component, use a one-element tuple like
+  `(x,)`.
+
+  Any type that satisfies `Send + Sync + 'static` can be used as a component.
+
+  **Example**
+  ```
+  # use hecs::*;
+  let mut world = World::new();
+  let a = world.spawn((123, "abc"));
+  let b = world.spawn((456, true));
+  ```
+- `fn spawn_at(&mut self, handle: Entity, components: impl DynamicBundle)`
+  Create an entity with certain components and a specific `Entity` handle.
+
+  See `spawn`.
+
+  Despawns any existing entity with the same `Entity::id`.
+
+  Useful for easy handle-preserving deserialization. Be cautious resurrecting old `Entity`
+  handles in already-populated worlds as it vastly increases the likelihood of collisions.
+
+  **Example**
+  ```
+  # use hecs::*;
+  let mut world = World::new();
+  let a = world.spawn((123, "abc"));
+  let b = world.spawn((456, true));
+  world.despawn(a);
+  assert!(!world.contains(a));
+  // all previous Entity values pointing to 'a' will be live again, instead pointing to the new entity.
+  world.spawn_at(a, (789, "ABC"));
+  assert!(world.contains(a));
+  ```
+- `fn spawn_batch<I>(&mut self, iter: I) -> SpawnBatchIter<'_, I::IntoIter> where I: IntoIterator, I::Item: Bundle + 'static,`
+  Efficiently spawn a large number of entities with the same statically-typed components
+
+  Faster than calling `spawn` repeatedly with the same components, but requires
+  that component types are known at compile time.
+
+  **Example**
+  ```
+  # use hecs::*;
+  let mut world = World::new();
+  let entities = world.spawn_batch((0..1_000).map(|i| (i, "abc"))).collect::<Vec<_>>();
+  for i in 0..1_000 {
+      assert_eq!(*world.get::<&i32>(entities[i]).unwrap(), i as i32);
+  }
+  ```
+- `fn spawn_column_batch(&mut self, batch: ColumnBatch) -> SpawnColumnBatchIter<'_>`
+  Super-efficiently spawn the contents of a `ColumnBatch`
+
+  The fastest, but most specialized, way to spawn large numbers of entities. Useful for high
+  performance deserialization. Supports dynamic component types.
+- `fn spawn_column_batch_at(&mut self, handles: &[Entity], batch: ColumnBatch)`
+  Hybrid of `spawn_column_batch` and `spawn_at`
+- `fn reserve_entities(&self, count: u32) -> ReserveEntitiesIterator<'_>`
+  Allocate many entities ID concurrently
+
+  Unlike `spawn`, this can be called concurrently with other operations on the
+  `World` such as queries, but does not immediately create the entities. Reserved entities
+  are not visible to queries or world iteration, but can be otherwise operated on
+  freely. Operations that add or remove components or entities, such as `insert` or `despawn`,
+  will cause all outstanding reserved entities to become real entities before proceeding. This
+  can also be done explicitly by calling `flush`.
+
+  Useful for reserving an ID that will later have components attached to it with `insert`.
+- `fn reserve_entity(&self) -> Entity`
+  Allocate an entity ID concurrently
+
+  See `reserve_entities`.
+- `fn despawn(&mut self, entity: Entity) -> Result<(), NoSuchEntity>`
+  Destroy an entity and all its components
+
+  See also `take`.
+- `fn reserve<T: Bundle + 'static>(&mut self, additional: u32)`
+  Ensure at least `additional` entities with exact components `T` can be spawned without reallocating
+- `fn clear(&mut self)`
+  Despawn all entities
+
+  Preserves allocated storage for reuse but clears metadata so that `Entity` values will repeat (in contrast to `despawn`).
 - `fn insert(&mut self, entity: Entity, components: impl DynamicBundle) -> Result<(), NoSuchEntity>`
   Add `components` to `entity`
 
@@ -431,74 +488,17 @@ over which they may retain handles of despawned entities.
   Remove the `S` component from `entity` and then add `component`
 
   See `exchange`.
-- `unsafe fn get_unchecked<'a, T: ComponentRef<'a>>(&'a self, entity: Entity) -> Result<T, ComponentError>`
-  Borrow a single component of `entity` without safety checks
-
-  `T` must be a shared or unique reference to a component type.
-
-  Should only be used as a building block for safe abstractions.
-
-  **Safety**
-
-  `entity` must have been previously obtained from this `World`, and no unique borrow of the
-  same component of `entity` may be live simultaneous to the returned reference.
 - `fn flush(&mut self)`
   Convert all reserved entities into empty entities that can be iterated and accessed
 
   Invoked implicitly by operations that add or remove components or entities, i.e. all
   variations of `spawn`, `despawn`, `insert`, and `remove`.
-- `fn archetypes(&self) -> impl ExactSizeIterator<Item = &'_ Archetype> + '_`
-  Inspect the archetypes that entities are organized into
-
-  Useful for dynamically scheduling concurrent queries by checking borrows in advance, and for
-  efficient serialization.
 - `fn take(&mut self, entity: Entity) -> Result<TakenEntity<'_>, NoSuchEntity>`
   Despawn `entity`, yielding a `DynamicBundle` of its components
 
   Useful for moving entities between worlds.
-- `fn archetypes_generation(&self) -> ArchetypesGeneration`
-  Returns a distinct value after `archetypes` is changed
-
-  Store the current value after deriving information from `archetypes`,
-  then check whether the value returned by this function differs before attempting an
-  operation that relies on its correctness. Useful for determining whether e.g. a concurrent
-  query execution plan is still correct.
-
-  The generation may be, but is not necessarily, changed as a result of adding or removing any
-  entity or component.
-
-  **Example**
-  ```
-  # use hecs::*;
-  let mut world = World::new();
-  let initial_gen = world.archetypes_generation();
-  world.spawn((123, "abc"));
-  assert_ne!(initial_gen, world.archetypes_generation());
-  ```
-- `fn len(&self) -> u32`
-  Number of currently live entities
-- `fn is_empty(&self) -> bool`
-  Whether no entities are live
-- `fn freelist(&self) -> impl ExactSizeIterator<Item = Entity> + '_`
-  Entity handles that will be yielded by future spawns
-
-  `Entity` handles will be allocated deterministically between different
-  worlds (e.g. across serialization) if they have the same live entities
-  and the same freelist.
-
-  To deserialize a world that will match the entity allocation behavior of
-  a previously serialized world, first create a new world, then use
-  `spawn_at` or similar to reconstruct the serialized
-  world's entities in place, then call
-  `set_freelist` with the serialized world's
-  freelist.
-- `fn set_freelist(&mut self, freelist: &[Entity])`
-  Designate entity IDs to be reused by future spawns
-
-  See `freelist`. May only be called when the set of
-  live entity IDs exactly matches those that were live when the supplied
-  freelist was captured. For example, spawning, despawning, or reserving
-  an entity ID would invalidate a previously captured freelist.
+- `fn new() -> Self`
+  Create an empty world
 
 **Methods: dynamic**
 

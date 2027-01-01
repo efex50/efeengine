@@ -54,6 +54,7 @@ pub fn capability_catalog() -> Vec<CapabilityInfo> {
         entry("physics3d", RiskLevel::Normal, "Queries and drives 3D physics bodies inside the game world."),
         entry("engine.particles2d", RiskLevel::Normal, "Creates and updates 2D particle emitters."),
         entry("engine.text2d", RiskLevel::Normal, "Measures and draws 2D text."),
+        entry("nav", RiskLevel::Normal, "Finds paths, places obstacles, and builds navigation maps of its own."),
         entry("engine.world", RiskLevel::Dangerous, "Creates, inspects, and modifies entities and components in the game world."),
         entry("engine.input", RiskLevel::Dangerous, "Reads player keyboard, mouse, touch, and gamepad input."),
         entry("engine.events", RiskLevel::Dangerous, "Sends and receives script events across allowed namespaces."),
