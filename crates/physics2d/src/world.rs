@@ -700,7 +700,7 @@ impl Physics2D {
         let pos = validate_vec2(position, "static_collider.position")?;
         let rot = validate_angle(rotation)?;
         let pose = pose_to_rapier(pos, rot);
-        let mut built = crate::sync_colliders::build_collider(collider, scale, pose, self.length_unit)?;
+        let mut built = crate::collider_build::build_collider(collider, scale, pose, self.length_unit)?;
         built.user_data = u128::from(efeengine_core::ecs::entity_to_bits(entity));
         let handle = self.colliders.insert(built);
         if let Some(co) = self.colliders.get(handle) {

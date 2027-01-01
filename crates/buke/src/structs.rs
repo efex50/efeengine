@@ -17,8 +17,8 @@
 
 use crate::abi;
 use crate::ast::AbiTy;
-use crate::check::Type;
 use crate::metadata::ValueLayout;
+use crate::static_type::Type;
 use efevm::{ApiIndex, ApiType, EventDesc, HostFn, Param, Prim, StructDesc};
 
 /// Start of the marshal scratch (spec 5.4): `0x0100 .. 0x04FF`.
