@@ -436,8 +436,14 @@ fn package_read_rejects_descriptor_library_and_module_mismatches() {
     let bad_align_bytes =
         Package::write_with_native(&manifest, &stub_module(false, true), None, &BTreeMap::new(), Some((&desc_bytes, &embedded))).unwrap();
     assert!(Package::read(&bad_align_bytes, &lim).unwrap_err().to_string().contains("struct layout"));
+}
 
-    // Oversized descriptor rejected at container layer.
+#[test]
+#[cfg_attr(miri, ignore = "compresses 256 KiB, very slow when interpreted")]
+fn package_read_rejects_an_oversized_descriptor() {
+    let (manifest, module, _, _) = mixed_fixture();
+    let json = manifest.to_json();
+    let lim = ReadLimits::default();
     let big_desc = vec![b' '; MAX_NATIVE_DESCRIPTOR_BYTES as usize + 1];
     let b = container::write(&[
         ("manifest.json", json.as_bytes()),
@@ -455,7 +461,8 @@ fn mutated_format3_packages_never_panic() {
     let lim = ReadLimits::default();
 
     // Every truncation length.
-    for len in 0..valid.len() {
+    // Miri interprets every read and write of a package, which takes minutes: a few cases there.
+    for len in (0..valid.len()).step_by(if cfg!(miri) { 97 } else { 1 }) {
         let _ = Package::read(&valid[..len], &lim);
     }
 
@@ -468,7 +475,7 @@ fn mutated_format3_packages_never_panic() {
         seed
     };
 
-    for _ in 0..250 {
+    for _ in 0..if cfg!(miri) { 20 } else { 250 } {
         let mut buf = valid.clone();
         let flips = 1 + (next() as usize % 6);
         for _ in 0..flips {
@@ -480,7 +487,7 @@ fn mutated_format3_packages_never_panic() {
 
     // Mutate inside manifest.json and native/descriptor.json inside valid containers.
     let mjson = manifest.to_json().into_bytes();
-    for _ in 0..120 {
+    for _ in 0..if cfg!(miri) { 4 } else { 120 } {
         let mut mj = mjson.clone();
         let idx = next() as usize % mj.len();
         mj[idx] = (next() as u8).max(1);
