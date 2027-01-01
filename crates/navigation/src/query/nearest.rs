@@ -4,7 +4,8 @@ use crate::config::WorkBudget;
 use crate::error::NavError;
 use crate::geometry::distance::{dist_sq_qpoint, point_to_aabb_dist_sq_plane, point_to_aabb_within_extent};
 use crate::geometry::projection::{closest_point_on_convex_2d, closest_point_on_convex_3d, closest_point_on_surface_interval};
-use crate::graph::mesh::NavMesh;
+use crate::graph::mesh::{NavMesh, NavSnapshot};
+use crate::graph::overlay::NavOverlay;
 use crate::graph::region::RegionKind;
 use crate::ids::{RegionId, RegionRef};
 use crate::query::filter::NavFilter;
@@ -33,17 +34,25 @@ pub struct NearestQuery {
     pub extent: NavExtent,
     /// Optional preferred region hint (for disambiguating stacked 3D layers on equal distance).
     pub region_hint: Option<RegionId>,
+    /// Whether to consider regions blocked by dynamic obstacles (defaults to `false`).
+    pub include_blocked: bool,
 }
 
 impl NearestQuery {
-    /// Build a nearest-point query with no region hint.
+    /// Build a nearest-point query with no region hint (skipping blocked regions).
     pub const fn new(point: NavPoint, extent: NavExtent) -> Self {
-        Self { point, extent, region_hint: None }
+        Self { point, extent, region_hint: None, include_blocked: false }
     }
 
     /// Attach a region hint to prefer when disambiguating stacked floors.
     pub const fn with_hint(mut self, hint: RegionId) -> Self {
         self.region_hint = Some(hint);
+        self
+    }
+
+    /// Set whether regions blocked by dynamic obstacles may be returned.
+    pub const fn with_include_blocked(mut self, include: bool) -> Self {
+        self.include_blocked = include;
         self
     }
 }
@@ -106,6 +115,8 @@ impl NearestState {
     pub(crate) fn step(
         &mut self,
         mesh: &NavMesh,
+        overlay: Option<&NavOverlay>,
+        include_blocked: bool,
         filter: &NavFilter,
         bvh_stack: &mut Vec<u32>,
         work: &mut WorkBudget,
@@ -124,6 +135,9 @@ impl NearestState {
                 self.leaf_start += 1;
                 let r = &regions[rid as usize];
                 if !filter.allows_area(r.area) {
+                    continue;
+                }
+                if !include_blocked && overlay.is_some_and(|ov| ov.is_region_blocked(rid)) {
                     continue;
                 }
                 if !point_to_aabb_within_extent(mode, self.query_q, r.bounds, self.h_ext, self.up, self.down) {
@@ -285,13 +299,29 @@ pub fn nearest_point(
 ) -> Result<Option<NavLocation>, NavError> {
     filter.validate()?;
     let mut state = NearestState::init(mesh, query.point, query.extent, query.region_hint, &mut scratch.bvh_stack)?;
-    let _done = state.step(mesh, filter, &mut scratch.bvh_stack, work)?;
+    let _done = state.step(mesh, None, query.include_blocked, filter, &mut scratch.bvh_stack, work)?;
+    Ok(state.finish_location(mesh))
+}
+
+/// Bounded nearest-point query respecting a [`NavSnapshot`]'s dynamic overlay.
+pub fn nearest_point_in_snapshot(
+    snapshot: &NavSnapshot,
+    query: &NearestQuery,
+    filter: &NavFilter,
+    scratch: &mut SearchScratch,
+    work: &mut WorkBudget,
+) -> Result<Option<NavLocation>, NavError> {
+    filter.validate()?;
+    let mesh = snapshot.mesh();
+    let mut state = NearestState::init(mesh, query.point, query.extent, query.region_hint, &mut scratch.bvh_stack)?;
+    let _done = state.step(mesh, snapshot.overlay(), query.include_blocked, filter, &mut scratch.bvh_stack, work)?;
     Ok(state.finish_location(mesh))
 }
 
 /// Zero-allocation bounded nearest-point lookup using a fixed stack buffer (for `&self` callers).
 pub(crate) fn nearest_point_stack(
     mesh: &NavMesh,
+    overlay: Option<&NavOverlay>,
     query: &NearestQuery,
     filter: &NavFilter,
     work: &mut WorkBudget,
@@ -341,6 +371,9 @@ pub(crate) fn nearest_point_stack(
                 }
                 let r = &regions[rid as usize];
                 if !filter.allows_area(r.area) {
+                    continue;
+                }
+                if !query.include_blocked && overlay.is_some_and(|ov| ov.is_region_blocked(rid)) {
                     continue;
                 }
                 if !point_to_aabb_within_extent(mode, query_q, r.bounds, h_ext, up, down) {
@@ -395,6 +428,7 @@ fn finish_best(mesh: &NavMesh, best: Option<(u32, QPoint, u128)>) -> Option<NavL
 pub struct NearestSearch {
     snapshot: crate::graph::mesh::NavSnapshot,
     filter: NavFilter,
+    include_blocked: bool,
     state: NearestState,
     scratch: SearchScratch,
 }
@@ -423,7 +457,7 @@ impl NearestSearch {
             Ok(s) => s,
             Err(e) => return Err((e, scratch)),
         };
-        Ok(Self { snapshot, filter, state, scratch })
+        Ok(Self { snapshot, filter, include_blocked: query.include_blocked, state, scratch })
     }
 
     /// Execute up to `work.remaining()` deterministic work units.
@@ -431,7 +465,7 @@ impl NearestSearch {
     /// Returns `Ok(None)` while pending, or `Ok(Some(location))` when finished.
     pub fn advance(&mut self, work: &mut WorkBudget) -> Result<Option<Option<NavLocation>>, NavError> {
         let mesh = self.snapshot.mesh();
-        let done = self.state.step(mesh, &self.filter, &mut self.scratch.bvh_stack, work)?;
+        let done = self.state.step(mesh, self.snapshot.overlay(), self.include_blocked, &self.filter, &mut self.scratch.bvh_stack, work)?;
         if done { Ok(Some(self.state.finish_location(mesh))) } else { Ok(None) }
     }
 

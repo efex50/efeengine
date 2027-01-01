@@ -27,11 +27,13 @@ pub enum DemoScene {
     TopDown2DColliders = 5,
     /// Generated platformer map baked from physics2d colliders via `capture_platformer`.
     Platform2DGenerated = 6,
+    /// Generated platformer map driven by an ECS `NavAgent` and real `CharacterController2D`.
+    Platform2DAgent = 7,
 }
 
 impl DemoScene {
     /// All scenes in deterministic switcher order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Ground3DRoom,
         Self::Ground3DDust2,
         Self::Ground3DAssault,
@@ -39,6 +41,7 @@ impl DemoScene {
         Self::Platform2DArena,
         Self::TopDown2DColliders,
         Self::Platform2DGenerated,
+        Self::Platform2DAgent,
     ];
 
     /// Index into fixed-size per-scene arrays.
@@ -56,6 +59,7 @@ impl DemoScene {
             Self::Platform2DArena => "platform2d",
             Self::TopDown2DColliders => "colliders2d",
             Self::Platform2DGenerated => "platformer-gen",
+            Self::Platform2DAgent => "platformer-agent",
         }
     }
 
@@ -69,6 +73,7 @@ impl DemoScene {
             "platform2d" | "platformer" | "platform" => Some(Self::Platform2DArena),
             "colliders2d" => Some(Self::TopDown2DColliders),
             "platformer-gen" | "platform2d-gen" | "platformgen" => Some(Self::Platform2DGenerated),
+            "platformer-agent" | "agent" => Some(Self::Platform2DAgent),
             _ => None,
         }
     }
@@ -83,6 +88,7 @@ impl DemoScene {
             Self::Platform2DArena => "Platformer 2D: Ledges",
             Self::TopDown2DColliders => "Top-Down 2D: Collider Room",
             Self::Platform2DGenerated => "Platformer (generated)",
+            Self::Platform2DAgent => "Platformer (ECS agent)",
         }
     }
 
@@ -91,7 +97,7 @@ impl DemoScene {
         match self {
             Self::Ground3DRoom | Self::Ground3DDust2 | Self::Ground3DAssault => NavMode::Ground3D,
             Self::TopDown2DRoom | Self::TopDown2DColliders => NavMode::TopDown2D,
-            Self::Platform2DArena | Self::Platform2DGenerated => NavMode::Platform2D,
+            Self::Platform2DArena | Self::Platform2DGenerated | Self::Platform2DAgent => NavMode::Platform2D,
         }
     }
 
@@ -101,7 +107,7 @@ impl DemoScene {
             Self::Ground3DRoom => NavExtent::uniform(4.0),
             Self::Ground3DDust2 | Self::Ground3DAssault => NavExtent::uniform(12.0),
             Self::TopDown2DRoom | Self::TopDown2DColliders => NavExtent::top_down(3.0),
-            Self::Platform2DArena | Self::Platform2DGenerated => NavExtent::uniform(3.0),
+            Self::Platform2DArena | Self::Platform2DGenerated | Self::Platform2DAgent => NavExtent::uniform(3.0),
         }
     }
 
@@ -119,7 +125,9 @@ impl DemoScene {
             Self::TopDown2DRoom => build_room_with_hole_2d(),
             Self::Platform2DArena => build_platformer_arena(),
             Self::TopDown2DColliders => crate::collider_room::bake().expect("bake collider room").mesh,
-            Self::Platform2DGenerated => crate::platformer_gen::build().expect("bake generated platformer").baked.mesh,
+            Self::Platform2DGenerated | Self::Platform2DAgent => {
+                crate::platformer_gen::build().expect("bake generated platformer").baked.mesh
+            }
         }
     }
 
@@ -156,7 +164,7 @@ impl DemoScene {
                 (NavPoint::Two(Vec2::new(-12.0, 0.0)), NavPoint::Two(Vec2::new(8.0, 0.0))),
                 (NavPoint::Two(Vec2::new(-10.0, -4.0)), NavPoint::Two(Vec2::new(2.0, 4.0))),
             ],
-            Self::Platform2DGenerated => [
+            Self::Platform2DGenerated | Self::Platform2DAgent => [
                 (NavPoint::Two(Vec2::new(-3.0, -4.0)), NavPoint::Two(Vec2::new(-7.5, -0.9))),
                 (NavPoint::Two(Vec2::new(-2.0, -2.4)), NavPoint::Two(Vec2::new(8.5, -3.7))),
                 (NavPoint::Two(Vec2::new(-7.5, -4.0)), NavPoint::Two(Vec2::new(1.5, -2.0))),

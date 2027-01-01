@@ -78,7 +78,7 @@ fn camera_2d_params(scene: DemoScene) -> (Vec2, f32) {
         DemoScene::TopDown2DRoom => (vec2(-6.4, 0.0), 21.0),
         DemoScene::Platform2DArena => (vec2(1.5, 0.5), 28.0),
         DemoScene::TopDown2DColliders => (Vec2::ZERO, 24.0),
-        DemoScene::Platform2DGenerated => (vec2(0.0, -2.3), 36.0),
+        DemoScene::Platform2DGenerated | DemoScene::Platform2DAgent => (vec2(0.0, -2.3), 36.0),
         _ => (vec2(0.0, 0.0), 24.0),
     }
 }
@@ -188,6 +188,8 @@ fn handle_input(cx: &mut Ctx<'_>) {
     let mut do_burst = false;
     let mut do_budget = false;
     let mut do_toggle_source = false;
+    let mut do_toggle_obstacle = false;
+    let mut do_toggle_door = false;
 
     for (key, scene) in [
         (KeyCode::Key1, DemoScene::Ground3DRoom),
@@ -197,6 +199,7 @@ fn handle_input(cx: &mut Ctx<'_>) {
         (KeyCode::Key5, DemoScene::Platform2DArena),
         (KeyCode::Key6, DemoScene::TopDown2DColliders),
         (KeyCode::Key7, DemoScene::Platform2DGenerated),
+        (KeyCode::Key8, DemoScene::Platform2DAgent),
     ] {
         if cx.input.just_pressed(key) {
             new_scene = Some(scene);
@@ -226,6 +229,12 @@ fn handle_input(cx: &mut Ctx<'_>) {
     }
     if cx.input.just_pressed(KeyCode::M) {
         do_toggle_source = true;
+    }
+    if cx.input.just_pressed(KeyCode::O) {
+        do_toggle_obstacle = true;
+    }
+    if cx.input.just_pressed(KeyCode::E) {
+        do_toggle_door = true;
     }
 
     let mut nudge = Vec2::ZERO;
@@ -268,6 +277,12 @@ fn handle_input(cx: &mut Ctx<'_>) {
 
     if do_budget {
         cycle_budget(cx);
+    }
+    if do_toggle_obstacle {
+        crate::agent_demo::toggle_demo_obstacle(cx);
+    }
+    if do_toggle_door {
+        crate::agent_demo::toggle_topdown_door(cx);
     }
 
     let Some(mut state) = cx.resources.remove::<DemoState>() else { return };
@@ -334,7 +349,7 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
 
     // Show only the reference meshes/sprites of the active scene.
     for (sv, vis) in cx.world.query_mut::<(&SceneVis, &mut Visibility)>() {
-        vis.visible = u32::from(sv.0 == scene);
+        vis.visible = u32::from(sv.0 == scene || (scene == DemoScene::Platform2DAgent && sv.0 == DemoScene::Platform2DGenerated));
     }
 
     let (map, layers, req, start, goal) = match cx.resources.get::<DemoState>() {
@@ -375,7 +390,22 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
         } else {
             None
         };
+        let topdown_obs = scene == DemoScene::TopDown2DRoom && cx.resources.get::<DemoState>().is_some_and(|s| s.demo_obstacle.is_some());
+        let topdown_door_open = cx.resources.get::<DemoState>().is_none_or(|s| s.topdown_door_open);
+        let head_screen = if scene == DemoScene::Platform2DAgent {
+            let head_w = cx.resources.get::<crate::agent_demo::EcsPlatformerDemo>().map(|d| d.head_world_pos());
+            head_w.and_then(|hw| {
+                cx.resources.get::<RenderFrame>().and_then(|f| f.d2.camera.as_ref().and_then(|cam| cam.world_to_screen_2d(hw)))
+            })
+        } else {
+            None
+        };
+        if let Some(d) = cx.resources.get_mut::<crate::agent_demo::EcsPlatformerDemo>() {
+            d.screen_pos = head_screen;
+        }
         if let Some(nav) = cx.resources.remove::<Navigation>() {
+            let ecs_agent =
+                if scene == DemoScene::Platform2DAgent { cx.resources.remove::<crate::agent_demo::EcsPlatformerDemo>() } else { None };
             if let Some(dd) = cx.resources.get_mut::<DebugDraw2D>() {
                 dd.set_width(2.0);
                 if let Ok(s) = emit_debug_2d(&nav, map, &opts, dd) {
@@ -386,6 +416,24 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
                 if let Some((c, rad)) = agent_marker {
                     draw_diamond_2d(dd, NavPoint::Two(c), rad, [0.95, 0.92, 0.25, 1.0]);
                 }
+                if let Some(d) = ecs_agent.as_ref() {
+                    d.draw_overlay(dd);
+                }
+                if topdown_obs {
+                    crate::agent_demo::draw_box_2d(
+                        dd,
+                        crate::agent_demo::TOPDOWN_OBSTACLE_CENTER,
+                        crate::agent_demo::TOPDOWN_OBSTACLE_HALF,
+                        [1.0, 0.25, 0.2, 1.0],
+                    );
+                }
+                if scene == DemoScene::TopDown2DRoom {
+                    let door_color = if topdown_door_open { [0.2, 1.0, 0.45, 1.0] } else { [1.0, 0.18, 0.18, 1.0] };
+                    dd.line(vec2(10.75, -1.2), vec2(10.75, 1.2), door_color);
+                }
+            }
+            if let Some(d) = ecs_agent {
+                cx.resources.insert(d);
             }
             cx.resources.insert(nav);
         }

@@ -64,6 +64,7 @@ fn small_cfg() -> NavConfig {
         max_path_points: 128,
         max_corridor_transitions: 256,
         result_ttl_ticks: None,
+        max_obstacles: 1024,
     }
 }
 

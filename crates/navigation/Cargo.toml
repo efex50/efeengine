@@ -42,7 +42,15 @@ name = "scripting_limits"
 required-features = ["scripts"]
 
 [[test]]
+name = "scripting_wp12"
+required-features = ["scripts"]
+
+[[test]]
 name = "platformer_replay"
+required-features = ["physics2d"]
+
+[[test]]
+name = "agents_platformer"
 required-features = ["physics2d"]
 
 [lints]

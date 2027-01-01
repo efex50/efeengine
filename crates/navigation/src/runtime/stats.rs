@@ -56,6 +56,8 @@ pub enum PathValidity {
     MapRemoved,
     /// Map revision matches, but `cursor >= path.points().len()`.
     CursorOutOfRange,
+    /// Map revision matches, but a region or link in the rest of the path from `cursor` is blocked or disabled.
+    Blocked,
 }
 
 impl PathValidity {

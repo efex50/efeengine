@@ -145,6 +145,8 @@ pub struct SweepWorld {
     pub spine: f64,
     pub skin: f64,
     pub length_unit: f64,
+    /// Side of one grid cell in world units.
+    quantum: f64,
 }
 
 /// Steppable builder producing a [`SweepWorld`] one BVH node per call to [`Self::step_one`].
@@ -160,6 +162,7 @@ pub struct SweepBuildJob {
     spine: f64,
     skin: f64,
     length_unit: f64,
+    quantum: f64,
     done_nodes: u64,
     estimated_total: u64,
 }
@@ -234,6 +237,7 @@ impl SweepBuildJob {
                 spine,
                 skin,
                 length_unit,
+                quantum: inv,
                 done_nodes: 0,
                 estimated_total: 0,
             });
@@ -256,6 +260,7 @@ impl SweepBuildJob {
             spine,
             skin,
             length_unit,
+            quantum: inv,
             done_nodes: 0,
             estimated_total,
         })
@@ -334,6 +339,7 @@ impl SweepBuildJob {
             spine: self.spine,
             skin: self.skin,
             length_unit: self.length_unit,
+            quantum: self.quantum,
         }
     }
 }
@@ -405,6 +411,11 @@ impl SweepWorld {
         ignore: SweepIgnore,
     ) -> Option<SweepHit> {
         self.cast_capsule(p, (0.0, -self.ground_probe_len()), ignore, (start, desired)).filter(|hit| hit.normal.1 >= cos_max_slope - 1.0e-3)
+    }
+
+    /// How far rounding to the grid can move the end of a walkable interval.
+    pub fn grid_slack(&self) -> f64 {
+        1.5 * self.quantum
     }
 
     /// Length of the ground probe, a little longer than the controller's `offset + 0.02` length units,
@@ -624,7 +635,10 @@ impl SweepWorld {
 
     /// Return whether point `p` is supported by solid/one-way primitives at rest (used by callers/tests).
     pub fn capsule_headroom_clear(&self, foot: (f64, f64), normal_y: f64, ignore_source_id: Option<u64>) -> bool {
-        let lift_y = (self.radius + self.skin) / normal_y.max(1.0e-6);
+        // The ends of a walkable interval are rounded to the grid, which can put a foot on a slope up
+        // to one and a half cells below the real surface. The slope itself is not an obstacle then.
+        let rounding = if normal_y < 1.0 - 1.0e-9 { self.grid_slack() } else { 0.0 };
+        let lift_y = (self.radius + self.skin) / normal_y.max(1.0e-6) + rounding;
         let p0 = (foot.0, foot.1 + lift_y);
         !self.capsule_overlaps_solid(p0, self.eff_radius(), ignore_source_id)
     }

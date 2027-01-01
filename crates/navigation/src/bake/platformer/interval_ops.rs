@@ -285,7 +285,10 @@ pub(super) fn try_connect_neighbor(
             let q_high = high.quantize_on(high_pt.0, qpu);
             let cost = step_cost_q8(q_low, q_high);
             let req = low.required_capabilities | high.required_capabilities;
-            let up = can_step_up(low, low_pt, high, high_pt, sweep);
+            // Autostep also needs its minimum width on the tread, and a slope rises further over that width.
+            let away = if (high_pt.0 - high.a.0).abs() <= (high_pt.0 - high.b.0).abs() { 1.0 } else { -1.0 };
+            let rise_inside = (-away * high.normal.0 / high.normal.1.max(1.0e-6)).max(0.0) * min_step_width;
+            let up = dy + rise_inside <= max_step + 1.0e-6 && can_step_up(low, low_pt, high, high_pt, sweep);
             if up {
                 emit_step(out, low.id, high.id, q_low, q_high, low.area, req, cost, low.support_id);
             }
@@ -322,20 +325,23 @@ fn can_step_up(low: &WalkInterval, low_pt: (f64, f64), high: &WalkInterval, high
     let eps = 1.0e-4;
     let lift_l = (sweep.radius + sweep.skin) / ny_l.max(1.0e-6) + eps;
     let lift_h = (sweep.radius + sweep.skin) / ny_h.max(1.0e-6) + eps;
-    let p_start = (low_pt.0, low_pt.1 + lift_l);
-    let p_mid = (low_pt.0, high_pt.1 + lift_h);
+    // The end of `low` is rounded to the grid and may touch the corner of `high` already, so the check
+    // starts a little before it.
+    let back = sweep.grid_slack().min(0.5 * low.width());
+    let x_start = if (low_pt.0 - low.a.0).abs() <= (low_pt.0 - low.b.0).abs() { low_pt.0 + back } else { low_pt.0 - back };
+    let p_start = (x_start, low.y_at(x_start) + lift_l);
+    let p_mid = (x_start, high_pt.1 + lift_h);
     let p_end = (high_pt.0, high_pt.1 + lift_h);
     let up_ignore = SweepIgnore { takeoff_segment: Some(low.source_seg), takeoff_source_id: Some(low.support_id), exclude_source_id: None };
     let clear_up = sweep.sweep_capsule(p_start, (0.0, p_mid.1 - p_start.1), up_ignore).is_none();
-    let clear_over = clear_up
+    clear_up
         && sweep
             .sweep_capsule(
                 p_mid,
                 (p_end.0 - p_mid.0, 0.0),
                 SweepIgnore { takeoff_segment: Some(high.source_seg), takeoff_source_id: Some(high.support_id), exclude_source_id: None },
             )
-            .is_none();
-    clear_over
+            .is_none()
 }
 
 /// Where a character that walks off `high` toward `low` touches down on `low`, if nothing else catches

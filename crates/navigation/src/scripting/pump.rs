@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem::size_of;
 use std::sync::Arc;
 
+use efeengine_core::ecs::entity_from_bits;
 use efeengine_core::prelude::Ctx;
 use efeengine_core::scripting::ModuleId;
 
@@ -27,7 +28,7 @@ use super::state::{
 /// Drains queued script commands in deterministic `(module_id, generation, local_seq)` order,
 /// cleans up unloaded or reloaded modules, and builds/drops mod-owned maps.
 pub(crate) fn pump(scripts: &NavScripts, cx: &mut Ctx<'_>) {
-    let (mut cmds, drop_maps, release_reqs, alive_mods, default_extents, mut drafts) = {
+    let (mut cmds, drop_maps, release_reqs, remove_obs, alive_mods, default_extents, mut drafts) = {
         let mut g = scripts.lock();
         g.begin_frame();
 
@@ -53,13 +54,18 @@ pub(crate) fn pump(scripts: &NavScripts, cx: &mut Ctx<'_>) {
         let cmds = std::mem::take(&mut g.cmds);
         let drop_maps = std::mem::take(&mut g.pending_drop_maps);
         let release_reqs = std::mem::take(&mut g.pending_release_requests);
+        let remove_obs = std::mem::take(&mut g.pending_remove_obstacles);
         let alive_mods: HashMap<u32, (u64, bool)> = g.mods.iter().map(|(&id, st)| (id, (st.generation, st.trusted))).collect();
         let exts = (g.default_ground_extent, g.default_top_down_extent, g.default_platform_extent);
         let drafts = std::mem::take(&mut g.draft_builders);
-        (cmds, drop_maps, release_reqs, alive_mods, exts, drafts)
+        (cmds, drop_maps, release_reqs, remove_obs, alive_mods, exts, drafts)
     };
 
+    let mut agents = cx.resources.remove::<crate::agents::NavAgents>();
     let Some(nav) = cx.resources.get_mut::<Navigation>() else {
+        if let Some(a) = agents {
+            cx.resources.insert(a);
+        }
         scripts.lock().draft_builders = drafts;
         return;
     };
@@ -67,11 +73,17 @@ pub(crate) fn pump(scripts: &NavScripts, cx: &mut Ctx<'_>) {
     for rid in release_reqs {
         let _ = nav.release(rid);
     }
+    for oid in remove_obs {
+        let _ = nav.remove_obstacle(oid);
+    }
     for mid in drop_maps {
         let _ = nav.remove_map(mid);
     }
 
     if cmds.is_empty() {
+        if let Some(a) = agents {
+            cx.resources.insert(a);
+        }
         scripts.lock().draft_builders = drafts;
         return;
     }
@@ -85,12 +97,18 @@ pub(crate) fn pump(scripts: &NavScripts, cx: &mut Ctx<'_>) {
             continue;
         }
         let trusted = alive_mods.get(&cmd.module_id).is_some_and(|&(_, t)| t);
-        if let Some(effect) = apply_cmd(nav, &mut drafts, scripts, default_extents, trusted, cmd) {
+        if let Some(effect) = apply_cmd(nav, agents.as_mut(), &mut drafts, scripts, default_extents, trusted, cmd) {
             apply_effect(&mut scripts.lock(), effect);
             applied_any = true;
         }
     }
 
+    for id in std::mem::take(&mut scripts.lock().pending_remove_obstacles) {
+        let _ = nav.remove_obstacle(id);
+    }
+    if let Some(a) = agents {
+        cx.resources.insert(a);
+    }
     // Persist unfinished draft builders (for multi-frame map authoring).
     let mut g = scripts.lock();
     g.draft_builders = drafts;
@@ -107,6 +125,8 @@ enum CmdEffect {
     RequestFailed { module_id: u32, slot: u32, hgen: u32, code: i32 },
     RequestCancelled { module_id: u32, slot: u32, hgen: u32 },
     RequestReleased { module_id: u32, slot: u32, hgen: u32 },
+    ObstacleBound { module_id: u32, slot: u32, hgen: u32, runtime_id: crate::ids::ObstacleId },
+    ObstacleFailed { module_id: u32, slot: u32, hgen: u32 },
 }
 
 fn default_profile(mode: NavMode, radius: f32) -> AgentProfile {
@@ -130,6 +150,7 @@ fn link_snap_extent(mode: NavMode) -> NavExtent {
 
 fn apply_cmd(
     nav: &mut Navigation,
+    agents: Option<&mut crate::agents::NavAgents>,
     drafts: &mut HashMap<(u32, u32, u32), NavGraphBuilder>,
     scripts: &NavScripts,
     default_extents: (NavExtent, NavExtent, NavExtent),
@@ -317,6 +338,49 @@ fn apply_cmd(
             }
             Some(CmdEffect::RequestReleased { module_id: m, slot: req_slot, hgen: req_gen })
         }
+        NavCmd::AddObstacle { slot, hgen, target, obstacle } => {
+            let Ok((map_id, _)) = resolve_target(scripts, target) else {
+                return Some(CmdEffect::ObstacleFailed { module_id: m, slot, hgen });
+            };
+            match nav.add_obstacle(map_id, obstacle) {
+                Ok(oid) => Some(CmdEffect::ObstacleBound { module_id: m, slot, hgen, runtime_id: oid }),
+                Err(_) => Some(CmdEffect::ObstacleFailed { module_id: m, slot, hgen }),
+            }
+        }
+        NavCmd::MoveObstacle { slot, hgen, shape } => {
+            let oid = scripts
+                .lock()
+                .mods
+                .get(&m)
+                .and_then(|st| st.obstacles.get(slot as usize))
+                .and_then(|os| if os.generation == hgen { os.runtime_id } else { None });
+            if let Some(id) = oid {
+                let _ = nav.move_obstacle(id, shape);
+            }
+            None
+        }
+        NavCmd::SetLinkEnabled { target, link_id, enabled } => {
+            if let Ok((map_id, _)) = resolve_target(scripts, target) {
+                let _ = nav.set_link_enabled(map_id, link_id, enabled);
+            }
+            None
+        }
+        NavCmd::FinishAction { entity_bits, serial } => {
+            if let Some(ag) = agents
+                && let Some(ent) = entity_from_bits(entity_bits)
+            {
+                let _ = ag.finish_action(ent, serial);
+            }
+            None
+        }
+        NavCmd::FailAction { entity_bits, serial } => {
+            if let Some(ag) = agents
+                && let Some(ent) = entity_from_bits(entity_bits)
+            {
+                let _ = ag.fail_action(ent, serial);
+            }
+            None
+        }
     }
 }
 
@@ -435,23 +499,58 @@ fn apply_effect(g: &mut super::state::Inner, effect: CmdEffect) {
                 rs.published = Arc::new(PublishedRequest::failed(rs.mode, MapId::INVALID, STATUS_PENDING, 0));
             }
         }
+        CmdEffect::ObstacleBound { module_id, slot, hgen, runtime_id } => {
+            if let Some(st) = g.mods.get_mut(&module_id)
+                && let Some(os) = st.obstacles.get_mut(slot as usize)
+                && os.generation == hgen
+                && os.alive
+            {
+                os.runtime_id = Some(runtime_id);
+            } else {
+                g.pending_remove_obstacles.push(runtime_id);
+            }
+        }
+        CmdEffect::ObstacleFailed { module_id, slot, hgen } => {
+            if let Some(st) = g.mods.get_mut(&module_id)
+                && let Some(os) = st.obstacles.get_mut(slot as usize)
+                && os.generation == hgen
+                && os.alive
+            {
+                os.alive = false;
+                st.live_obstacles = st.live_obstacles.saturating_sub(1);
+            }
+        }
     }
 }
 
 /// Harvests newly finished request results from `Navigation` and publishes an immutable read
 /// snapshot before `Stage::Update`'s parallel script lanes run.
 pub(crate) fn begin_script_stage(scripts: &NavScripts, cx: &mut Ctx<'_>) {
+    let mut agents_active = false;
+    let mut agent_snaps = BTreeMap::new();
+    if let Some(agents) = cx.resources.get::<crate::agents::NavAgents>() {
+        agents_active = true;
+        for (bits, _sid, state, steering) in agents.iter_snapshots() {
+            agent_snaps.insert(bits, super::state::AgentReadSnap { state, steering });
+        }
+    }
+
     let Some(nav) = cx.resources.get_mut::<Navigation>() else {
         let mut snap = scripts.snap_write();
         snap.active = false;
+        snap.agents_active = false;
         return;
     };
 
     let mut game_maps = BTreeMap::new();
     let mut live_revisions = BTreeMap::new();
+    let mut live_snapshots = BTreeMap::new();
     for (name, id, mode, rev) in nav.iter_named_maps() {
         game_maps.insert(name.to_string(), GameMapInfo { id, mode });
         live_revisions.insert(id, rev);
+        if let Ok(s) = nav.snapshot(id) {
+            live_snapshots.insert(id, s);
+        }
     }
     let mut game_filters = BTreeMap::new();
     for (name, id) in nav.iter_named_filters() {
@@ -479,6 +578,9 @@ pub(crate) fn begin_script_stage(scripts: &NavScripts, cx: &mut Ctx<'_>) {
                 && let Ok(rev) = nav.map_revision(id)
             {
                 live_revisions.insert(id, rev);
+                if let Ok(s) = nav.snapshot(id) {
+                    live_snapshots.insert(id, s);
+                }
                 mod_map_revisions.insert((mid, slot_idx as u32, ms.generation), (ms.mode, rev, 0));
             } else if ms.failed {
                 mod_map_revisions.insert((mid, slot_idx as u32, ms.generation), (ms.mode, 0, ms.build_err));
@@ -536,15 +638,19 @@ pub(crate) fn begin_script_stage(scripts: &NavScripts, cx: &mut Ctx<'_>) {
 
     let mut snap = scripts.snap_write();
     snap.active = true;
+    snap.agents_active = agents_active;
     snap.game_maps = game_maps;
     snap.game_filters = game_filters;
     snap.live_revisions = live_revisions;
+    snap.live_snapshots = live_snapshots;
     snap.mod_map_revisions = mod_map_revisions;
     snap.requests = requests;
+    snap.agents = agent_snaps;
 }
 
 /// Marks the read snapshot inactive after `Stage::Update` scripts finish.
 pub(crate) fn end_script_stage(scripts: &NavScripts, _cx: &mut Ctx<'_>) {
     let mut snap = scripts.snap_write();
     snap.active = false;
+    snap.agents_active = false;
 }

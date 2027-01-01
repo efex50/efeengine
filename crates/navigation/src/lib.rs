@@ -10,13 +10,16 @@
 //! - Top-down 2D outline generation (WP7) and cooperative/worker build jobs with publication (WP8).
 //! - `.efnav` v1.0 binary asset format, checked encoder/decoder, steppable untrusted-file
 //!   validation and streaming loader integration (WP5).
-//! - Optional `nav` Büke scripting namespace behind Cargo feature `scripts` (WP11).
+//! - Dynamic obstacle overlays (`Obstacle`, `ObstacleShape`, `ObstacleEffect`), link switches
+//!   and `PathValidity::Blocked`, plus ECS agent following, actions and events (`NavAgents`,
+//!   `NavAgent`, `NavSteering`, `NavigationPlugin::with_agents`) (WP12 part 1).
+//! - Optional `nav` Büke scripting namespace behind Cargo feature `scripts` (WP11/WP12).
 //! - Headless debug extraction (`debug`), plus opt-in `DebugDraw2D` (`draw2d`) and
 //!   `DebugLines3D` (`draw3d`) renderer bridges (WP13).
 //!
 //! All predicates, distances, costs, tie-breaking keys and scheduling decisions are deterministic
-//! across native targets and `wasm32`. 3D baking, platformer baking,
-//! ECS agent following and dynamic obstacles live in subsequent work packages.
+//! across native targets and `wasm32`. Background tile rebuilding after obstacle changes and
+//! crowd local avoidance live in subsequent work packages.
 
 // Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
 #![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
@@ -25,6 +28,7 @@
 
 #[cfg(any(feature = "physics2d", feature = "physics3d", feature = "scene3d"))]
 pub mod adapters;
+pub mod agents;
 pub mod asset;
 pub mod bake;
 pub mod config;
@@ -40,6 +44,11 @@ pub mod runtime;
 pub mod scripting;
 pub mod units;
 
+pub use agents::{
+    AGENT_REQUESTS_SYSTEM, DEFAULT_ARRIVAL_RADIUS, DEFAULT_LANDING_RADIUS, DEFAULT_OFF_CORRIDOR_DISTANCE, DEFAULT_REPLAN_COOLDOWN_TICKS,
+    DEFAULT_REPLAN_DISTANCE, FOLLOW_SYSTEM, FollowerState, NavActionFinished, NavActionResult, NavActionStarted, NavAgent, NavAgentError,
+    NavAgentErrorKind, NavAgents, NavArrived, NavFollower, NavGoal, NavPathFailed, NavPosition, NavSteering, NextAction,
+};
 pub use asset::{
     ACTN_FLAG_HAS_VELOCITY, AssetError, AssetHeader, AssetLimits, AssetLoadJob, AssetLoadRequest, DEFAULT_ASSET_CHUNK_BYTES,
     DEFAULT_MAX_ASSET_ACTIONS, DEFAULT_MAX_ASSET_REGIONS, DEFAULT_MAX_ASSET_TRANSITIONS, DEFAULT_MAX_ASSET_VERTICES,
@@ -66,9 +75,9 @@ pub use bake::{
     encode_normalized_platformer, hash_normalized_platformer, hash_normalized_topdown,
 };
 pub use config::{
-    AgentProfile, DEFAULT_CONCURRENT_SEARCHES, DEFAULT_FRAME_WORK, DEFAULT_MAX_CORRIDOR_TRANSITIONS, DEFAULT_MAX_PATH_POINTS,
-    DEFAULT_MAX_REQUESTS, DEFAULT_MAX_REQUESTS_PER_OWNER, DEFAULT_MAX_STATES, DEFAULT_REQUEST_QUANTUM, DEFAULT_TICK_WORK,
-    DEFAULT_URGENT_RESERVED_SEARCHES, NavConfig, RequestPriority, WorkBudget,
+    AgentProfile, DEFAULT_CONCURRENT_SEARCHES, DEFAULT_FRAME_WORK, DEFAULT_MAX_CORRIDOR_TRANSITIONS, DEFAULT_MAX_OBSTACLES,
+    DEFAULT_MAX_PATH_POINTS, DEFAULT_MAX_REQUESTS, DEFAULT_MAX_REQUESTS_PER_OWNER, DEFAULT_MAX_STATES, DEFAULT_REQUEST_QUANTUM,
+    DEFAULT_TICK_WORK, DEFAULT_URGENT_RESERVED_SEARCHES, NavConfig, RequestPriority, WorkBudget,
 };
 pub use debug::{
     DEFAULT_DEBUG_MAX_SEGMENTS, NavDebugBuffer, NavDebugLayers, NavDebugLine, NavDebugOptions, NavDebugSink, NavDebugStats,
@@ -80,18 +89,18 @@ pub use debug::{DebugDraw2DSink, emit_debug_2d, emit_debug_request_2d};
 pub use debug::{DebugLines3DSink, emit_debug_3d, emit_debug_request_3d};
 pub use error::{NavError, TopologyError};
 pub use graph::{
-    ActionKind, ActionRecord, BvhNode, LinkDirection, LinkSpec, NavGraphBuilder, NavMesh, NavSnapshot, PortalEdge, Region, RegionKind,
-    SpatialIndex, Transition, TransitionKind, TransitionSpec, validate_mesh,
+    ActionKind, ActionRecord, BvhNode, LinkDirection, LinkSpec, NavGraphBuilder, NavMesh, NavOverlay, NavSnapshot, PortalEdge, Region,
+    RegionKind, SpatialIndex, Transition, TransitionKind, TransitionSpec, validate_mesh,
 };
 pub use ids::{BakeId, FIRST_GENERATION, FilterId, MapId, ObstacleId, RegionId, RegionRef, RequestId, TransitionId};
 pub use plugin::NavigationPlugin;
 pub use query::{
     AREA_COST_ONE_Q8, NavFilter, NavLocation, NavPath, NavSearch, NearestQuery, NearestSearch, PartialReason, PathAction, PathOutcome,
-    PathPoint, PathQuery, SearchProgress, SearchScratch, find_path_blocking, nearest_point,
+    PathPoint, PathQuery, SearchProgress, SearchScratch, find_path_blocking, nearest_point, nearest_point_in_snapshot,
 };
 pub use runtime::{
-    MapSourceKey, NavStats, Navigation, PathValidity, PublishBatch, PublishDiscardReason, PublishOp, PublishOutcome, PublishTarget,
-    RequestKind, RequestStatus,
+    MapSourceKey, NavStats, Navigation, Obstacle, ObstacleEffect, ObstacleShape, PathValidity, PublishBatch, PublishDiscardReason,
+    PublishOp, PublishOutcome, PublishTarget, RequestKind, RequestStatus,
 };
 #[cfg(feature = "scripts")]
 pub use scripting::NavScripts;

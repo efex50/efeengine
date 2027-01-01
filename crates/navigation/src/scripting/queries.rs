@@ -14,7 +14,7 @@ use super::state::{
     ERR_INVALID_ARG, ERR_INVALID_HANDLE, ERR_LIMIT, ERR_NOT_READY, ERR_OK, ERR_UNAVAILABLE, ERR_WRONG_DIMENSION, FilterRef, GameMapRef,
     Inner, KIND_FILTER, KIND_GAME_MAP, KIND_MOD_MAP, KIND_REQUEST, MAX_HANDLE_SLOTS, MAX_MOD_OUTSTANDING_REQUESTS, MAX_MOD_OWN_MAP_EXTENT,
     MAX_MOD_SEARCH_STATES, MAX_MOD_SEARCHES_PER_FRAME, MAX_TRUSTED_REQUESTS, MapTarget, NS, NavCmd, NavScripts, OUT_STRUCT_PARAM,
-    PublishedPayload, PublishedRequest, RequestSlot, STATUS_CANCELLED, STATUS_COMPLETE, STATUS_PARTIAL, STATUS_PENDING,
+    PublishedPayload, PublishedRequest, RequestSlot, STATUS_CANCELLED, STATUS_COMPLETE, STATUS_PARTIAL, STATUS_PENDING, VALID_BLOCKED,
     VALID_CURSOR_OUT_OF_RANGE, VALID_MAP_REMOVED, VALID_OK, VALID_STALE, Who, decode_handle, encode_handle, mode_to_i32, run,
     script_owner_key,
 };
@@ -758,7 +758,7 @@ pub(crate) fn register(engine: &mut Engine, scripts: &NavScripts) -> Result<(), 
     let sc = scripts.clone();
     reg!(
         HostFn::new(NS, "valid")
-            .doc("Check whether a completed path and cursor remain valid: 0 valid, 1 stale, 2 map removed, 3 cursor out of range, or negative ERR_*.")
+            .doc("Check whether a completed path and cursor remain valid: 0 valid, 1 stale, 2 map removed, 3 cursor out of range, 4 blocked, or negative ERR_*.")
             .param("request", T::I64)
             .param("cursor", T::I32)
             .result("validity", T::I32),
@@ -782,12 +782,24 @@ pub(crate) fn register(engine: &mut Engine, scripts: &NavScripts) -> Result<(), 
                 if live_rev != p.map_revision {
                     return VALID_STALE;
                 }
-                let count = match &p.payload {
-                    Some(PublishedPayload::Path(path)) => path.points().len(),
-                    Some(PublishedPayload::Nearest(Some(_))) => 1,
-                    _ => 0,
-                };
-                if (cursor as usize) >= count { VALID_CURSOR_OUT_OF_RANGE } else { VALID_OK }
+                match &p.payload {
+                    Some(PublishedPayload::Path(path)) => {
+                        if (cursor as usize) >= path.points().len() {
+                            VALID_CURSOR_OUT_OF_RANGE
+                        } else if let Some(map_snap) = snap.live_snapshots.get(&p.map)
+                            && let Some(ov) = map_snap.overlay()
+                            && crate::runtime::overlay::path_is_blocked(path, cursor as usize, map_snap.mesh(), ov)
+                        {
+                            VALID_BLOCKED
+                        } else {
+                            VALID_OK
+                        }
+                    }
+                    Some(PublishedPayload::Nearest(Some(_))) => {
+                        if (cursor as usize) >= 1 { VALID_CURSOR_OUT_OF_RANGE } else { VALID_OK }
+                    }
+                    _ => VALID_CURSOR_OUT_OF_RANGE,
+                }
             })?;
             r.set_i32(0, out)?;
             Ok(HostOk::Continue)

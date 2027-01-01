@@ -35,6 +35,7 @@ fn test_cfg() -> NavConfig {
         max_path_points: 64,
         max_corridor_transitions: 64,
         result_ttl_ticks: None,
+        max_obstacles: 1024,
     }
 }
 

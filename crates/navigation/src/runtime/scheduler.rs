@@ -5,13 +5,15 @@ use std::collections::VecDeque;
 use crate::config::{NavConfig, RequestPriority, WorkBudget};
 use crate::error::NavError;
 use crate::graph::mesh::{NavMesh, NavSnapshot};
-use crate::ids::{FilterId, MapId, RequestId};
+use crate::ids::{FilterId, MapId, ObstacleId, RequestId};
 use crate::query::astar::{NavSearch, PathQuery, SearchProgress};
 use crate::query::filter::NavFilter;
 use crate::query::nearest::{NavLocation, NearestQuery, NearestSearch, nearest_point_stack};
 use crate::query::path::{NavPath, PathOutcome};
 use crate::runtime::changes::{PublishBatch, PublishOp};
 use crate::runtime::maps::{FilterTable, MapTable, PendingMapOp};
+use crate::runtime::overlay::OverlayState;
+use crate::runtime::overlay_geom::{Obstacle, ObstacleShape};
 use crate::runtime::requests::{InsertReject, PathPool, RequestJob, RequestTable, ScratchPool};
 use crate::runtime::stats::{NavStats, PathValidity, RequestKind, RequestStatus};
 use crate::units::{NavExtent, NavMode, NavPoint};
@@ -36,6 +38,7 @@ struct QueuedItem {
 pub struct Navigation {
     config: NavConfig,
     maps: MapTable,
+    overlays: OverlayState,
     filters: FilterTable,
     requests: RequestTable,
     scratch_pool: ScratchPool,
@@ -73,6 +76,7 @@ impl Navigation {
         Ok(Self {
             config,
             maps: MapTable::new(),
+            overlays: OverlayState::new(),
             filters: FilterTable::new(),
             requests: RequestTable::new(),
             scratch_pool: ScratchPool::new(),
@@ -140,7 +144,15 @@ impl Navigation {
     ///
     /// Already-submitted requests keep running cleanly against their captured old [`NavSnapshot`].
     pub fn replace_map(&mut self, map: MapId, mesh: NavMesh) -> Result<u64, NavError> {
-        self.maps.replace_immediate(map, mesh)
+        let rev = self.maps.replace_immediate(map, mesh)?;
+        if let Some(entry) = self.maps.get(map) {
+            let mesh_arc = entry.snapshot.mesh_arc();
+            let overlay = self.overlays.rebuild_for_replaced_map(map, &mesh_arc);
+            if overlay.is_some() {
+                self.maps.set_overlay(map, overlay);
+            }
+        }
+        Ok(rev)
     }
 
     /// Stage a map replacement to take effect at the next [`publish_pending`](Self::publish_pending)
@@ -174,6 +186,7 @@ impl Navigation {
     /// Remove a map immediately and mark all pending requests referencing it as [`RequestStatus::Stale`].
     pub fn remove_map(&mut self, map: MapId) -> Result<(), NavError> {
         self.maps.remove_immediate(map)?;
+        self.overlays.remove_map(map);
         self.stale_requests_for_map(map);
         self.sync_stats_counts();
         Ok(())
@@ -188,6 +201,7 @@ impl Navigation {
     pub fn handle_scene_unloaded(&mut self, scene_id: u32) {
         let removed = self.maps.remove_scene_maps(scene_id);
         for map in removed {
+            self.overlays.remove_map(map);
             self.stale_requests_for_map(map);
         }
         self.sync_stats_counts();
@@ -205,36 +219,112 @@ impl Navigation {
         self.maps.advance_scene_seq(seq);
     }
 
-    /// Apply all staged map replacements, removals and scene unloads in submission order.
+    /// Apply all staged map replacements, removals, scene unloads, obstacle edits and link switches
+    /// in submission order, rebuilding each affected map's immutable [`NavOverlay`] once.
     pub fn publish_pending(&mut self) {
-        if !self.maps.has_pending() {
+        if !self.maps.has_pending() && !self.overlays.has_pending() {
             return;
         }
-        let ops = self.maps.take_pending();
-        for op in ops {
-            match op {
-                PendingMapOp::Replace { map, mesh, expected_scene_id } => {
-                    if let Some(entry) = self.maps.get(map)
-                        && entry.scene_id == expected_scene_id
-                    {
-                        let _ = self.maps.replace_immediate(map, mesh);
+        let mut replaced_maps: Vec<MapId> = Vec::new();
+        if self.maps.has_pending() {
+            let ops = self.maps.take_pending();
+            for op in ops {
+                match op {
+                    PendingMapOp::Replace { map, mesh, expected_scene_id } => {
+                        if let Some(entry) = self.maps.get(map)
+                            && entry.scene_id == expected_scene_id
+                            && self.maps.replace_immediate(map, mesh).is_ok()
+                        {
+                            replaced_maps.push(map);
+                        }
                     }
-                }
-                PendingMapOp::Publish(batch) => self.maps.apply_publish_batch(batch),
-                PendingMapOp::Remove { map } => {
-                    if self.maps.remove_immediate(map).is_ok() {
-                        self.stale_requests_for_map(map);
+                    PendingMapOp::Publish(batch) => self.maps.apply_publish_batch(batch, &mut replaced_maps),
+                    PendingMapOp::Remove { map } => {
+                        if self.maps.remove_immediate(map).is_ok() {
+                            self.overlays.remove_map(map);
+                            self.stale_requests_for_map(map);
+                        }
                     }
-                }
-                PendingMapOp::UnloadScene { scene_id } => {
-                    let removed = self.maps.remove_scene_maps(scene_id);
-                    for map in removed {
-                        self.stale_requests_for_map(map);
+                    PendingMapOp::UnloadScene { scene_id } => {
+                        let removed = self.maps.remove_scene_maps(scene_id);
+                        for map in removed {
+                            self.overlays.remove_map(map);
+                            self.stale_requests_for_map(map);
+                        }
                     }
                 }
             }
         }
+        // Deduplicate replaced maps and re-apply existing published obstacles & switches onto the new mesh.
+        replaced_maps.sort_unstable();
+        replaced_maps.dedup();
+        for map in replaced_maps {
+            if let Some(mesh_arc) = self.maps.get(map).map(|e| e.snapshot.mesh_arc()) {
+                let overlay = self.overlays.rebuild_for_replaced_map(map, &mesh_arc);
+                if overlay.is_some() {
+                    self.maps.set_overlay(map, overlay);
+                }
+            }
+        }
+        // Apply all queued obstacle and link-switch changes in submission order.
+        let maps = &self.maps;
+        let updates = self.overlays.apply_pending(|id| maps.get(id).map(|e| e.snapshot.mesh_arc()));
+        for (map, overlay) in updates {
+            self.maps.set_overlay(map, overlay);
+        }
         self.sync_stats_counts();
+    }
+
+    /// Stage a new dynamic obstacle on `map` (takes effect on the next [`publish_pending`](Self::publish_pending)).
+    pub fn add_obstacle(&mut self, map: MapId, obstacle: Obstacle) -> Result<ObstacleId, NavError> {
+        let entry = self.maps.get(map).ok_or(NavError::InvalidHandle)?;
+        self.overlays.add_obstacle(map, entry.snapshot.mesh(), obstacle, self.config.max_obstacles)
+    }
+
+    /// Stage a shape update for an existing dynamic obstacle (takes effect on the next [`publish_pending`](Self::publish_pending)).
+    pub fn move_obstacle(&mut self, id: ObstacleId, shape: ObstacleShape) -> Result<(), NavError> {
+        let maps = &self.maps;
+        self.overlays.move_obstacle(id, shape, |map| maps.get(map).map(|e| e.snapshot.mesh()))
+    }
+
+    /// Remove a dynamic obstacle and immediately invalidate its handle (takes effect on the next [`publish_pending`](Self::publish_pending)).
+    pub fn remove_obstacle(&mut self, id: ObstacleId) -> Result<(), NavError> {
+        self.overlays.remove_obstacle(id)
+    }
+
+    /// Return the latest submitted descriptor for `id`, or [`NavError::InvalidHandle`] if invalid/removed.
+    pub fn obstacle(&self, id: ObstacleId) -> Result<Obstacle, NavError> {
+        self.overlays.obstacle(id)
+    }
+
+    /// Return the owning [`MapId`] for a live obstacle handle, if valid.
+    #[allow(dead_code)]
+    pub(crate) fn obstacle_map(&self, id: ObstacleId) -> Option<MapId> {
+        self.overlays.obstacle_map(id)
+    }
+
+    /// Number of currently live dynamic obstacles across all maps.
+    pub fn obstacle_count(&self) -> usize {
+        self.overlays.live_count()
+    }
+
+    /// Number of obstacle slots permanently retired because their generation reached `u32::MAX`.
+    pub fn retired_obstacle_slots(&self) -> usize {
+        self.overlays.retired_slots()
+    }
+
+    /// Toggle all transitions carrying authored `link_id` on `map`, returning the matched count.
+    ///
+    /// Returns [`NavError::InvalidArgument`] when `link_id == 0` or no transition carries `link_id`.
+    /// Takes effect on the next [`publish_pending`](Self::publish_pending) boundary.
+    pub fn set_link_enabled(&mut self, map: MapId, link_id: u64, enabled: bool) -> Result<u32, NavError> {
+        let entry = self.maps.get(map).ok_or(NavError::InvalidHandle)?;
+        self.overlays.set_link_enabled(map, entry.snapshot.mesh(), link_id, enabled)
+    }
+
+    /// Monotonic overlay revision for `map` (increments on every published obstacle or link-switch change).
+    pub fn overlay_revision(&self, map: MapId) -> u64 {
+        self.overlays.map_revision(map)
     }
 
     /// Look up a live named map handle.
@@ -300,7 +390,23 @@ impl Navigation {
             return Err(NavError::WrongDimension);
         }
         let query = NearestQuery::new(point, extent);
-        nearest_point_stack(entry.snapshot.mesh(), &query, &resolved, work)
+        nearest_point_stack(entry.snapshot.mesh(), entry.snapshot.overlay(), &query, &resolved, work)
+    }
+
+    /// Immediate bounded nearest-point lookup supporting [`NearestQuery::include_blocked`] and hints.
+    pub fn nearest_query(
+        &self,
+        map: MapId,
+        query: NearestQuery,
+        filter: FilterId,
+        work: &mut WorkBudget,
+    ) -> Result<Option<NavLocation>, NavError> {
+        let entry = self.maps.get(map).ok_or(NavError::InvalidHandle)?;
+        let resolved = self.filters.resolve(filter)?;
+        if !query.point.matches_mode(entry.mode) {
+            return Err(NavError::WrongDimension);
+        }
+        nearest_point_stack(entry.snapshot.mesh(), entry.snapshot.overlay(), &query, &resolved, work)
     }
 
     /// Enqueue a scheduled pathfinding request against the current snapshot of `query.map`.
@@ -493,7 +599,9 @@ impl Navigation {
         Ok(())
     }
 
-    /// Validate a retained path and cursor against the current live map revision.
+    /// Validate a retained path and cursor against the current live map revision and dynamic overlay.
+    ///
+    /// Obstacles or disabled links behind `cursor` do not invalidate the remaining path.
     pub fn validate_path(&self, path: &NavPath, cursor: usize) -> PathValidity {
         let Some(entry) = self.maps.get(path.map) else {
             return PathValidity::MapRemoved;
@@ -503,6 +611,11 @@ impl Navigation {
         }
         if cursor >= path.points().len() {
             return PathValidity::CursorOutOfRange;
+        }
+        if let Some(overlay) = entry.snapshot.overlay()
+            && crate::runtime::overlay::path_is_blocked(path, cursor, entry.snapshot.mesh(), overlay)
+        {
+            return PathValidity::Blocked;
         }
         PathValidity::Valid
     }

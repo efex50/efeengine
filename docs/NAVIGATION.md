@@ -648,3 +648,182 @@ steps) with `cargo test --offline --release -p efeengine-navigation --test platf
 
 The `p95`/`p99`/`p99.9` step latency is well under the 100 µs target; the remaining `210–270 µs`
 single step in `Assemble` is the one-shot link sort over all 3,820 transitions.
+
+
+## Agents, actions and obstacles
+
+Navigation **never moves a character and never plays an animation**. It publishes where to walk
+(`NavSteering`), which traversal action comes next (`NavActionStarted`), and whether the goal or
+path succeeded or failed. Your game drives movement (for example with `CharacterController2D`) and
+tells navigation when manual actions finish (`NavAgents::finish_action` / `fail_action`).
+
+### Dynamic obstacles and link switches
+
+> **Important:** A blocking obstacle closes the **whole region** it touches (and any link or
+> waypoint edge whose takeoff, landing or straight connecting segment touches the grown shape).
+> In a side view the body of the agent counts from the feet to the head, and for a jump the whole
+> curve of the flight, so a box that hangs in the way closes the jump.
+> On a large open floor made from one big polygon, a single small box will close the entire floor.
+> Use smaller regions or rebuild the map when precise cutouts are needed.
+
+- Shapes: `ObstacleShape::Disc2`, `Box2` (for `TopDown2D` / `Platform2D`) and `Cylinder3`, `Box3`
+  (for `Ground3D`, comparing vertical intervals using `mesh.profile().height`).
+- Effects: `ObstacleEffect::Block` or `ObstacleEffect::CostQ8(q)` (`256 = 1.0`; values below `256`
+  are rejected so the A* lower bound remains admissible).
+- Changes are staged via `Navigation::add_obstacle`, `move_obstacle`, `remove_obstacle` and
+  `set_link_enabled`, and take effect together at the next `publish_pending` boundary
+  (`FixedUpdate`, `order::EARLY + 10`).
+- Each admitted search captures an immutable `Arc<NavOverlay>` inside `NavSnapshot`, so searches
+  running across multiple ticks never see half-updated state and never block or clone the mesh.
+- Overlapping obstacles use per-region and per-transition counters: removing one of two overlapping
+  blockers leaves the region blocked.
+- An obstacle change never turns existing paths `PathValidity::Stale`; instead `validate_path`
+  returns `PathValidity::Blocked` when a region or link ahead of `cursor` is blocked. Obstacles
+  behind `cursor` and in the region the agent is in do not count: it may always walk out.
+- Replacing a map (`replace_map`, `queue_replace_map`, `PublishBatch`) keeps obstacles and
+  `link_id` switches and re-applies them in the same tick. Removing a map or unloading its scene
+  invalidates all of its `ObstacleId` handles.
+- `nearest` skips blocked regions unless called through `nearest_query` with
+  `NearestQuery::with_include_blocked(true)`. An agent starting inside a blocked region may leave
+  it; a goal inside a blocked region behaves identically to an unreachable goal (`NoPath`, or
+  `Partial(PartialReason::Unreachable)` when `allow_partial` is set).
+
+### ECS agents and action events
+
+Install the agent systems with `NavigationPlugin::new().with_agents()`:
+
+- `nav_agent_requests` (`FixedUpdate`, `order::EARLY + 20`)
+- `nav_search` (`FixedUpdate`, `order::EARLY + 30`)
+- `nav_follow` (`FixedUpdate`, `order::EARLY + 40`)
+
+Agents are processed strictly in `(stable_id, entity_bits)` order. `stable_id == 0` or duplicate
+`stable_id` values emit `NavAgentError` once per conflict.
+
+When `auto_finish` is enabled (the default), `Step`, `Jump`, `Drop`, `DropThrough` and `Ladder`
+end as `NavActionResult::Done` once the agent is `grounded` within `landing_radius` of `landing`
+(or the takeoff-interval-shifted landing point) after leaving the takeoff. `Door`, `Lift`,
+`Teleport` and `Custom` always wait for `NavAgents::finish_action(entity, serial)` or
+`fail_action(entity, serial)`. Actions time out as `Failed` after `action_timeout_ticks` (default:
+`max(3 * duration_ticks, 120)`, and no limit for those four kinds when the link has no duration;
+`Some(0)` disables timeouts), triggering a replan from the current position. Removing `NavAgent`, `NavGoal`, the entity or the map while `Acting` emits
+`NavActionFinished` with `NavActionResult::Cancelled` exactly once.
+
+A jump starts when the agent is inside `takeoff_interval`, or up to 0.3 times `arrival_radius` beside
+it. For an exact landing clamp the character's x into the interval when `NavActionStarted` arrives; a
+jump without an interval starts within `arrival_radius` of `takeoff`, so move the character there.
+
+An agent that left its path by more than `off_corridor_distance` searches again. In a side view it
+also does so when it stands on another height than the path, for example after a fall.
+
+An agent whose search failed tries again when it or the goal moved by more than `replan_distance`,
+when an obstacle or a link changed, or after `report_stuck`. A full request queue is not a failure:
+the agent waits and asks again after the cooldown. An agent that could only come closer
+(`NavArrived { partial: true }`) goes on when a link or an obstacle changes, and a second
+`NavArrived` follows when it reaches the goal.
+
+### Complete Rust example
+
+```rust
+use efeengine_core::math::Vec2;
+use efeengine_core::prelude::*;
+use efeengine_navigation::{
+    ActionKind, NavActionFinished, NavActionStarted, NavAgent, NavAgents, NavGoal, NavPoint, NavPosition,
+    NavSteering, Navigation, NavigationPlugin, Obstacle, ObstacleEffect, ObstacleShape,
+};
+
+fn setup(engine: &mut Engine) -> Result<(), Box<dyn std::error::Error>> {
+    engine.add_plugin(NavigationPlugin::new().with_agents())?;
+    let map = engine
+        .resources()
+        .get::<Navigation>()
+        .and_then(|n| n.map("arena"))
+        .expect("arena map loaded");
+
+    // Spawn an agent; NavigationPlugin installs and updates NavFollower and NavSteering.
+    engine.world_mut().spawn((
+        NavAgent::new(1, map),
+        NavPosition { feet: NavPoint::Two(Vec2::new(1.0, 2.0)), grounded: true },
+        NavGoal { position: NavPoint::Two(Vec2::new(12.0, 2.0)), allow_partial: false },
+    ));
+
+    // Drop a blocking box and toggle door link 10 (both apply at the next nav_publish tick).
+    if let Some(nav) = engine.resources_mut().get_mut::<Navigation>() {
+        nav.add_obstacle(
+            map,
+            Obstacle {
+                shape: ObstacleShape::Box2 { center: Vec2::new(5.0, 2.0), half: Vec2::splat(0.5), angle: 0.0 },
+                clearance: 0.0,
+                effect: ObstacleEffect::Block,
+                owner: 1,
+            },
+        )?;
+        nav.set_link_enabled(map, 10, true)?;
+    }
+
+    // Consume steering and action events in FixedUpdate after nav_follow (order::EARLY + 40).
+    engine.add_system(Stage::FixedUpdate, |cx| {
+        let started: Vec<_> = cx.events::<NavActionStarted>().iter().copied().collect();
+        let finished: Vec<_> = cx.events::<NavActionFinished>().iter().copied().collect();
+        for ev in started {
+            // Start the animation for `ev.action.kind` here. Jumps, drops and ladders finish by
+            // themselves on landing. This door has no animation, so it is done at once; otherwise
+            // keep `ev.serial` and finish the action when the animation ends.
+            if ev.action.kind == ActionKind::Door
+                && let Some(agents) = cx.resources.get_mut::<NavAgents>()
+            {
+                let _ = agents.finish_action(ev.entity, ev.serial);
+            }
+        }
+        for _ev in finished {
+            // Return to idle/walk animation.
+        }
+        for (_e, steering) in cx.world.query::<(Entity, &NavSteering)>().iter() {
+            let _dir = steering.direction; // Feed into your own character controller.
+        }
+    });
+    Ok(())
+}
+```
+
+### Complete Büke example
+
+```buke
+from engine import events, NavActionStartedEvent, NavActionFinishedEvent, NavArrivedEvent
+import nav
+
+var current_anim := "idle"
+
+func play_animation(kind: int) -> str:
+    if kind == 1:
+        return "jump"
+    if kind == 4:
+        return "climb"
+    if kind == 5:
+        return "open_door"
+    return "traverse"
+
+func frame(dt: float):
+    for ev in events.read(NavActionStartedEvent):
+        current_anim = play_animation(ev.kind)
+        var steer := nav.agent_steering2(ev.entity)
+        if steer.status == 0 and steer.has_action == 1 and ev.kind == 5:
+            # Door actions always wait for the game to acknowledge completion.
+            nav.finish_action(ev.entity, ev.serial)
+    for ev in events.read(NavActionFinishedEvent):
+        current_anim = "walk"
+    for ev in events.read(NavArrivedEvent):
+        current_anim = "idle"
+```
+
+### Script API additions (`nav`)
+
+- Obstacles & links: `add_disc2`, `add_box2`, `add_cylinder3`, `add_box3`, `move_disc2`,
+  `move_box2`, `move_cylinder3`, `move_box3`, `remove_obstacle`, `set_link_enabled`. Untrusted mods
+  may mutate only their own maps and obstacles (limit: `64` live obstacles per mod); unloading a
+  module removes its obstacles.
+- Agents: `agent_state`, `agent_steering2` (`NavSteering2`), `agent_steering3` (`NavSteering3`),
+  `finish_action`, `fail_action` (trusted scripts only).
+- Host-only events: `nav.action_started` (`NavActionStartedEvent`), `nav.action_finished`
+  (`NavActionFinishedEvent`), `nav.arrived` (`NavArrivedEvent`), `nav.path_failed`
+  (`NavPathFailedEvent`).
+- `nav.valid` now also returns `4` (`VALID_BLOCKED`) when the remaining corridor is blocked.
