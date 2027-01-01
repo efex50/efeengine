@@ -401,24 +401,26 @@ Open questions carried from `ui-roadmap.md`: iced maturity on the web and on mob
   - [x] Joint components with limits, motors and breaking (#15).
   - [x] Continuous forces, impulses at a point, explosions, impact and contact data (#16).
   - [x] Draw colliders in the 3D view; a visual example with a web build, checked in a browser (#17).
-  - [ ] Multiplayer: decide whether clients predict physics or only show the server's result; `enhanced-determinism` is measured (docs/reports/2027-01-01-physics-determinism.md): with it 19 of 19 scenes are bit-identical on x86-64 Linux and wasm32; Windows, macOS and ARM are not measured yet.
+  - [x] Multiplayer: the server simulates, clients show its result and predict only their own 2D character (`crates/net-physics`).
+  - [ ] Determinism on more platforms: `enhanced-determinism` is measured (docs/reports/2027-01-01-physics-determinism.md): with it 19 of 19 scenes are bit-identical on x86-64 Linux and wasm32; Windows, macOS and ARM are not measured yet.
   - _Done when_ stacked boxes come to rest, a character walks up a slope and a sensor event reaches a Büke script, natively and in the browser.
 
 ## Later: networking with renet
 
-- [ ] **[N] [renet](https://github.com/lucaspoffo/renet) as a transport of `crates/multiplayer`.** Replication, prediction, rooms and system sides stay; renet goes below them, behind the `Transport` trait. The main gain is `renet_netcode`: authenticated, encrypted connections, which our own UDP transport does not have.
-  - [ ] Design first: map `Channel::Control` / `State` / `Input` to renet channels without two layers of reliability or fragmentation, and decide who issues the connect tokens.
-  - [ ] Browsers cannot use UDP. Keep our WebSocket transport for them, or evaluate the fork [renet2](https://github.com/UkoeHB/renet2) (WebTransport, WebSocket). One server must serve native and browser clients together.
-  - [ ] Run the existing transport and bad-network tests (`tests/rough_network.rs`) on it, and compare bandwidth, latency and CPU with our UDP transport.
-  - [ ] Then decide whether our UDP transport stays. Update `docs/MULTIPLAYER.md` and `docs/gamewiki/rust/online/multiplayer.md`.
+- [x] **[N] [renet](https://github.com/lucaspoffo/renet) as a transport of `crates/multiplayer`.** Replication, prediction, rooms and system sides stay; renet goes below them, behind the `Transport` trait. The main gain is `renet_netcode`: authenticated, encrypted connections, which our own UDP transport does not have.
+  - [x] Design first: map `Channel::Control` / `State` / `Input` to renet channels without two layers of reliability or fragmentation, and decide who issues the connect tokens.
+  - [x] (done: WebSocket stays, `TransportMux` serves both) Browsers cannot use UDP. Keep our WebSocket transport for them, or evaluate the fork [renet2](https://github.com/UkoeHB/renet2) (WebTransport, WebSocket). One server must serve native and browser clients together.
+  - [x] ([report](docs/reports/2027-01-01-transport-benchmark.md)) Run the existing transport and bad-network tests (`tests/rough_network.rs`) on it, and compare bandwidth, latency and CPU with our UDP transport.
+  - [ ] Still open: decide whether our UDP transport stays. Then update `docs/MULTIPLAYER.md` and `docs/gamewiki/rust/online/multiplayer.md`.
   - _Done when_ `examples/net_game` runs over renet with encryption on, and a client without a valid token is refused.
 
 ## Later: navigation meshes
 
-- [ ] **[S] 3D navmesh, opt-in crate** ([#19](https://github.com/efex50/efeengine/issues/19)): bake from static scene geometry or `efeengine-physics3d` colliders (agent radius, height, step, slope); nearest point, A* with area costs, funnel smoothing, off-mesh links, moving obstacles; bake at load time or as an asset; debug drawing; Rust and Büke; native, headless and wasm32.
-- [ ] **[S] 2D navmesh** ([#20](https://github.com/efex50/efeengine/issues/20)): top-down polygons with holes, and platformer surfaces with jump, drop and ladder links computed from the agent's jump; the same query API, debug drawing, Rust and Büke.
+- [x] **[S] 3D navmesh, opt-in crate** ([#19](https://github.com/efex50/efeengine/issues/19)): bake from static scene geometry or `efeengine-physics3d` colliders (agent radius, height, step, slope); nearest point, A* with area costs, funnel smoothing, off-mesh links, moving obstacles; bake at load time or as an asset; debug drawing; Rust and Büke; native, headless and wasm32.
+- [x] **[S] 2D navmesh** ([#20](https://github.com/efex50/efeengine/issues/20)): top-down polygons with holes, and platformer surfaces with jump, drop and ladder links computed from the agent's jump; the same query API, debug drawing, Rust and Büke.
   - [x] Design for both together: [2026-12-31-navigation.md](docs/reports/2026-12-31-navigation.md). One plugin crate `efeengine-navigation`; first authored graphs and meshes with queries, then assets and top-down, 3D baking, platformer.
-  - [x] Version 0.1, authored navigation (`crates/navigation`, [NAVIGATION.md](docs/NAVIGATION.md)): waypoint graphs, polygon and platformer maps written by hand, A* with area costs, funnel smoothing, links, fixed work per tick, `nav` for Büke, debug drawing, `examples/navigation`. No baking yet: a game builds its map itself.
+  - [x] Version 0.1, authored navigation (`crates/navigation`, [NAVIGATION.md](docs/NAVIGATION.md)): waypoint graphs, polygon and platformer maps written by hand, A* with area costs, funnel smoothing, links, fixed work per tick, `nav` for Büke, debug drawing, `examples/navigation`. Baking came after it, see the next line.
+  - [x] Baking for 3D ground, top-down and platformer maps, `.efnav` files and `efe-nav-bake`, agents, moving obstacles, holes around resting obstacles: [acceptance report](docs/reports/2027-01-01-navigation-acceptance.md). Not built: local avoidance between agents, a wall jump action of its own.
 
 ## Later: mod support
 
@@ -462,7 +464,7 @@ Found while writing a shader mod for a 2D game (`examples/ruin_blade/mods/arcane
 - [x] Mods: a `frame()` call, an entity script and a scalar call between mods no longer allocate (`crates/core/tests/script_allocs.rs`). Calls that copy strings, bytes or structs between mods still do.
 - [x] core: `scripting/load.rs` and `scripting/mod.rs` no longer import each other.
 - [ ] core: import cycles left in `scripting`: `host.rs` with `buke_rt.rs`, `buke_tasks.rs` and `provides.rs`, and `mod.rs` with the submodules that extend `Scripting` (guardrail 3).
-- [ ] 34 Rust files, tests included, are over 1,000 lines (guardrail 2). Largest: `efecs/src/query.rs`, `ui/src/debug_menu.rs`, `audio/src/scripting.rs`.
+- [x] Engine source files over 1,000 lines are split (guardrail 2). Still over it: 12 test files, two generated `api.rs` of example mods and `crates/editor/src/main.rs` (no longer developed).
 - ~~efepages: a read or write that ends exactly on a page boundary across several pages drops the last page~~ fixed (regression tests in `crates/efepages/src/lib.rs`).
 - ~~efescript: operand-decoding bugs and `todo!()` opcodes~~ gone with the legacy VM (efescript E3.6).
 - ~~calc: integer division by zero panics~~ fixed (returns `DivisionByZero`; regression tests added).
