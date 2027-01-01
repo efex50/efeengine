@@ -100,7 +100,7 @@ pub struct TopDownInput {
 
 /// Mode-tagged bake source input accepted by [`BakeJob`](crate::BakeJob).
 ///
-/// Future work packages add `Platform2D` without altering the job contract.
+/// Raw inputs are normalized and hashed by the job itself; the normalized ones skip that stage.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum BakeInput {
