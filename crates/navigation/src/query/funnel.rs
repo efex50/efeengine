@@ -32,6 +32,8 @@ pub(crate) struct FunnelState {
     run_end_region: u32,
     run_start_area: u8,
     run_end_area: u8,
+    run_start_step: u32,
+    run_end_step: u32,
     // Funnel loop state.
     portal_apex: QPoint,
     portal_left: QPoint,
@@ -64,6 +66,8 @@ impl FunnelState {
             run_end_region: 0,
             run_start_area: 0,
             run_end_area: 0,
+            run_start_step: 0,
+            run_end_step: 0,
             portal_apex: start_pt,
             portal_left: start_pt,
             portal_right: start_pt,
@@ -105,9 +109,15 @@ impl FunnelState {
                     // Special case: single region (start == goal region, no transitions).
                     if steps_len == 1 {
                         let r0 = &regions[scratch.corridor_steps[0].region as usize];
-                        push_raw_dedup(&mut scratch.raw_points, RawPathPoint { pos: self.start_pt, area: r0.area, action: None })?;
+                        push_raw_dedup(
+                            &mut scratch.raw_points,
+                            RawPathPoint { pos: self.start_pt, area: r0.area, action: None, corridor_idx: 0 },
+                        )?;
                         if self.end_pt != self.start_pt {
-                            push_raw_dedup(&mut scratch.raw_points, RawPathPoint { pos: self.end_pt, area: r0.area, action: None })?;
+                            push_raw_dedup(
+                                &mut scratch.raw_points,
+                                RawPathPoint { pos: self.end_pt, area: r0.area, action: None, corridor_idx: 0 },
+                            )?;
                         }
                         self.corridor_cursor = 1;
                         self.sub = FunnelSubPhase::Done;
@@ -122,13 +132,32 @@ impl FunnelState {
                     if self.corridor_cursor + 1 >= steps_len {
                         // Trailing walk from the last arrival point to `end_pt`.
                         if cur_region.kind == RegionKind::SurfaceInterval {
-                            emit_surface_walk(&mut scratch.raw_points, entry_pt, self.end_pt, cur_region.area)?;
+                            emit_surface_walk(
+                                &mut scratch.raw_points,
+                                entry_pt,
+                                self.end_pt,
+                                cur_region.area,
+                                self.corridor_cursor as u32,
+                            )?;
                         } else {
-                            push_raw_dedup(&mut scratch.raw_points, RawPathPoint { pos: entry_pt, area: cur_region.area, action: None })?;
+                            push_raw_dedup(
+                                &mut scratch.raw_points,
+                                RawPathPoint {
+                                    pos: entry_pt,
+                                    area: cur_region.area,
+                                    action: None,
+                                    corridor_idx: self.corridor_cursor as u32,
+                                },
+                            )?;
                             if self.end_pt != entry_pt {
                                 push_raw_dedup(
                                     &mut scratch.raw_points,
-                                    RawPathPoint { pos: self.end_pt, area: cur_region.area, action: None },
+                                    RawPathPoint {
+                                        pos: self.end_pt,
+                                        area: cur_region.area,
+                                        action: None,
+                                        corridor_idx: self.corridor_cursor as u32,
+                                    },
                                 )?;
                             }
                         }
@@ -142,17 +171,36 @@ impl FunnelState {
                     match next_t.kind {
                         TransitionKind::WaypointEdge => {
                             let wp_pos = regions[cur_step.region as usize].bounds.min;
-                            push_raw_dedup(&mut scratch.raw_points, RawPathPoint { pos: wp_pos, area: cur_region.area, action: None })?;
+                            push_raw_dedup(
+                                &mut scratch.raw_points,
+                                RawPathPoint {
+                                    pos: wp_pos,
+                                    area: cur_region.area,
+                                    action: None,
+                                    corridor_idx: self.corridor_cursor as u32,
+                                },
+                            )?;
                             self.corridor_cursor += 1;
                         }
                         TransitionKind::Link => {
                             let action = mesh.actions()[next_t.portal_or_action as usize];
                             if cur_region.kind == RegionKind::SurfaceInterval {
-                                emit_surface_walk(&mut scratch.raw_points, entry_pt, action.takeoff, cur_region.area)?;
+                                emit_surface_walk(
+                                    &mut scratch.raw_points,
+                                    entry_pt,
+                                    action.takeoff,
+                                    cur_region.area,
+                                    self.corridor_cursor as u32,
+                                )?;
                             } else {
                                 push_raw_dedup(
                                     &mut scratch.raw_points,
-                                    RawPathPoint { pos: entry_pt, area: cur_region.area, action: None },
+                                    RawPathPoint {
+                                        pos: entry_pt,
+                                        area: cur_region.area,
+                                        action: None,
+                                        corridor_idx: self.corridor_cursor as u32,
+                                    },
                                 )?;
                             }
                             let action_idx = scratch.push_pending_action(PendingAction {
@@ -163,10 +211,17 @@ impl FunnelState {
                                 initial_velocity: action.initial_velocity,
                                 duration_ticks: action.duration_ticks,
                                 user_tag: action.user_tag,
+                                support_id: action.support_id,
+                                takeoff_interval: action.takeoff_interval,
                             })?;
                             scratch.push_link(next_t.link_id)?;
                             // Attach action reference to takeoff point (replacing trailing point if same pos).
-                            let takeoff_pt = RawPathPoint { pos: action.takeoff, area: cur_region.area, action: Some(action_idx) };
+                            let takeoff_pt = RawPathPoint {
+                                pos: action.takeoff,
+                                area: cur_region.area,
+                                action: Some(action_idx),
+                                corridor_idx: self.corridor_cursor as u32,
+                            };
                             if let Some(last) = scratch.raw_points.last_mut()
                                 && last.pos == action.takeoff
                                 && last.action.is_none()
@@ -182,7 +237,12 @@ impl FunnelState {
                             if scratch.raw_points.len() == scratch.raw_points.capacity() {
                                 return Err(NavError::Limit);
                             }
-                            scratch.raw_points.push(RawPathPoint { pos: action.landing, area: to_area, action: None });
+                            scratch.raw_points.push(RawPathPoint {
+                                pos: action.landing,
+                                area: to_area,
+                                action: None,
+                                corridor_idx: (self.corridor_cursor + 1) as u32,
+                            });
                             self.corridor_cursor += 1;
                         }
                         TransitionKind::Portal => {
@@ -207,6 +267,7 @@ impl FunnelState {
                                         to_region: nt.to,
                                         from_area,
                                         to_area,
+                                        to_step: (end_idx + 1) as u32,
                                     })?;
                                 }
                                 end_idx += 1;
@@ -230,12 +291,17 @@ impl FunnelState {
                             self.run_end_region = run_end_step.region;
                             self.run_start_area = cur_region.area;
                             self.run_end_area = run_end_region.area;
+                            self.run_start_step = self.corridor_cursor as u32;
+                            self.run_end_step = end_idx as u32;
                             self.after_run_step = Some(end_idx);
 
                             // Prepare funnel state.
                             scratch.run_points.clear();
                             scratch.fallback_points.clear();
-                            push_dedup(&mut scratch.run_points, RawPathPoint { pos: entry_pt, area: cur_region.area, action: None })?;
+                            push_dedup(
+                                &mut scratch.run_points,
+                                RawPathPoint { pos: entry_pt, area: cur_region.area, action: None, corridor_idx: self.run_start_step },
+                            )?;
                             self.portal_apex = entry_pt;
                             self.portal_left = entry_pt;
                             self.portal_right = entry_pt;
@@ -261,7 +327,12 @@ impl FunnelState {
                         if !self.funnel_failed {
                             push_dedup(
                                 &mut scratch.run_points,
-                                RawPathPoint { pos: self.run_end_pt, area: self.run_end_area, action: None },
+                                RawPathPoint {
+                                    pos: self.run_end_pt,
+                                    area: self.run_end_area,
+                                    action: None,
+                                    corridor_idx: self.run_end_step,
+                                },
                             )?;
                         }
                         self.expand_idx = 0;
@@ -294,7 +365,11 @@ impl FunnelState {
                         } else {
                             let corner = restore_corner_height(mesh, &scratch.portals, self.left_index, self.portal_left);
                             let corner_area = corner_area_at(&scratch.portals, self.left_index, self.run_end_area);
-                            push_dedup(&mut scratch.run_points, RawPathPoint { pos: corner, area: corner_area, action: None })?;
+                            let corner_step = corner_step_at(&scratch.portals, self.left_index, self.run_end_step);
+                            push_dedup(
+                                &mut scratch.run_points,
+                                RawPathPoint { pos: corner, area: corner_area, action: None, corridor_idx: corner_step },
+                            )?;
                             self.portal_apex = self.portal_left;
                             self.apex_index = self.left_index;
                             self.portal_left = self.portal_apex;
@@ -316,7 +391,11 @@ impl FunnelState {
                         } else {
                             let corner = restore_corner_height(mesh, &scratch.portals, self.right_index, self.portal_right);
                             let corner_area = corner_area_at(&scratch.portals, self.right_index, self.run_end_area);
-                            push_dedup(&mut scratch.run_points, RawPathPoint { pos: corner, area: corner_area, action: None })?;
+                            let corner_step = corner_step_at(&scratch.portals, self.right_index, self.run_end_step);
+                            push_dedup(
+                                &mut scratch.run_points,
+                                RawPathPoint { pos: corner, area: corner_area, action: None, corridor_idx: corner_step },
+                            )?;
                             self.portal_apex = self.portal_right;
                             self.apex_index = self.right_index;
                             self.portal_left = self.portal_apex;
@@ -365,8 +444,10 @@ impl FunnelState {
                             &scratch.portals,
                             self.run_start_pt,
                             self.run_start_area,
+                            self.run_start_step,
                             self.run_end_pt,
                             self.run_end_area,
+                            self.run_end_step,
                             &mut scratch.fallback_points,
                         )?;
                         std::mem::swap(&mut scratch.run_points, &mut scratch.fallback_points);
@@ -413,8 +494,12 @@ fn corner_area_at(portals: &[FunnelPortal], index: usize, fallback_area: u8) -> 
     portals.get(index).map_or(fallback_area, |p| p.to_area)
 }
 
-fn emit_surface_walk(out: &mut Vec<RawPathPoint>, a: QPoint, b: QPoint, area: u8) -> Result<(), NavError> {
-    push_raw_dedup(out, RawPathPoint { pos: a, area, action: None })?;
+fn corner_step_at(portals: &[FunnelPortal], index: usize, fallback_step: u32) -> u32 {
+    portals.get(index).map_or(fallback_step, |p| p.to_step)
+}
+
+fn emit_surface_walk(out: &mut Vec<RawPathPoint>, a: QPoint, b: QPoint, area: u8, corridor_idx: u32) -> Result<(), NavError> {
+    push_raw_dedup(out, RawPathPoint { pos: a, area, action: None, corridor_idx })?;
     if b != a {
         // Merge collinear consecutive walking instructions on the same surface and area.
         if out.len() >= 2 {
@@ -427,11 +512,11 @@ fn emit_surface_walk(out: &mut Vec<RawPathPoint>, a: QPoint, b: QPoint, area: u8
                 && orient2d_plane(NavMode::Platform2D, prev.pos, last.pos, b) == 0
                 && same_dir_x(prev.pos, last.pos, b)
             {
-                out[len - 1] = RawPathPoint { pos: b, area, action: None };
+                out[len - 1] = RawPathPoint { pos: b, area, action: None, corridor_idx };
                 return Ok(());
             }
         }
-        push_raw_dedup(out, RawPathPoint { pos: b, area, action: None })?;
+        push_raw_dedup(out, RawPathPoint { pos: b, area, action: None, corridor_idx })?;
     }
     Ok(())
 }

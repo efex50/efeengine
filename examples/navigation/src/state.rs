@@ -7,8 +7,8 @@ use efeengine_core::math::{Vec2, Vec3};
 use efeengine_core::prelude::*;
 use efeengine_navigation::{
     AREA_COST_ONE_Q8, AssetLoadRequest, BakeBudget, BakeId, BakeSchedulerConfig, BuildStatus, FilterId, MapId, NavBuilds, NavConfig,
-    NavDebugLayers, NavDebugStats, NavFilter, NavMode, NavPoint, Navigation, NavigationPlugin, PathQuery, RequestId, RequestPriority,
-    RequestStatus,
+    NavDebugLayers, NavDebugStats, NavFilter, NavMode, NavPoint, Navigation, NavigationPlugin, ObstacleId, PathQuery, RequestId,
+    RequestPriority, RequestStatus,
 };
 use efeengine_platform::Bytes;
 use efeengine_platform::fs::{AssetStore, Key, MemoryAssets};
@@ -83,6 +83,12 @@ pub struct DemoState {
     pub paths_found_per_scene: [u64; DemoScene::ALL.len()],
     /// Current FPS estimate (updated by the window loop).
     pub fps: f32,
+    /// Active droppable box obstacle in `TopDown2DRoom` (`O` key).
+    pub demo_obstacle: Option<ObstacleId>,
+    /// Whether the door link (`link_id = 10`) in `TopDown2DRoom` is open (`E` key).
+    pub topdown_door_open: bool,
+    /// Re-submit the primary demo path once this map's overlay revision advances past the recorded value.
+    pub pending_overlay_replan: Option<(MapId, u64)>,
     /// Whether autoplay cycles presets, modes and request bursts automatically.
     pub autoplay: bool,
     autoplay_timer: f32,
@@ -228,6 +234,14 @@ impl DemoState {
 
     /// Poll active/burst requests and record completed path counts.
     pub fn sync_from_nav(&mut self, nav: &mut Navigation) {
+        if let Some((map, prev_rev)) = self.pending_overlay_replan
+            && nav.overlay_revision(map) != prev_rev
+        {
+            self.pending_overlay_replan = None;
+            if self.active_map() == map {
+                self.submit_primary(nav);
+            }
+        }
         if let Some(req) = self.active_request
             && let Ok(status) = nav.status(req)
         {
@@ -310,6 +324,8 @@ pub fn cycle_budget(cx: &mut Ctx<'_>) {
     state.filter = filter;
     state.active_request = None;
     state.burst_requests.clear();
+    state.demo_obstacle = None;
+    state.topdown_door_open = true;
     state.submit_primary(&mut nav);
     cx.resources.insert(nav);
 }
@@ -320,7 +336,7 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
     if !engine.has_plugin("efeengine-navigation") {
         let cfg = *nav.config();
         let build_cfg = BakeSchedulerConfig { use_workers: false, cooperative_budget: BakeBudget::work(256), ..Default::default() };
-        engine.add_plugin(NavigationPlugin::with_config(cfg).with_build_config(build_cfg)).expect("navigation plugin");
+        engine.add_plugin(NavigationPlugin::with_config(cfg).with_agents().with_build_config(build_cfg)).expect("navigation plugin");
     }
     let load_id = engine.resources_mut().get_mut::<NavBuilds>().map(request_topdown_asset);
     let scene = controls.scene;
@@ -351,14 +367,21 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
         debug_stats: NavDebugStats::default(),
         paths_found_per_scene: [0; DemoScene::ALL.len()],
         fps: 0.0,
+        demo_obstacle: None,
+        topdown_door_open: true,
+        pending_overlay_replan: None,
         autoplay: controls.autoplay,
         autoplay_timer: 0.0,
         autoplay_step: 0,
         next_owner: 10,
     };
     state.submit_primary(&mut nav);
+    let agent_map = maps[DemoScene::Platform2DAgent.index()];
+    let building_map = maps[DemoScene::Ground3DBuilding.index()];
     engine.insert_resource(nav);
     engine.insert_resource(state);
+    crate::agent_demo::EcsPlatformerDemo::install(engine, agent_map);
+    crate::building_agent::BuildingAgent::install(engine, building_map);
 
     engine
         .add_system(Stage::Update, |cx| {

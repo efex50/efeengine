@@ -36,7 +36,7 @@ crates/efemod/
     ├── inspection.rs   pure `inspect_mod` tests: format 1/2/3 mixed embedded/external native platforms, imports/events/provides/systems/components, warnings, `request_hash` sensitivity, limits, never-panic inputs
     ├── native.rs       format 3 mixed embedded/external round-trips, `systems`+`native`, strict keys, filename/case-collision/ABI/size checks, `verify_external_library`, descriptor/library/module mismatches, exact fallback descriptor checks, never-panic mutations
     ├── package.rs      read/write of packages, manifest rules, `meta` limits and round trips, `check_module`, assets, the module index, never-panic mutations
-    ├── systems.rs      format 1 golden bytes, `Side::runs_on` matrix, format 2 exact JSON and round trips, version gates and reserved fields, strict shape, limits, `validate_systems`, never-panic mutations
+    ├── systems.rs      format 1 golden bytes, `Side::runs_on` matrix, format 2 exact JSON and round trips, version gates and reserved fields, strict shape, limits, `validate_systems`, never-panic mutations, format-1-only reader gate rejection of format 2
     ├── version.rs      SemVer parse and order, requirement parse and match
     └── resolve.rs      resolver problems, cycles, priority between problems, load order
 ```

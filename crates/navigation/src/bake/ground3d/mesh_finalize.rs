@@ -219,6 +219,8 @@ pub(super) fn draft_link(
                 initial_velocity: vel,
                 duration_ticks: link.duration_ticks,
                 user_tag: link.user_tag,
+                takeoff_interval: None,
+                support_id: 0,
             },
         })),
         area: link.area,

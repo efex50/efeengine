@@ -13,10 +13,10 @@ Depends on `efeengine-core` (`default-features = false`), `efeengine-platform`, 
 (`src/scripting/` and `NavigationPlugin::with_scripts`), `draw2d` (bridge to `DebugDraw2D`, enables
 `efeengine-core/client`) and `draw3d` (bridge to `DebugLines3D`, adds `efeengine-render3d`). A server
 uses neither of the last two.
-The optional `physics2d` and `physics3d` features use headless physics crates and `libm`.
+The optional `physics2d` and `physics3d` features use headless physics crates.
 The optional `scene3d` feature uses the renderer crate for published CPU-side model data.
-Platformer baking (WP10) and ECS agent following / dynamic obstacles (WP12) belong to later
-packages. The WP6 review is in [Our baker](../../docs/reports/navigation-baker-evaluation.md#our-baker).
+`libm` is a non-optional dependency used for deterministic cross-target math in platformer baking.
+The review of the 3D baker (WP6) is in [Our baker](../../docs/reports/navigation-baker-evaluation.md#our-baker).
 
 ## Modules (acyclic DAG)
 
@@ -36,7 +36,8 @@ src/
 │   ├── mod.rs
 │   ├── region.rs       # `RegionKind`, `Region`, `ActionKind`, `LinkDirection`, `TransitionKind`, `PortalEdge`, `ActionRecord`, `Transition`, `TransitionSpec`, `LinkSpec`
 │   ├── spatial.rs      # Flat deterministic BVH (`SpatialIndex`, `BvhNode`, `LEAF_SIZE`, `from_raw`)
-│   ├── mesh.rs         # Immutable `NavMesh` and cloneable `NavSnapshot`
+│   ├── mesh.rs         # Immutable `NavMesh` and cloneable `NavSnapshot` (with optional `Arc<NavOverlay>`)
+│   ├── overlay.rs      # Immutable `NavOverlay` bitsets, Q8 cost multipliers and admissibility-safe cost helpers
 │   ├── validate.rs     # `validate_mesh` structural, convexity, winding, reciprocal portal and BVH (`validate_spatial`) checks
 │   └── builder.rs      # `NavGraphBuilder` (waypoints, polygons, surfaces, portals, `connect_shared_edges`, `add_link`, canonical build)
 ├── asset/
@@ -83,6 +84,21 @@ src/
 │       ├── subdivide.rs # Adaptive floor-divided quadtree subdivision with `clearance_proven` fast path and zone overlays
 │       ├── mesh_check.rs # Per-region/per-transition incremental validation and BVH-accelerated 2D link snapping
 │       └── mesh.rs     # Deterministic greedy rectangle merge, O(n log n) sweep portal construction, link snapping and incremental `NavMesh` assembly
+│   └── platformer/     # Resumable 2D platformer map builder (WP10)
+│       ├── mod.rs      # `PlatformerJob` implementing `BakeKernel` and re-exports
+│       ├── types.rs    # `PlatformProfile`, `PlatformLimits`, `PlatformBakeConfig`, `PlatformInput`, `PlatformInputError`
+│       ├── settings.rs # `PlatformSettingsQ`, limit validation and `NormalizedPlatform2D` snapshot types
+│       ├── canonical.rs# Domain-separated BLAKE3 canonical encoding and chunked hasher
+│       ├── validate.rs # Steppable validation, quantization, ear-clipping triangulation and canonical sorting
+│       ├── sweep.rs    # Steppable 2D BVH and swept vertical-capsule collision (`one_way_blocks`)
+│       ├── sweep_math.rs # Low-level Minkowski capsule sweep and line-vs-convex overlap helpers
+│       ├── arc.rs      # Gravity-before-move fixed-step simulation matching `physics2d/src/scripting/character.rs`
+│       ├── intervals.rs# `WalkInterval`, `GeneratedLink`, `IntervalIndex`, resumable `IntervalBuildJob`
+│       ├── interval_ops.rs # Surface clipping, zone splitting, collinear merging and step adjacency
+│       ├── jumps.rs    # Resumable jump generation, continuous filter, per-tick replay, takeoff margin and interval widening
+│       ├── drops.rs    # Walk-off drops (both directions, rolling over the corner) and directed one-way `DropThrough`
+│       ├── ladders.rs  # Ladder clearance/cost validation and author link snapping / physics replay
+│       └── assemble.rs # Steppable `NavMesh` assembly, `shortcut_links`, `SpatialBuildJob` and validation
 ├── adapters/          # Optional synchronized collider and static model extraction (WP9)
 │   ├── error.rs       # Adapter errors and skip reasons
 │   ├── filter.rs      # Source selection, area, group and required-source policy
@@ -91,6 +107,7 @@ src/
 │   ├── physics.rs     # Shared Rapier capture and filter rules
 │   ├── physics2d.rs   # Grid-enclosed obstacles and candidate platform edges
 │   ├── physics2d/outline.rs # Conservative grid hull
+│   ├── physics2d/platformer.rs # Exact platformer capture (`PlatformGeometry`, `capture_platformer`)
 │   ├── triangles.rs   # Canonical winding-preserving triangle records
 │   ├── physics3d.rs   # Collider triangulation, including compound and heightfield traversal
 │   ├── physics3d/round.rs # Steppable circumscribed round geometry
@@ -110,8 +127,18 @@ src/
 │   ├── stats.rs        # `RequestKind`, `RequestStatus`, `PathValidity`, `NavStats`
 │   ├── changes.rs      # `MapSourceKey`, `PublishDiscardReason`, `PublishOutcome`, `PublishTarget`, `PublishOp`, `PublishBatch`
 │   ├── maps.rs         # Generational `MapTable` (staged replace/publish batch/remove/scene unload, source revision checks) and `FilterTable`
+│   ├── overlay_geom.rs # `ObstacleShape`, `ObstacleEffect`, `Obstacle`, validation, exact/conservative integer tests and flat `LinkIndex` BVH
+│   ├── link_index.rs   # BVH over links and waypoint edges; the flight of a jump as a chain of segments
+│   ├── overlay.rs      # Generational `ObstacleId` table, per-map refcounts, cost entries, persistent `link_id` switches and CoW `NavOverlay` rebuilds
 │   ├── requests.rs     # Lazy `ScratchPool`, `PathPool`, generational `RequestTable`, bounded owner tracking
 │   └── scheduler.rs    # `Navigation` resource, priority + urgent-reservation + owner-fair + aging fixed-tick scheduler
+├── agents/
+│   ├── mod.rs          # Re-exports, system names and complete follower state transition table
+│   ├── components.rs   # `NavAgent`, `NavPosition`, `NavGoal`, `NavFollower`, `NavSteering`, `NextAction`, `FollowerState`
+│   ├── events.rs       # `NavActionResult`, `NavActionStarted`, `NavActionFinished`, `NavArrived`, `NavPathFailed`, `NavAgentError`
+│   ├── slot.rs         # Per-entity `AgentSlot` and `ActiveAction` runtime state
+│   ├── geometry.rs     # Pure cursor-advance, overshoot dot-product, takeoff-interval and steering math
+│   └── follow.rs       # `NavAgents` resource (`finish_action`, `fail_action`, `report_stuck`) and `nav_agent_requests` / `nav_follow` systems
 ├── debug/
 │   ├── mod.rs          # `Navigation::debug_draw`, `debug_draw_request`
 │   ├── types.rs        # `NavDebugLayers`, `NavDebugOptions`, `NavDebugStats`, `NavDebugSink`, colours
@@ -124,8 +151,11 @@ src/
 │   ├── wire.rs         # Fixed-layout `NavPoint2`, `NavPoint3`, `NavAction2`, `NavAction3` LE encoding
 │   ├── maps.rs         # Mod-owned waypoint/polygon/surface/link authoring host functions
 │   ├── queries.rs      # Lookup, `nearest2/3`, `path2/3`, `status`, `reason`, `count`, `action_count`, `cost`, `point2/3`, `action2/3`, `valid`, `cancel`, `release`
+│   ├── obstacles.rs    # `add_disc2`/`box2`/`cylinder3`/`box3`, `move_*`, `remove_obstacle` and `set_link_enabled` host functions
+│   ├── agents.rs       # `agent_state`, `agent_steering2`/`3` (`NavSteering2`/`3`), `finish_action` and `fail_action` host functions
+│   ├── events.rs       # Host-only `nav.action_started`, `nav.action_finished`, `nav.arrived`, `nav.path_failed` events
 │   └── pump.rs         # Deterministic `(module_id, generation, local_seq)` pump, unload/reload cleanup, immutable read snapshot publishing
-└── plugin.rs           # `NavigationPlugin` registering `Navigation`, `NavBuilds`, scene capture, publish/search/build systems and optional script systems
+└── plugin.rs           # `NavigationPlugin` (`with_agents`, `with_scripts`) registering `Navigation`, `NavBuilds`, optional `NavAgents`, scene/publish/agent/search/build/script systems
 ```
 
 Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph` →
@@ -170,6 +200,10 @@ tests/
 │                         (`print_scene_hashes`, ignored, prints output hashes to compare a refactoring)
 ├── ground3d_seams.rs   # Diagonal and signed-coordinate seams
 ├── jobs.rs               # WP8: `BakeJob` step budgets (measured), cancel at every step, mock 3D kernel, worker vs cooperative parity, draining worker slot retention, stale revision discarding, queue limit, hash tests
+├── agents.rs             # WP12: follower states, action serials, timeouts, 5000-tick random run, 1000 agents, zero-alloc following
+├── agents_recovery.rs    # WP12: goals that never rest, full queue, agent under an obstacle, search during an action, dead ends, jump blocking
+├── agents_platformer.rs  # WP12: a real character follows its agent through 20 seeded levels
+├── obstacles.rs          # WP12: shapes, counters, costs, snapshots of running searches, link switches
 ├── publication.rs        # WP8: atomic batch publication between ticks, replace while searching, stale source revision discard, scene unload cancels queued publish, end-to-end plugin flow
 └── topdown.rs            # WP7: T01-T10 fixtures, degenerate inputs, nesting/overflow/limits, empty-after-erosion diagnostic, order/winding/rotation invariance, random & diagonal polygon oracle property tests
 ```

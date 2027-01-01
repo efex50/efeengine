@@ -52,6 +52,7 @@ pub(crate) struct FunnelPortal {
     pub to_region: u32,
     pub from_area: u8,
     pub to_area: u8,
+    pub to_step: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +60,7 @@ pub(crate) struct RawPathPoint {
     pub pos: QPoint,
     pub area: u8,
     pub action: Option<u32>,
+    pub corridor_idx: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +72,8 @@ pub(crate) struct PendingAction {
     pub initial_velocity: Option<NavPoint>,
     pub duration_ticks: u32,
     pub user_tag: u32,
+    pub support_id: u64,
+    pub takeoff_interval: Option<(QPoint, QPoint)>,
 }
 
 impl PendingAction {
@@ -82,6 +86,8 @@ impl PendingAction {
             initial_velocity: self.initial_velocity,
             duration_ticks: self.duration_ticks,
             user_tag: self.user_tag,
+            support_id: self.support_id,
+            takeoff_interval: self.takeoff_interval.map(|(a, b)| (q.dequantize_point(mode, a), q.dequantize_point(mode, b))),
         }
     }
 }

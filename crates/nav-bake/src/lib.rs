@@ -4,6 +4,13 @@
 //! [`BakeJob`] state machine as the runtime, encodes canonical `.efnav` v1.0 files, inspects
 //! metadata, validates untrusted binaries and checks canonical source hashes.
 
+mod platformer;
+
+pub use platformer::{
+    PlatformBoundsSource, PlatformLadderSource, PlatformLimitsSource, PlatformLinkSource, PlatformSolidSource, PlatformSourceConfig,
+    PlatformSurfaceSource, PlatformZoneEffectSource, PlatformZoneSource,
+};
+
 use std::fmt;
 
 use efeengine_core::math::{Vec2, Vec3};
@@ -100,6 +107,9 @@ pub struct NavSource {
     /// Optional explicit 3D off-mesh links for `Ground3D`.
     #[serde(default)]
     pub links3d: Vec<Link3DSource>,
+    /// Platformer 2D generation settings and geometry (required when `mode == Platform2D`).
+    #[serde(default)]
+    pub platformer: Option<PlatformSourceConfig>,
     /// Disjoint walkable polygons.
     #[serde(default)]
     pub walkable: Vec<PolygonSource>,
@@ -562,7 +572,10 @@ pub fn hash_source(source: &NavSource, limits: BakeLimits) -> Result<[u8; 32], N
             let normalized = NormalizedGround3D::new(&input, config.quantizer, limits)?;
             Ok(normalized.input_hash())
         }
-        SourceMode::Platform2D => Err(NavBakeError::Unsupported("mode Platform2D does not have a baker in this version".to_owned())),
+        SourceMode::Platform2D => {
+            let (input, config) = source.into_platformer()?;
+            platformer::hash_platformer_source(input, config, limits)
+        }
     }
 }
 
@@ -578,7 +591,8 @@ pub fn bake_source(source: &NavSource, bake_limits: BakeLimits, asset_limits: &A
             (BakeInput::Ground3D(input), config)
         }
         SourceMode::Platform2D => {
-            return Err(NavBakeError::Unsupported("mode Platform2D does not have a baker in this version".to_owned()));
+            let (input, config) = source.into_platformer()?;
+            (BakeInput::Platform2D(input), config)
         }
     };
     let mut job = BakeJob::new(bake_input, config, bake_limits)?;

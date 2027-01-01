@@ -44,14 +44,14 @@ crates/efevm/
 │   │   ├── index.rs         # ApiIndex (plain data), ApiError, hash, validate, merge, lookups
 │   │   ├── interface.rs     # Interface::host_fns / event_descs / index (section 13 as API data), Provide/ProvidedEvent helpers
 │   │   └── json.rs          # .efapi writer (fixed layout) and a dependency-free, never-panicking JSON reader
-│   ├── instance.rs          # Instance<H>: linking, globals, fibers (FiberId, FiberStatus), resume, step, step_units, set_backend
+│   ├── instance.rs          # Instance<H>: linking, globals, fibers (FiberId, FiberStatus), resume, step, step_units, set_backend (unit tests in instance/tests.rs)
 │   ├── interp.rs            # the interpreter loop run::<H, STEP>() (private): calls, traps, per-block budget, step_units metering
 │   ├── backend.rs           # the backend seam: Backend, RunCx, FiberStack, Frame, FuncInfo, run_interpreter, host-call helper
 │   └── binary/
 │       ├── mod.rs           # DecodeError, MAGIC/VERSION/HEADER_LEN, checksum(), seal(), encode() / decode() entry points
 │       ├── leb.rs           # uleb/sleb readers and writers (strict over-long rules)
 │       ├── encode.rs        # ModuleData -> .efvm bytes (writes non-empty sections only; 12/13 when `api`/`interface` is Some; 14 when `events` is non-empty)
-│       └── decode.rs        # .efvm bytes -> unverified ModuleData (hardened readers)
+│       └── decode.rs        # .efvm bytes -> unverified ModuleData (hardened readers; unit tests in decode/tests.rs)
 ├── examples/
 │   └── bench.rs             # counting loop; reports ns per instruction (SPEC section 10 target: under 10 ns)
 ├── benches/
@@ -123,5 +123,5 @@ crates/efevm/
 - Diagnostics and host context: `Instance::trap_location` / `Instance::backtrace` give the trapping `(func, inst)` and the call stack of a trapped fiber (join them with the names and lines sections); `Caller::fiber()` tells a host function which fiber is calling.
 - Debugger hooks: for a `Ready`/`Suspended` fiber, `fiber_location` (next instruction), `fiber_registers` (current frame) and `fiber_backtrace`; `Instance::step` executes exactly one instruction (tested in `tests/api.rs` and `tests/blocks.rs`), and `Instance::step_units` executes the same instruction while returning its metered cost (`tests/step_units.rs`).
 - Section 12 `api` (`ModuleData::api: Option<ApiRef { hash, namespaces }>`, `ModuleBuilder::api_ref`) records the index a module was assembled against; the verifier rejects invalid or duplicate namespace names there.
-- `src/instance.rs` has an `#[ignore]`d `bench_counting_loop` unit test. `examples/bench.rs` is the benchmark that is run in practice (it reports budget units per instruction, which equal instructions on that loop).
+- `src/instance/tests.rs` has an `#[ignore]`d `bench_counting_loop` unit test. `examples/bench.rs` is the benchmark that is run in practice (it reports budget units per instruction, which equal instructions on that loop).
 - `Instance::new` maps a data-segment write failure to `LinkError::MemoryTooLarge`. The verifier's `DataOutOfRange` check should make that path unreachable.

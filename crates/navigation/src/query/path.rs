@@ -58,6 +58,10 @@ pub struct PathAction {
     pub duration_ticks: u32,
     /// Opaque game-defined tag copied from the link record.
     pub user_tag: u32,
+    /// Stable platform support ID (`0` if unused; set on platformer jumps, drops, drop-throughs and ladders).
+    pub support_id: u64,
+    /// Optional valid takeoff interval `(min, max)` in world coordinates when valid over a range.
+    pub takeoff_interval: Option<(NavPoint, NavPoint)>,
 }
 
 /// Resulting navigation path with reusable private buffers to avoid per-query heap allocation.
@@ -82,6 +86,8 @@ pub struct NavPath {
     pub(crate) actions: Vec<PathAction>,
     pub(crate) traversed_tiles: Vec<u32>,
     pub(crate) traversed_links: Vec<u64>,
+    pub(crate) corridor_tids: Vec<u32>,
+    pub(crate) point_corridor_idx: Vec<u32>,
 }
 
 impl Clone for NavPath {
@@ -104,6 +110,8 @@ impl Clone for NavPath {
             actions: clone_cap(&self.actions, self.actions.capacity()),
             traversed_tiles: clone_cap(&self.traversed_tiles, self.traversed_tiles.capacity()),
             traversed_links: clone_cap(&self.traversed_links, self.traversed_links.capacity()),
+            corridor_tids: clone_cap(&self.corridor_tids, self.corridor_tids.capacity()),
+            point_corridor_idx: clone_cap(&self.point_corridor_idx, self.point_corridor_idx.capacity()),
         }
     }
 }
@@ -130,6 +138,8 @@ impl NavPath {
             actions: Vec::new(),
             traversed_tiles: Vec::new(),
             traversed_links: Vec::new(),
+            corridor_tids: Vec::new(),
+            point_corridor_idx: Vec::new(),
         }
     }
 
@@ -141,6 +151,8 @@ impl NavPath {
         p.actions.reserve_exact(actions);
         p.traversed_tiles.reserve_exact(corridor);
         p.traversed_links.reserve_exact(actions);
+        p.corridor_tids.reserve_exact(corridor);
+        p.point_corridor_idx.reserve_exact(points);
         p
     }
 
@@ -176,8 +188,57 @@ impl NavPath {
         self.actions.clear();
         self.traversed_tiles.clear();
         self.traversed_links.clear();
+        self.corridor_tids.clear();
+        self.point_corridor_idx.clear();
         self.graph_cost = 0;
         self.length = 0.0;
+    }
+
+    /// Copy contents of `other` into `self` reusing existing buffer capacities.
+    pub fn copy_from(&mut self, other: &Self) {
+        self.map = other.map;
+        self.revision = other.revision;
+        self.outcome = other.outcome;
+        self.requested_goal = other.requested_goal;
+        self.reached_goal = other.reached_goal;
+        self.graph_cost = other.graph_cost;
+        self.length = other.length;
+        self.points.clear();
+        self.points.extend_from_slice(&other.points);
+        self.corridor.clear();
+        self.corridor.extend_from_slice(&other.corridor);
+        self.actions.clear();
+        self.actions.extend_from_slice(&other.actions);
+        self.traversed_tiles.clear();
+        self.traversed_tiles.extend_from_slice(&other.traversed_tiles);
+        self.traversed_links.clear();
+        self.traversed_links.extend_from_slice(&other.traversed_links);
+        self.corridor_tids.clear();
+        self.corridor_tids.extend_from_slice(&other.corridor_tids);
+        self.point_corridor_idx.clear();
+        self.point_corridor_idx.extend_from_slice(&other.point_corridor_idx);
+    }
+
+    /// Borrow corridor step indices aligned with `points()` (empty when not populated).
+    #[allow(dead_code)]
+    pub(crate) fn point_corridor_idx(&self) -> &[u32] {
+        &self.point_corridor_idx
+    }
+
+    pub(crate) fn push_corridor_tid_checked(&mut self, tid: u32, allow_grow: bool) -> Result<(), NavError> {
+        if !allow_grow && self.corridor_tids.len() == self.corridor_tids.capacity() {
+            return Err(NavError::Limit);
+        }
+        self.corridor_tids.push(tid);
+        Ok(())
+    }
+
+    pub(crate) fn push_point_corridor_idx_checked(&mut self, idx: u32, allow_grow: bool) -> Result<(), NavError> {
+        if !allow_grow && self.point_corridor_idx.len() == self.point_corridor_idx.capacity() {
+            return Err(NavError::Limit);
+        }
+        self.point_corridor_idx.push(idx);
+        Ok(())
     }
 
     pub(crate) fn push_point_checked(&mut self, pt: PathPoint, allow_grow: bool) -> Result<(), NavError> {

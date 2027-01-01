@@ -48,7 +48,7 @@ crates/core
 │       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), `clear_delta`, elapsed, frame counter, fixed-step accumulator & alpha
 │       ├── resources.rs  `Resources` type map with per-resource change ticks (`Res`, `ResMut` stamps on `DerefMut`)
 │       ├── events.rs     double-buffered `Events<T>` (`send`, `extend_readable`, `update`) and type-erased `EventRegistry`
-│       ├── parallel.rs   `Executor` (pool-backed parallel batch runner), `Access`, `ParCtx` (checked queries, change ticks, `par_for_each`, `res_changed`, `game_input`), `ParCommands`
+│       ├── parallel.rs   `Executor` (pool-backed parallel batch runner), `Access`, `ParCtx` (checked queries, change ticks, `par_for_each`, `res_changed`, `game_input`), `ParCommands` (unit tests in `parallel/tests.rs` and `parallel/payload_tests.rs`)
 │       ├── schedule.rs   `Stage` (7 stages), `Schedule` (lazy sort by `(order, idx)` + parallel batching), `SystemEntry` (`.order()`, `.name()`, `.enabled()`, `.run_if()`), `RunCtx`, `Ctx`, `ScheduleCommands`, `ScheduleError`
 │       ├── order.rs      stage order constants (`INPUT` -1000, `EARLY`, `SCRIPTS`, `USER` 0, `PHYSICS` 500, `TRANSFORM` 900, `LATE`)
 │       ├── plugin.rs     `Plugin` trait (`name`, `dependencies`, `build`), `PluginError`
@@ -106,7 +106,7 @@ crates/core
 │       │   ├── mod.rs              `Scripting`, `Send`/`Sync` compile-time assertions, cached topology/event-size tables and reusable `Arc<FrameView>` / lane hosts, public re-exports
 │       │   ├── types.rs            leaf shared types (`ModuleId`, `LogLevel`, `LogLine`, `Script`, `SpawnedBy`, `ScriptEvent`, `ScriptEventError`, `ScriptError`, `ModuleInfo`, `ScriptReloadPolicy`, `ScriptStats`, `CodeStats`, `Grant`, `PackageInfo`, `ModError`, `REPL_MODULE`, defaults, `monotonic_now`, `is_buke_ns`, `is_canonical_wire_vec`, `same_layout`) with no sibling imports
 │       │   ├── native.rs           JIT / AOT backend attachment, `register_aot`, `runs_on_aot`
-│       │   ├── host.rs             `ScriptHost`, `ModuleSlot`, `CallTarget`, `CallResults`, `module_may_spawn`, dense lane slots via `module_owner`, take/run/restore re-entrancy guard
+│       │   ├── host.rs             `ScriptHost`, dense lane slots via `module_owner`, world/event/log host APIs (submodules in `host/`: `slot.rs` for `CallResults`/`Watch`/`ModuleSlot`/`RunError`/`FrameView`/`format_trap`, `run.rs` for `CopyIn`/`ProvideCall`/take-run-restore re-entrancy guard/`drive`)
 │       │   ├── api_engine.rs       `engine.{world, script, random, input, time, events, log, mods, native}` host functions
 │       │   ├── external_provider.rs safe D3 seam (`ExternalProvider`, `ExternalProviderFactory`, `ApprovedLibrarySource`, `ApprovedProviderRequest`, `ProviderError`, `ProviderStats`, `compare_descriptors`, `check_dependent_provide_compat`, `prepare_provider`)
 │       │   ├── external_provider/call.rs ABI v1 call marshalling, full input/output validation, accounting/stats, `engine.native.{load, unload, loaded, call}` glue
@@ -175,6 +175,7 @@ crates/core
     ├── mod_components.rs           `[[meta.component]]` registration, script/Rust access, unload cleanup, swap migration, grant limits
     ├── order.rs                    system `order` numbers and `Plugin` dependencies/ownership
     ├── packages.rs                 `.efmod` policies, grants, id clashes, dependency resolution, assets, memory limits, `watch_package`
+    ├── mod_sides/                  A6 acceptance suite (`common.rs`, `main.rs`, `additional.rs`, `security.rs`, `fixtures/`): 4-counter matrix across Büke, EFA, checked-in C and Rust/Wasm (`wasm-mods`), raw EFVM, entity scripts, cold/warm caches, in-place reload, unload+load, serial/parallel multi-lane, leak/budget/invalid-metadata checks, and security edge cases
     ├── system_sides_reload/        A5 integration tests (`common.rs`, `main.rs`, `tasks.rs`): behavioral-fingerprint rebuilds/skips, metadata-only reloads, `Script` rebinding, rollback, sleeping tasks, raw-path refusals
     ├── preset_policy.rs            `PresetPolicy`, `Preset`, `ModOverride` (all presets vs full request, `.with`/`.without`, prefix descendants, overrides, limits, reload, unknown names)
     ├── parallel.rs                 determinism (`Threads::Single` vs `Threads::Fixed(4)`) across par/exclusive/script systems
@@ -258,6 +259,13 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 - Built-in renderers & overlays: `SpriteRenderer` (`Renderer2D`, `render_with` + `SpriteLayerHook`, layer-merged instanced sprites and `Frame2D::quads` via lazy `quad.wgsl` pipelines + `WgpuDraw2D` for `Frame2D::draw`), `Quads2D` + `quads_extract` (collects world-space quads in `RenderExtract` between `order::USER + 1` and `order::LATE - 1`, sorts stably by `(layer, rank, entity)`, shares one `Arc<QuadList>` across all windows, and reuses previous allocations when unshared), `SdlSpriteRenderer` (runs the same `layer_steps` merge through `Draw2D::triangles`), `ClearRenderer`, `Overlays2D` (`Draw2DOverlay` working on both wgpu and SDL modes with `OVERLAY_TEXTURE_BASE` texture uploads), `RenderOverlay` (raw wgpu overlay), `DebugDraw2D` resource, `Textures` + `Image::from_png` (`png.rs`), and native `OffscreenGpu` + `encode_png`/`write_png` (`offscreen.rs`; every `OffscreenGpu` shares one never-destroyed device, because the Vulkan loader can segfault when devices are created or destroyed beside one in use).
 
 ### Types, scripting, mods, and cache (`types.rs`, `scripting/`)
+
+The host-only consent API is in `scripting/packages/{consent_display,consent_request,consent_store}.rs`.
+It builds clean, serializable requests from pure inspection, validates current bytes before
+answering, and supplies the normal loader with a fail-closed approval policy. It also handles
+store persistence and runtime revocation. `scripting/provider_stats.rs` collects opt-in provider
+diagnostics, with dispatch hooks in `provides.rs` and `external_provider/call.rs`.
+
 - `TypeRegistry`: stores `ScriptType` components (`Storage::Static`, id = `fnv1a32(name)`) and runtime mod components (`Storage::Dynamic`). Provides checked byte read/write/insert/remove and `DynView`/`DynViewMut` (`DynComponent`/`DynComponentMut`) accessors. `Engine::register::<T: ComponentInfo>()` is the unified registration call (`#[script_component]` or `#[derive(Component)]`); registration closes when `game_loop` starts (`Engine::api_open`, `reopen_api`).
 - `Scripting`: one `efevm::HostRegistry<ScriptHost>` and one `efevm::Instance<ScriptHost>` per loaded module.
   - `api_engine.rs` registers `engine.world` (`changed` is inclusive and wrap-aware so storing `tick()` reports that frame's own writes and later writes), `engine.script`, `engine.random`, `engine.input`, `engine.time`, `engine.events` (v2 typed events), `engine.log`, `engine.mods` (v2 package asset/meta access), and `engine.native` (v1 opt-in glue for a mod's own already-approved native part: `load`, `unload`, `loaded`, `call`); `api_engine_math.rs` registers `engine.math` (32 scalar `f32` functions with panic-free NaN and reversed-bound handling).

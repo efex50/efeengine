@@ -612,3 +612,6 @@ fn rollback_and_retained_package_reinstall_enforce_consent_and_restore_previous_
     assert_eq!(e2.scripting().package(base_id).unwrap().manifest.version, Version::new(1, 0, 0));
     assert_eq!(e2.scripting().package(app_id).unwrap().manifest.version, Version::new(1, 0, 0));
 }
+
+#[path = "consent_request_tests.rs"]
+mod requests;

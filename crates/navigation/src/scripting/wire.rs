@@ -19,7 +19,7 @@ pub const NAV_ACTION2_STRUCT: &str = "NavAction2";
 pub const NAV_ACTION3_STRUCT: &str = "NavAction3";
 
 pub(crate) const POINT_SIZE: usize = 32;
-pub(crate) const ACTION2_SIZE: usize = 56;
+pub(crate) const ACTION2_SIZE: usize = 80;
 pub(crate) const ACTION3_SIZE: usize = 64;
 
 /// Registers the four fixed-layout navigation result structs (all align 8, zero implicit padding).
@@ -56,7 +56,14 @@ pub(crate) fn register_structs(engine: &mut Engine) -> Result<(), String> {
         .field(FieldDesc::new("status", 36, Prim::I32, 1).with_doc("0 ok, else negative ERR_* code."))
         .field(FieldDesc::new("link_id", 40, Prim::I64, 1).with_doc("Persistent authored link ID."))
         .field(FieldDesc::new("has_velocity", 48, Prim::I32, 1).with_doc("1 when velocity is set, else 0."))
-        .field(FieldDesc::new("_pad", 52, Prim::I32, 1));
+        .field(FieldDesc::new("has_takeoff_interval", 52, Prim::I32, 1).with_doc("1 when takeoff_min/takeoff_max are set, else 0."))
+        .field(FieldDesc::new("support_id", 56, Prim::I64, 1).with_doc("Platform support ID (e.g. collider for DropThrough), else 0."))
+        .field(
+            FieldDesc::new("takeoff_min", 64, Prim::F32, 2).with_doc("Left end of valid takeoff interval when has_takeoff_interval == 1."),
+        )
+        .field(
+            FieldDesc::new("takeoff_max", 72, Prim::F32, 2).with_doc("Right end of valid takeoff interval when has_takeoff_interval == 1."),
+        );
     a2.owner = OWNER.to_string();
     engine.register_struct(a2).map_err(|e| e.to_string())?;
 
@@ -196,6 +203,16 @@ pub(crate) fn encode_action2_ok(a: &PathAction) -> [u8; ACTION2_SIZE] {
     buf[36..40].copy_from_slice(&ERR_OK.to_le_bytes());
     buf[40..48].copy_from_slice(&(a.link_id as i64).to_le_bytes());
     buf[48..52].copy_from_slice(&has_vel.to_le_bytes());
+    let (has_interval, t_min, t_max) = match a.takeoff_interval {
+        Some((NavPoint::Two(mn), NavPoint::Two(mx))) => (1i32, mn.to_array(), mx.to_array()),
+        _ => (0i32, [0.0; 2], [0.0; 2]),
+    };
+    buf[52..56].copy_from_slice(&has_interval.to_le_bytes());
+    buf[56..64].copy_from_slice(&(a.support_id as i64).to_le_bytes());
+    buf[64..68].copy_from_slice(&t_min[0].to_le_bytes());
+    buf[68..72].copy_from_slice(&t_min[1].to_le_bytes());
+    buf[72..76].copy_from_slice(&t_max[0].to_le_bytes());
+    buf[76..80].copy_from_slice(&t_max[1].to_le_bytes());
     buf
 }
 

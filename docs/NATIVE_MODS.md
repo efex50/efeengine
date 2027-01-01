@@ -98,7 +98,7 @@ Schema version `abi = 1`, with deterministic two-space indented JSON, strict val
 ### Rust SDK
 
 ```rust
-use efe_native::{export, module, Entity, NativeStruct};
+use efe_native::{export, module, NativeStruct};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, NativeStruct)]
@@ -108,6 +108,7 @@ struct Vec3 { x: f32, y: f32, z: f32 }
 fn dot(a: &Vec3, b: &Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
 
 module!("fastmath", "1.0.0", exports = [dot]);
+# fn main() {}
 ```
 
 Stateful mods use `#[export(state, ...)]`, `#[export(state_mut, ...)]`, and `module!("id", "1.0.0", state = State, init = init_fn, exports = [...])`. `#[derive(NativeStruct)]` requires `#[repr(C)]`, rejects `packed`, supports `#[efe_native(pad)]` and `#[efe_native(name = "...")]`, and emits compile-time size/align/offset assertions.
@@ -180,9 +181,196 @@ What currently stands in the way of running it directly in the browser (Owner de
 - [x] **D4 (N2):** in-process loader (`efe-native-host`): `NativeHostPlugin`, `NativeHost`, `NativeHostConfig`, `StagingMode::{Auto, PrivateDir}`, `MappedImageStats`, target and binary header pre-checks, symlink-safe single-read external loading, sealed `memfd` / owner-only private staging, runtime descriptor validation before `create`, isolated `unsafe` ABI v1 wrappers, logical unload with process-global pinned images and configurable reload limits, Rust/C/constructor-marker/JIT-parity tests, and `examples/native_mod`.
 - [x] **D5 (N3):** portable EFVM fallback (`efemod::check_fallback_matches_descriptor`, `efemod::native_layout_matches`, `efe_wasm::has_provide_section`, `efa::mod_folder::{augment_api_for_native, wasm_fallback_options}`, `NativeMode::WasmOnly`, `packages/native_select.rs`, `NativeBackend`/`NativeSelection`/`NativeSelectionReason`, `Scripting::{set_native_host_mode, native_host_mode, native_selection}`, `ExternalProviderFactory::host_target`, readable unavailable-provider stub traps, mode-aware reload, `crates/efe-native-host/tests/fallback.rs`, and `examples/native_mod` native + `--no-native` + browser page/`tests/web/run.mjs`). Browser-direct `.wasm` host remains optional/planned.
 - [ ] **D6–D7 (N4, optional):** helper process and OS confinement.
-- [ ] **D8 (N5):** consent UI example and Scripts debug-menu native stats panel.
+- [x] **D8 (N5):** host consent API, mod review screen and Scripts provider diagnostics.
 
 ## Open notes
 
 - **Threads:** a native library must not call into the engine from background threads; ABI v1 has no callbacks.
 - **Signing:** BLAKE3 hashes prove unchanged content, not publisher identity; signing is a later decision.
+
+## The consent screen
+
+Add `UiPlugin` and `ModConsentPlugin`, then open a `ConsentRequest` on the
+`ModConsent` resource. The loader and inspector have no UI. The screen shows
+Deny first, and native execution needs a separate confirmation. Escape and
+Close return an empty choice and leave the store unchanged. Left/Right or the
+D-pad select a button, Enter or the south button activate it, and the east
+button closes the dialog. Up/Down or the D-pad scroll the review details. Pointer and touch users can press buttons and scroll
+the review. In browsers the screen explains why native execution is unavailable.
+
+The game can override every built-in label through `ConsentLabels` and each
+permission description through its stable id. Treat review fields as plain text
+in custom launchers too. The API strips controls, directional formatting and
+zero-width characters, caps display fields and preserves the mod id beside its
+display name. Values such as `<b>` are plain text.
+
+The Scripts debug tab shows provider mode, selection reason, availability and
+measured calls, refusals, bytes and times. Games using their own diagnostics can
+call `Scripting::set_provider_stats_enabled(true)` and `provider_stats()`.
+Metrics default to off. Reported errors use fixed categories so arbitrary error
+strings from a provider cannot disclose credentials.
+
+## Your own launcher
+
+These APIs are Rust host APIs, available without UI, a window or a native loader.
+The game supplies the host profile, the limits it is prepared to grant, resolved
+dependency identities, and a provenance label it can explain to the player.
+Keep the original request on the trusted host when showing it through a custom
+frontend. Use fresh package and dependency data to answer. For a separate native
+library, also supply its current bytes read from beside the package.
+
+This in-process example opens the built-in screen and handles its reply. The
+caller invokes `review` after installing its UI, and polls `apply` in the game
+loop. The example uses an empty dependency list for packages with no dependencies.
+
+```rust,no_run
+use efeengine_core::efemod::{ReadLimits, inspect_mod};
+use efeengine_core::mods::{Grant, LoadInput};
+use efeengine_core::mods::consent_request::ConsentContext;
+use efeengine_core::mods::consent_store::ConsentStore;
+use efeengine_core::prelude::*;
+use efeengine_ui::{UiPlugin, mod_consent::{ConsentReply, ModConsent, ModConsentPlugin}};
+
+fn profile() -> ConsentContext<'static> {
+    ConsentContext {
+        game_id: "MyGame", source: "Local installation", native_target: None,
+        native_host_mode: None, browser: cfg!(target_family = "wasm"),
+        grant: Grant::default(), dependencies: &[], user_provided: true,
+    }
+}
+
+fn review(engine: &mut Engine, store: &ConsentStore, bytes: &[u8]) -> Result<(), String> {
+    engine.add_plugin(UiPlugin::new()).map_err(|e| e.to_string())?;
+    engine.add_plugin(ModConsentPlugin).map_err(|e| e.to_string())?;
+    let inspection = inspect_mod(bytes, &ReadLimits::HARD).map_err(|e| e.to_string())?;
+    let request = store.request(&inspection, profile()).map_err(|e| e.to_string())?;
+    engine.resources_mut().get_mut::<ModConsent>().unwrap()
+        .open(request).map_err(|_| "another review is still open".into())
+}
+
+fn apply(engine: &mut Engine, store: &mut ConsentStore, reply: ConsentReply) -> Result<(), String> {
+    if let Some(choice) = reply.choice {
+        let current = std::fs::read("example.efmod").map_err(|e| e.to_string())?;
+        let answer = reply.request.answer(choice, &current, &profile(), None).map_err(|e| e.to_string())?;
+        let run = answer.approval().is_some();
+        store.save(answer).map_err(|e| e.to_string())?;
+        engine.set_mod_policy(store.approval_policy());
+        if run {
+            engine.load_input(LoadInput::Package { label: "local package", bytes: &current }).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let bytes = std::fs::read("example.efmod").map_err(|e| e.to_string())?;
+    let mut engine = Engine::with_config(EngineConfig::new("MyGame")).map_err(|e| e.to_string())?;
+    let store = ConsentStore::new("MyGame");
+    review(&mut engine, &store, &bytes)?;
+    engine.insert_resource(store);
+    engine.add_system(Stage::Update, |cx| {
+        if let Some(reply) = cx.resources.get_mut::<ModConsent>().unwrap().take_reply() {
+            cx.commands.engine_task(move |engine| {
+                let mut store = engine.resources().get::<ConsentStore>().unwrap().clone();
+                if let Err(error) = apply(engine, &mut store, reply) {
+                    eprintln!("{error}");
+                }
+                engine.insert_resource(store);
+            });
+        }
+    });
+    engine.game_loop();
+    Ok(())
+}
+```
+
+This separate native program prints a typed request and lets the player choose
+the fallback or deny. It never creates an engine. Pass the package path and a
+store path in an existing player config directory. A game started afterwards
+reads that same path with `load_file`, then installs `store.approval_policy()`
+before using its normal loader. A launcher that offers native execution also
+needs to show the full-access warning and collect separate confirmation before
+constructing `Choice::Native(NativeRiskAccepted::player_confirmed())`.
+
+```rust,no_run
+use std::{io, path::PathBuf};
+use efeengine_core::efemod::{ReadLimits, inspect_mod};
+use efeengine_core::mods::Grant;
+use efeengine_core::mods::consent_request::{Choice, ConsentChoice, ConsentContext};
+use efeengine_core::mods::consent_store::ConsentStore;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1).map(PathBuf::from);
+    let package = args.next().ok_or("expected the mod package path")?;
+    let config_file = args.next().ok_or("expected the player's approval store path")?;
+    let profile = || ConsentContext {
+        game_id: "MyGame", source: "Local installation", native_target: None,
+        native_host_mode: None, browser: false, grant: Grant::default(),
+        dependencies: &[], user_provided: true,
+    };
+    let inspection = inspect_mod(&std::fs::read(&package)?, &ReadLimits::HARD)?;
+    let mut store = ConsentStore::new("MyGame");
+    store.load_file(&config_file)?;
+    let request = store.request(&inspection, profile())?;
+    println!("{}", serde_json::to_string_pretty(&request)?);
+    if request.view().options.iter().any(|option| option.choice == ConsentChoice::RunFallback && option.unavailable.is_none()) {
+        println!("Type fallback to run the portable version.");
+    }
+    println!("Type deny to deny this content, or press Enter to close.");
+    let mut response = String::new();
+    io::stdin().read_line(&mut response)?;
+    let choice = match response.trim() {
+        "fallback" => Choice::Fallback,
+        "deny" => Choice::Deny,
+        _ => return Ok(()),
+    };
+    let answer = request.answer(choice, &std::fs::read(&package)?, &profile(), None)?;
+    store.save_file(&config_file, answer)?;
+    Ok(())
+}
+```
+
+### Permission ids
+
+| Risk | Stable ids |
+|---|---|
+| Low | `engine.log`, `engine.math`, `engine.time`, `engine.random`, `engine.mods`, `buke`, `engine.shader`, `audio`, `ui`, `video`, `physics2d`, `physics3d`, `engine.particles2d`, `engine.text2d`, `shader.vertex`, `shader.fragment`, `shader.compute`, `shader.textures` |
+| Medium | `limits.budget`, `limits.memory_pages` |
+| High | `engine.world`, `engine.input`, `engine.events`, `engine.script`, `console`, `engine.native`, `shader.loops`, `jit`, unknown namespaces |
+| Full access | `native` |
+
+### Store and revocation
+
+Use a location in the player's game config directory, separate from any mod
+folder or server-managed directory. Native launchers and games can share an
+explicit file. Web games pass a trusted key in the game's `UserStorage`.
+Persistent writes merge the latest snapshot and atomically replace it. Finish
+one writer's transaction before starting another. Revision polling follows
+`load_file`, `load_at`, or an in-memory change.
+
+Version 1 is canonical UTF-8 JSON with `version`, `checksum` (BLAKE3 for
+accidental corruption detection), and a JSON `payload` string. The payload
+contains the game id and records keyed by mod id. Records include the nested
+`BoundConsent::encode` string or exact denied package digest and the
+prior descriptive summary for change reporting. Neither filenames from mods
+nor absolute installation paths are part of the format. Corruption, unknown
+versions, duplicates and oversized stores clear the visible decisions and
+leave the original store for recovery. On native, the host can call
+`archive_invalid_file` to retain a readable damaged snapshot beside the
+original and start a fresh store. Move an oversized file aside with the
+game's normal config recovery tools. The checksum detects damage. Only trusted
+host code may write to the store.
+
+An approval is bound to the exact content and the normal loader checks it again.
+Server metadata and mod downloads cannot grant approval. A denial applies to the
+exact package digest and new content can be reviewed again. A policy built
+from the store refuses mods without approval, including on the web.
+
+Persist revocation first, then call `revoke_loaded_consent` at a host safe
+point between invocations. This uses the engine's normal unload path for the
+mod and its dependants. With a separately approved, exact-content fallback,
+`revoke_to_fallback` tries the normal reload path and unloads if that fails.
+Its fallback approval is for the current reload and is not written to the
+store. The game displays the returned warning: native code that already ran
+cannot be undone. The native host drops the instance and keeps library
+images mapped until exit.

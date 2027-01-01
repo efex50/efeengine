@@ -83,8 +83,15 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
         .font_size(12.0),
         text(format!("Lines: {} emitted · {} omitted", ds.emitted, ds.omitted)).key("lines").font_size(12.0),
         text(layer_line).key("layers").font_size(11.0),
-        text("1-6,8/Tab mode · LMB/Arrows goal · RMB or Shift+WASD start").class("muted").key("help1").font_size(11.0),
-        text("Space burst(8) · G preset · B budget · M 2D src · F1-F8 layers · F9 all").class("muted").key("help2").font_size(11.0),
+        text("1-9/Tab mode · LMB/Arrows goal · RMB or Shift+WASD start").class("muted").key("help1").font_size(11.0),
+        text(format!(
+            "Door(E): {} · Box(O): {}",
+            if state.topdown_door_open { "open" } else { "closed" },
+            if state.demo_obstacle.is_some() { "on" } else { "off" }
+        ))
+        .key("dyn")
+        .font_size(11.0),
+        text("Space burst(8) · G preset · B budget · M 2D src · O box · E door · F1-F9").class("muted").key("help2").font_size(11.0),
     ]
     .class("panel")
     .gap(2.0)
@@ -109,9 +116,26 @@ fn legend_view(_cx: &ViewCx) -> El<Msg> {
     container().padding(Edges::new(0.0, 0.0, 10.0, 10.0)).child(card)
 }
 
+fn action_badge_view(cx: &ViewCx) -> El<Msg> {
+    let Some(state) = cx.res::<DemoState>() else { return column![] };
+    if state.scene != crate::DemoScene::Platform2DAgent {
+        return column![];
+    }
+    let Some(demo) = cx.res::<crate::agent_demo::EcsPlatformerDemo>() else { return column![] };
+    let Some(label) = demo.action_label else { return column![] };
+    let pos = demo.screen_pos.unwrap_or(efeengine_core::math::vec2(640.0, 260.0));
+    let badge = column![text(label).key("act").font_size(14.0).bold(true).text_color(Color::rgba(1.0, 0.86, 0.35, 1.0))]
+        .class("panel")
+        .style(Style::new().padding(4.0).opacity(0.92));
+    container().padding(Edges::new((pos.y - 26.0).max(0.0), 0.0, 0.0, (pos.x - 32.0).max(0.0))).child(badge)
+}
+
 pub fn install(engine: &mut Engine) {
     if let Err(error) = engine.add_plugin(UiView::with("nav_demo_hud", panel_view).layer(Layer::top_left(10))) {
         global_error(&format!("[navigation_demo] hud: {error}"));
+    }
+    if let Err(error) = engine.add_plugin(UiView::with("nav_demo_action_badge", action_badge_view).layer(Layer::top_left(20))) {
+        global_error(&format!("[navigation_demo] action badge: {error}"));
     }
     if let Err(error) = engine.add_plugin(UiView::with("nav_demo_legend", legend_view).layer(Layer::anchored(10, Anchor::BottomLeft))) {
         global_error(&format!("[navigation_demo] legend: {error}"));

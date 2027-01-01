@@ -179,3 +179,94 @@ fn topdown_outline_generated_variant_switches_and_keeps_clearance() {
         }
     }
 }
+
+#[test]
+fn ecs_platformer_agent_reports_actions_and_door_and_obstacle_toggles_work() {
+    let mut engine = headless_engine(DemoScene::Platform2DAgent, 64);
+    let mut saw_action_label = false;
+    for _ in 0..360 {
+        engine.run_frames(1, 1.0 / 60.0);
+        if engine.resources().get::<navigation_demo::agent_demo::EcsPlatformerDemo>().is_some_and(|d| d.action_label.is_some()) {
+            saw_action_label = true;
+            break;
+        }
+    }
+    assert!(saw_action_label, "expected Platform2DAgent to emit NavActionStarted and set action_label");
+
+    // Test dropping a box obstacle on the agent scene (via NavAgents / Navigation API).
+    {
+        let mut demo = engine.resources_mut().remove::<navigation_demo::agent_demo::EcsPlatformerDemo>().unwrap();
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        let obs = efeengine_navigation::Obstacle {
+            shape: efeengine_navigation::ObstacleShape::Box2 {
+                center: navigation_demo::agent_demo::PLATFORMER_OBSTACLE_CENTER,
+                half: navigation_demo::agent_demo::PLATFORMER_OBSTACLE_HALF,
+                angle: 0.0,
+            },
+            clearance: 0.0,
+            effect: efeengine_navigation::ObstacleEffect::Block,
+            owner: 1,
+        };
+        demo.obstacle = Some(nav.add_obstacle(demo.map, obs).unwrap());
+        engine.resources_mut().insert(demo);
+    }
+    engine.run_frames(10, 1.0 / 60.0);
+    assert_eq!(engine.resources().get::<Navigation>().unwrap().obstacle_count(), 1);
+
+    // Switch to TopDown2DRoom preset 1 (routes into annex through door link 10) and close the door!
+    {
+        let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        state.switch_scene(nav, DemoScene::TopDown2DRoom);
+        state.next_preset(nav);
+        engine.resources_mut().insert(state);
+    }
+    engine.run_frames(20, 1.0 / 60.0);
+    assert_eq!(engine.resources().get::<DemoState>().unwrap().last_status, efeengine_navigation::RequestStatus::Complete);
+    assert!(engine.resources().get::<DemoState>().unwrap().last_actions >= 1);
+
+    {
+        let state = engine.resources_mut().remove::<DemoState>().unwrap();
+        let map = state.maps[DemoScene::TopDown2DRoom.index()];
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        assert_eq!(nav.set_link_enabled(map, navigation_demo::agent_demo::TOPDOWN_DOOR_LINK_ID, false), Ok(2));
+        engine.resources_mut().insert(state);
+    }
+    engine.run_frames(2, 1.0 / 60.0);
+    {
+        let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        state.submit_primary(nav);
+        engine.resources_mut().insert(state);
+    }
+    engine.run_frames(20, 1.0 / 60.0);
+    assert_eq!(
+        engine.resources().get::<DemoState>().unwrap().last_status,
+        efeengine_navigation::RequestStatus::Partial(efeengine_navigation::PartialReason::Unreachable)
+    );
+}
+
+/// The character must reach the goal of every preset by itself, one after the other.
+#[test]
+fn ecs_platformer_agent_reaches_every_preset_goal() {
+    use navigation_demo::agent_demo::EcsPlatformerDemo;
+    let mut engine = headless_engine(DemoScene::Platform2DAgent, 64);
+    let count = DemoScene::Platform2DAgent.presets().len();
+    for expected in 0..=count {
+        let mut trace = Vec::new();
+        let mut reached = false;
+        for tick in 0..1200 {
+            engine.run_frames(1, 1.0 / 60.0);
+            let demo = engine.resources().get::<EcsPlatformerDemo>().unwrap();
+            if tick % 60 == 0 {
+                let state = engine.resources().get::<efeengine_navigation::NavAgents>().unwrap().state(demo.entity);
+                trace.push(format!("{tick}: {state:?} {:?} {:?}", demo.pos, demo.action_label));
+            }
+            if demo.preset == (expected + 1) % count {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "preset {} never finished:\n{}", expected % count, trace.join("\n"));
+    }
+}

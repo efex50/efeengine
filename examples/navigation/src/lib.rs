@@ -5,12 +5,15 @@
 //! and closed-state visualization, layer toggling, and request scheduler budget telemetry.
 //! One scene bakes a two-floor building from 3D triangles ([`building3d`]).
 
+pub mod agent_demo;
 pub mod building3d;
+pub mod building_agent;
 mod collider_room;
 pub mod controls;
 mod ground3d_hash;
 pub mod hud;
 pub mod maps;
+pub mod platformer_gen;
 pub mod state;
 pub mod view;
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use efeengine_core::math::Vec2;
 
 use crate::bake::ground3d::types::{GroundInput, NormalizedGround3D};
+use crate::bake::platformer::{NormalizedPlatform2D, PlatformInput};
 use crate::bake::types::{BakeError, BakeLimits, TopDownBakeConfig, TopDownSettingsQ};
 use crate::graph::region::{LinkDirection, LinkSpec};
 use crate::units::{NavExtent, NavMode, NavPoint, QPoint, Quantizer};
@@ -111,6 +112,10 @@ pub enum BakeInput {
     TopDown2D(TopDownInput),
     /// Pre-validated, immutable, canonically hashed top-down 2D input ready to share with workers.
     NormalizedTopDown(Arc<NormalizedTopDown>),
+    /// Raw platformer 2D input (normalized and hashed incrementally in early job stages).
+    Platform2D(PlatformInput),
+    /// Pre-validated, immutable, canonically hashed platformer 2D input ready to share with workers.
+    NormalizedPlatform2D(Arc<NormalizedPlatform2D>),
 }
 
 /// Quantized axis-aligned 2D bounding box in integer quanta.

@@ -156,8 +156,27 @@ fn ground3d_inline_triangles_and_indexed_mesh_roundtrip() {
     let bad_src = parse_source_ron(bad_idx).unwrap();
     assert!(bake_source(&bad_src, BakeLimits::default(), &AssetLimits::default()).is_err());
 
-    // Platform2D remains unsupported.
+    // Platform2D needs its own settings.
     let plat = "(format_version: 1, mode: Platform2D, quantizer: (quanta_per_unit: 1024))";
     let plat_src = parse_source_ron(plat).unwrap();
     assert!(bake_source(&plat_src, BakeLimits::default(), &AssetLimits::default()).is_err());
+}
+
+#[test]
+fn platformer_navsrc_roundtrip_preserves_plnk_fields() {
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../navigation/tests/fixtures/platformer/sample.navsrc");
+    let text = std::fs::read_to_string(&sample).expect("read platformer sample.navsrc");
+    let source = parse_source_ron(&text).expect("parse platformer navsrc");
+    let bytes = bake_source(&source, BakeLimits::default(), &AssetLimits::default()).expect("bake platformer navsrc");
+
+    let inspect = inspect_asset(&bytes, &AssetLimits::default()).expect("inspect");
+    assert!(inspect.contains("mode: Platform2D"));
+    assert!(inspect.contains("PLNK"));
+    validate_asset(&bytes, &AssetLimits::default()).expect("validate");
+    check_source_against_asset(&source, &bytes, BakeLimits::default(), &AssetLimits::default()).expect("check");
+
+    let decoded = efeengine_navigation::decode_navmesh(&bytes, &AssetLimits::default()).expect("decode");
+    assert!(decoded.mesh.actions().iter().any(|a| a.kind == efeengine_navigation::ActionKind::Jump && a.initial_velocity.is_some()));
+    assert!(decoded.mesh.actions().iter().any(|a| a.kind == efeengine_navigation::ActionKind::DropThrough && a.support_id == 3));
+    assert!(decoded.mesh.actions().iter().any(|a| a.kind == efeengine_navigation::ActionKind::Ladder && a.link_id == 77));
 }

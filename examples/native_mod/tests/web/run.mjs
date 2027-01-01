@@ -34,13 +34,13 @@ function hostLib() {
 if (!process.env.SKIP_BUILD) {
     const { triple, file } = hostLib()
     // 1. Build the native library and the wasm32 fallback from the same Rust source.
-    execFileSync("cargo", ["build", "--release", "-j", "2", "--manifest-path", join(modDir, "Cargo.toml")], {
+    execFileSync("cargo", ["build", "--offline", "--release", "-j", "2", "--manifest-path", join(modDir, "Cargo.toml")], {
         cwd: root,
         stdio: "inherit",
     })
     execFileSync(
         "cargo",
-        ["build", "--release", "-j", "2", "--target", "wasm32-unknown-unknown", "--manifest-path", join(modDir, "Cargo.toml")],
+        ["build", "--offline", "--release", "-j", "2", "--target", "wasm32-unknown-unknown", "--manifest-path", join(modDir, "Cargo.toml")],
         {
             cwd: modDir,
             env: { ...process.env, RUSTFLAGS: "-C panic=abort -C link-arg=--export=efe_scratch" },
@@ -58,7 +58,7 @@ if (!process.env.SKIP_BUILD) {
     execFileSync(
         "cargo",
         [
-            "run", "-q", "-j", "2", "-p", "efescript", "--bin", "efescript", "--",
+            "run", "--offline", "-q", "-j", "2", "-p", "efescript", "--bin", "efescript", "--",
             "native-describe", join(stage, "fastmath.native.toml"),
             "--target", triple,
             "--lib", join(stage, "native", triple, file),
@@ -71,14 +71,14 @@ if (!process.env.SKIP_BUILD) {
     await mkdir(join(site, "pkg"), { recursive: true })
     execFileSync(
         "cargo",
-        ["run", "-q", "-j", "2", "-p", "efescript", "--bin", "efescript", "--", "pack", stage, "-o", join(site, "fastmath.efmod")],
+        ["run", "--offline", "-q", "-j", "2", "-p", "efescript", "--bin", "efescript", "--", "pack", stage, "-o", join(site, "fastmath.efmod")],
         { cwd: root, stdio: "inherit" },
     )
 
     // 3. Build native_mod for wasm32 (without shared-memory flags; headless fallback page needs none).
     execFileSync(
         "cargo",
-        ["build", "--release", "-j", "2", "--lib", "--target", "wasm32-unknown-unknown", "-p", "native_mod"],
+        ["build", "--offline", "--release", "-j", "2", "--lib", "--target", "wasm32-unknown-unknown", "-p", "native_mod"],
         {
             cwd: root,
             env: { ...process.env, RUSTFLAGS: "" },
@@ -109,12 +109,17 @@ function check(name, ok, detail = "") {
 async function run(name) {
     console.log(`\n${name}`)
     const server = await serve(site)
-    const browser = await playwright[name].launch({ headless: true, ...LAUNCH[name] })
-    const page = await browser.newPage()
-    const errors = []
-    page.on("pageerror", (e) => errors.push(String(e)))
+    let browser
     try {
+        browser = await playwright[name].launch({ headless: true, ...LAUNCH[name] })
+        const page = await browser.newPage()
+        const errors = []
+        page.on("pageerror", (e) => errors.push(String(e)))
         await page.goto(server.url, { waitUntil: "networkidle" })
+        await page.getByText("Review mod permissions", { exact: true }).waitFor({ timeout: 60000 })
+        check("explains why native is unavailable", await page.getByText(/Browsers cannot run native libraries/).isVisible())
+        check("no native approval button", await page.getByRole("button", { name: "Allow native library" }).count() === 0)
+        await page.getByRole("button", { name: "Run fallback" }).click()
         await page.waitForFunction(() => {
             const el = document.getElementById("out")
             return el && (el.dataset.status === "pass" || el.dataset.status === "fail")
@@ -122,13 +127,16 @@ async function run(name) {
         const status = await page.getAttribute("#out", "data-status")
         const text = await page.textContent("#out")
         check("page status is pass", status === "pass", text)
-        check("uses EFVM fallback (browser_fallback)", text.includes("backend: efvm_fallback (browser_fallback)"), text)
+        check("uses approved EFVM fallback (wasm_only)", text.includes("backend: efvm_fallback (wasm_only)"), text)
         check("matches native result", text.includes("fastmath dot=32.0 add=42"), text)
         check("no page errors", errors.length === 0, errors.join("; "))
         await writeFile(join(site, `result-${name}.txt`), text ?? "")
     } finally {
-        await browser.close()
-        await server.down()
+        try {
+            await browser?.close()
+        } finally {
+            await server.down()
+        }
     }
 }
 

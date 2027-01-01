@@ -77,8 +77,10 @@ Directory rules:
   between the last section and `file_length` must be `0`.
 - Required sections in version 1.0 (must all be present with `flags == 0`):
   `ACTN`, `EDGE`, `PROF`, `PRTL`, `REGN`, `VERT`.
-- Known optional section in version 1.0: `TILE` (omitted when empty by the v1.0 encoder; validated
-  when present).
+- Known optional sections in version 1.0: `PLNK` (sparse platformer action metadata: `support_id`
+  and optional `takeoff_interval`; omitted when empty) and `TILE` (omitted when empty by the v1.0
+  encoder; validated when present). Old v1.0 files without `PLNK` decode cleanly with
+  `support_id = 0` and `takeoff_interval = None`.
 - Unknown sections without `OPTIONAL` (`flags & 0x1 == 0`) are rejected as
   `UnknownMandatorySection`. Unknown sections with `OPTIONAL` (`flags & 0x1 == 1`) are verified for
   alignment, bounds, non-overlap and zero padding, then skipped.
@@ -124,6 +126,20 @@ Derived fields:
 - `Portal`: `exit_point = arrival_point = midpoint_doubled(portal.right, portal.left)`.
 - `WaypointEdge`: `exit_point = arrival_point = vertices[regions[to].vertex_start].to_doubled()`.
 - `Link`: `exit_point = action.takeoff.to_doubled()`, `arrival_point = action.landing.to_doubled()`.
+
+### `PLNK` — Platformer action metadata (optional, sparse, stride `40`)
+
+Emitted with `flags == SECTION_FLAG_OPTIONAL (0x1)` only when at least one `ACTN` record has
+`support_id != 0` or `takeoff_interval.is_some()`. Sorted between `EDGE` and `PROF`.
+
+| Offset | Size | Type | Field | Validation rule |
+|---:|---:|---|---|---|
+| 0 | 4 | `u32` | `action_index` | Index into `ACTN` (`< ACTN.record_count`), strictly ascending. |
+| 4 | 1 | `u8` | `flags` | Bit `0` = `has_takeoff_interval`. Bits `1..7` must be `0`. |
+| 5 | 3 | `[u8; 3]` | `reserved` | Must be all zero bytes. |
+| 8 | 8 | `u64` | `support_id` | Stable platform support identifier (`0` if unused). |
+| 16 | 12 | `[i32; 3]` | `takeoff_min` | Quantized left endpoint (`[0; 3]` when flag `0`; `z == 0` in 2D). |
+| 28 | 12 | `[i32; 3]` | `takeoff_max` | Quantized right endpoint (`[0; 3]` when flag `0`; `min.x <= max.x`). |
 
 ### `PROF` — Profile and bake settings (required, `record_count == 1`, stride `48`)
 
@@ -235,3 +251,37 @@ any heap allocation, and every buffer reserves fallibly (`try_reserve_exact`).
 8. Rebuild `bounds_q`, `present_areas_mask`, `shortcut_links`, and the flat BVH (`SpatialBuildJob`)
    in bounded steps.
 9. Publish only after all stages succeed.
+
+
+## 7. `.navsrc` Platformer Schema (`mode: Platform2D`)
+
+Used by `efe-nav-bake` (see `crates/navigation/tests/fixtures/platformer/sample.navsrc`).
+
+| Field | Unit | Default | Range |
+|---|---|---:|---|
+| `radius` | world units | required | finite, `> 0` |
+| `height` | world units | required | finite, `>= 2 * radius` |
+| `max_walk_speed` | world units/s | required | finite, `>= 0` |
+| `max_air_speed` | world units/s | required | finite, `>= 0` |
+| `jump_height` | world units | required | finite, `>= 0` |
+| `gravity` | world units/s² | required | finite, `> 0` |
+| `safe_fall` | world units | required | finite, `>= 0` |
+| `max_step` | world units | required | finite, `>= 0` |
+| `min_step_width` | world units | required | finite, `>= 0` |
+| `max_slope_radians` | radians | required | finite, `[0, PI/2)` |
+| `skin` | world units | required | finite, `>= 0` |
+| `fixed_dt` | seconds | required | finite, `[0.001, 0.25]` |
+| `allow_drop_through` | bool | `false` | `true` or `false` |
+| `ladder_speed` | world units/s | required | finite, `>= 0` (`> 0` with ladders) |
+| `length_unit` | world units | `1.0` | finite, `> 0` |
+| `samples_per_interval` | count | `4` | `1..=64` |
+| `max_links_per_pair` | count | `2` | `1..=16` |
+| `limits.max_surfaces` | count | `16384` | `> 0` |
+| `limits.max_solids` | count | `16384` | `> 0` |
+| `limits.max_solid_vertices` | count | `65536` | `> 0` |
+| `limits.max_ladders` | count | `2048` | `> 0` |
+| `limits.max_zones` | count | `4096` | `> 0` |
+| `limits.max_links` | count | `4096` | `> 0` |
+| `limits.max_candidates` | count | `250000` | `> 0` |
+| `limits.max_arc_ticks` | ticks | `240` | `> 0` |
+| `limits.max_sweep_nodes` | nodes | `65536` | `> 0` |

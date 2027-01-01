@@ -246,3 +246,36 @@ fn demo_presets_walk_up_and_back_down_headless() {
         assert!(state.last_points >= 2);
     }
 }
+
+#[test]
+fn the_agent_walks_its_round_trip_over_both_floors() {
+    use navigation_demo::building_agent::{BuildingAgent, TOUR};
+    let mut engine = Engine::with_config(EngineConfig::headless()).expect("headless engine");
+    let controls = Controls::parse(|name| (name == "mode").then(|| "building3d".into()));
+    setup_headless(&mut engine, &controls);
+    let solids = building3d::solids();
+    let (mut previous, mut on_stairs, mut on_ramp) = (TOUR[3], false, false);
+    for frame in 0..60 * 60 {
+        engine.run_frames(1, 1.0 / 60.0);
+        let agent = engine.resources().get::<BuildingAgent>().unwrap();
+        let feet = agent.feet;
+        // No teleports, no falls: a step at most, also down the stairs.
+        assert!((feet.y - previous.y).abs() <= 0.26 && feet.distance(previous) < 0.35, "frame {frame}: {previous} -> {feet}");
+        for s in solids.iter().filter(|s| (0.5..2.5).contains(&feet.y) && s.top_at(feet.x, feet.z) == Some(feet.y)) {
+            on_stairs |= s.part == Part::Stairs;
+            on_ramp |= s.part == Part::Ramp;
+        }
+        // The body never stands in a wall or under the beam.
+        for s in solids.iter().filter(|s| matches!(s.part, Part::Wall | Part::InnerWall | Part::Beam)) {
+            let inside = feet.x > s.min.x && feet.x < s.max.x && feet.z > s.min.z && feet.z < s.max.z;
+            assert!(!inside || feet.y >= s.max.y || feet.y + 1.8 <= s.min.y, "frame {frame}: {feet} in {s:?}");
+        }
+        previous = feet;
+        if agent.arrivals == 4 {
+            assert!(on_stairs && on_ramp, "stairs {on_stairs}, ramp {on_ramp}");
+            return;
+        }
+    }
+    let agent = engine.resources().get::<BuildingAgent>().unwrap();
+    panic!("only {} goals reached in a minute, feet at {}", agent.arrivals, agent.feet);
+}

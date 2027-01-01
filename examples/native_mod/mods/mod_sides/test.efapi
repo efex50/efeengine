@@ -1,0 +1,22 @@
+{
+  "format": "efapi",
+  "version": 2,
+  "game": "mod_sides_host",
+  "hash": "fnv1a64:4a37ccce5b74fe14",
+  "namespaces": [
+    { "name": "test", "version": 1, "owner": "mod_sides_host", "doc": "Mod-sides counter hooks." }
+  ],
+  "types": [],
+  "functions": [
+    {
+      "namespace": "test", "name": "hit", "owner": "mod_sides_host",
+      "doc": "Record a numeric hit.",
+      "params": [
+        { "name": "tag", "type": "i64" }
+      ],
+      "results": [],
+      "signature": "(i64)"
+    }
+  ],
+  "events": []
+}

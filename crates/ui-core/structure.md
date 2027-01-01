@@ -25,7 +25,7 @@ crates/ui-core
 │   ├── style.rs      Style (all fields Option, merge, chained setters), Color, Edges, Size, Border, NineSliceStyle, Direction, Justify, Align, TextAlign, FontId
 │   ├── node.rs       NodeKind, KindTag, ImageFit, ImageId (opaque image key), ClassId, Anchor, Layer, Node
 │   ├── journal.rs    UiChange (Created, Removed, Moved, Kind, Style, Classes, Visible, Enabled, HoverSignals, Layer, Theme, Font, Blur)
-│   ├── tree.rs       UiTree (slots, keys, owners, layers, classes, fonts, journal, builders, setters, theme, blur), NodeRef, StyleMut, TreeError, FontData, PendingBind
+│   ├── tree.rs       module docs & re-exports of `tree/` (`store.rs`, `mutate.rs`, `node_ref.rs`, `tests.rs`): UiTree, NodeRef, StyleMut, TreeError, FontData, PendingBind
 │   ├── theme.rs      Theme, StateStyles, WidgetState, resolution, built-in dark theme
 │   ├── signal.rs     UiSignal, UiSignalKind, UiValue, PointerEvent, filter_signals
 │   ├── bindings.rs   Bind<T>, BindCx (type-keyed host values), UiBindings, BindUpdate, TextSrc; the engine constructors `Bind::res` / `Bind::query` are an adapter extension

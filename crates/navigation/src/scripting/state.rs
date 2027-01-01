@@ -10,7 +10,7 @@ use efeengine_core::scripting::{LogLevel, ScriptHost};
 use crate::error::NavError;
 use crate::graph::builder::NavGraphBuilder;
 use crate::graph::region::{ActionKind, RegionKind};
-use crate::ids::{FilterId, MapId, RequestId};
+use crate::ids::{FilterId, MapId, ObstacleId, RequestId};
 use crate::query::nearest::NavLocation;
 use crate::query::path::{NavPath, PartialReason};
 use crate::runtime::stats::RequestStatus;
@@ -46,6 +46,8 @@ pub(crate) const KIND_FILTER: u8 = 2;
 pub(crate) const KIND_REQUEST: u8 = 3;
 /// Handle kind: waypoint graph or polygon map owned by the caller.
 pub(crate) const KIND_MOD_MAP: u8 = 4;
+/// Handle kind: dynamic obstacle owned by the caller.
+pub(crate) const KIND_OBSTACLE: u8 = 5;
 
 // ---------------------------------------------------------------------------
 // Status & error codes (section 15.4).
@@ -107,6 +109,8 @@ pub const VALID_STALE: i32 = 1;
 pub const VALID_MAP_REMOVED: i32 = 2;
 /// `nav.valid`: cursor index is outside the path points.
 pub const VALID_CURSOR_OUT_OF_RANGE: i32 = 3;
+/// `nav.valid`: map revision matches, but a region or link ahead of `cursor` is blocked or disabled.
+pub const VALID_BLOCKED: i32 = 4;
 
 // ---------------------------------------------------------------------------
 // Per-module limits (section 15.7 + mod map authoring limits).
@@ -133,6 +137,10 @@ pub const MAX_MOD_VERTICES_PER_MAP: usize = 2048;
 pub const MAX_MOD_TRANSITIONS_PER_MAP: usize = 1024;
 /// Maximum queued builder/query commands per frame per untrusted mod.
 pub const MAX_MOD_COMMANDS_PER_FRAME: usize = 1024;
+/// Maximum simultaneous dynamic obstacles created by one untrusted mod.
+pub const MAX_MOD_OBSTACLES: usize = 64;
+/// Maximum simultaneous dynamic obstacles created by a trusted game script.
+pub(crate) const MAX_TRUSTED_OBSTACLES: usize = 1024;
 /// Hard ceiling on total queued commands in one frame across all modules.
 pub(crate) const MAX_QUEUED_COMMANDS_GLOBAL: usize = 65_536;
 /// Default maximum horizontal nearest-query extent for mods on game maps.
@@ -276,6 +284,13 @@ pub(crate) enum PublishedPayload {
     Nearest(Option<NavLocation>),
 }
 
+/// Immutable read-only snapshot of one navigation agent exposed during `Stage::Update`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AgentReadSnap {
+    pub(crate) state: crate::agents::FollowerState,
+    pub(crate) steering: crate::agents::NavSteering,
+}
+
 /// Immutable published state of one script request handle.
 #[derive(Clone, Debug)]
 pub(crate) struct PublishedRequest {
@@ -303,7 +318,10 @@ pub(crate) struct ReadSnapshot {
     pub(crate) active: bool,
     pub(crate) game_maps: BTreeMap<String, GameMapInfo>,
     pub(crate) game_filters: BTreeMap<String, FilterId>,
+    pub(crate) agents_active: bool,
     pub(crate) live_revisions: BTreeMap<MapId, u64>,
+    pub(crate) live_snapshots: BTreeMap<MapId, crate::graph::mesh::NavSnapshot>,
+    pub(crate) agents: BTreeMap<u64, AgentReadSnap>,
     pub(crate) requests: BTreeMap<(u32, u32, u32), Arc<PublishedRequest>>,
     pub(crate) mod_map_revisions: BTreeMap<(u32, u32, u32), (NavMode, u64, i32)>,
 }
@@ -407,6 +425,30 @@ pub(crate) enum NavCmd {
         req_slot: u32,
         req_gen: u32,
     },
+    AddObstacle {
+        slot: u32,
+        hgen: u32,
+        target: MapTarget,
+        obstacle: crate::runtime::overlay_geom::Obstacle,
+    },
+    MoveObstacle {
+        slot: u32,
+        hgen: u32,
+        shape: crate::runtime::overlay_geom::ObstacleShape,
+    },
+    SetLinkEnabled {
+        target: MapTarget,
+        link_id: u64,
+        enabled: bool,
+    },
+    FinishAction {
+        entity_bits: u64,
+        serial: u64,
+    },
+    FailAction {
+        entity_bits: u64,
+        serial: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -442,6 +484,14 @@ pub(crate) struct ModMapSlot {
     pub(crate) approx_bytes: usize,
 }
 
+pub(crate) struct ObstacleSlot {
+    pub(crate) generation: u32,
+    pub(crate) retired: bool,
+    pub(crate) alive: bool,
+    pub(crate) mode: NavMode,
+    pub(crate) runtime_id: Option<ObstacleId>,
+}
+
 pub(crate) struct RequestSlot {
     pub(crate) generation: u32,
     pub(crate) retired: bool,
@@ -464,11 +514,13 @@ pub(crate) struct ModState {
     pub(crate) cmds_this_frame: usize,
     pub(crate) outstanding_requests: usize,
     pub(crate) live_mod_maps: usize,
+    pub(crate) live_obstacles: usize,
     pub(crate) retained_bytes: usize,
     pub(crate) game_map_refs: Vec<Option<GameMapRef>>,
     pub(crate) filter_refs: Vec<Option<FilterRef>>,
     pub(crate) mod_maps: Vec<ModMapSlot>,
     pub(crate) requests: Vec<RequestSlot>,
+    pub(crate) obstacles: Vec<ObstacleSlot>,
     pub(crate) logged: Vec<(&'static str, i32)>,
 }
 
@@ -484,11 +536,13 @@ impl ModState {
             cmds_this_frame: 0,
             outstanding_requests: 0,
             live_mod_maps: 0,
+            live_obstacles: 0,
             retained_bytes: 0,
             game_map_refs: Vec::new(),
             filter_refs: Vec::new(),
             mod_maps: Vec::new(),
             requests: Vec::new(),
+            obstacles: Vec::new(),
             logged: Vec::new(),
         }
     }
@@ -513,6 +567,7 @@ pub(crate) struct Inner {
     pub(crate) default_platform_extent: NavExtent,
     pub(crate) pending_drop_maps: Vec<MapId>,
     pub(crate) pending_release_requests: Vec<RequestId>,
+    pub(crate) pending_remove_obstacles: Vec<ObstacleId>,
     pub(crate) draft_builders: HashMap<(u32, u32, u32), NavGraphBuilder>,
     pub(crate) snapshot_dirty: bool,
 }
@@ -533,6 +588,7 @@ impl Inner {
             default_platform_extent: NavExtent { horizontal: 1.0, up: 1.0, down: 2.0 },
             pending_drop_maps: Vec::new(),
             pending_release_requests: Vec::new(),
+            pending_remove_obstacles: Vec::new(),
             draft_builders: HashMap::new(),
             snapshot_dirty: false,
         }
@@ -581,6 +637,11 @@ impl Inner {
                     self.pending_release_requests.push(id);
                 }
             }
+            for o in st.obstacles {
+                if let Some(id) = o.runtime_id {
+                    self.pending_remove_obstacles.push(id);
+                }
+            }
             self.snapshot_dirty = true;
         }
         self.draft_builders.retain(|&(mid, _, _), _| mid != module_id);
@@ -597,6 +658,11 @@ impl Inner {
             for r in old.requests {
                 if let Some(id) = r.runtime_id {
                     self.pending_release_requests.push(id);
+                }
+            }
+            for o in old.obstacles {
+                if let Some(id) = o.runtime_id {
+                    self.pending_remove_obstacles.push(id);
                 }
             }
             self.snapshot_dirty = true;

@@ -2,9 +2,10 @@
 
 use crate::asset::format::{
     ACTN_FLAG_HAS_VELOCITY, AssetError, AssetLimits, DIR_ENTRY_LEN, EDGE_FLAG_ENABLED, EFNAV_MAGIC, EFNAV_MAJOR_VERSION,
-    EFNAV_MINOR_VERSION, HASH_LEN, HEADER_LEN, INTEGRITY_HASH_OFFSET, REQUIRED_TAGS, STRIDE_ACTN, STRIDE_EDGE, STRIDE_PROF, STRIDE_PRTL,
-    STRIDE_REGN, STRIDE_VERT, TAG_ACTN, TAG_EDGE, TAG_PROF, TAG_PRTL, TAG_REGN, TAG_VERT, align_up_8, compute_integrity_hash, mode_to_byte,
-    qpu_to_quantum_exp, region_kind_to_byte, transition_kind_to_byte, try_reserve_exact,
+    EFNAV_MINOR_VERSION, HASH_LEN, HEADER_LEN, INTEGRITY_HASH_OFFSET, PLNK_FLAG_HAS_TAKEOFF_INTERVAL, REQUIRED_TAGS, SECTION_FLAG_OPTIONAL,
+    STRIDE_ACTN, STRIDE_EDGE, STRIDE_PLNK, STRIDE_PROF, STRIDE_PRTL, STRIDE_REGN, STRIDE_VERT, TAG_ACTN, TAG_EDGE, TAG_PLNK, TAG_PROF,
+    TAG_PRTL, TAG_REGN, TAG_VERT, align_up_8, compute_integrity_hash, mode_to_byte, qpu_to_quantum_exp, region_kind_to_byte,
+    transition_kind_to_byte, try_reserve_exact,
 };
 use crate::bake::input::{action_kind_code, normalize_f32_bits};
 use crate::bake::types::{ALGORITHM_REVISION, BakedMap};
@@ -54,24 +55,32 @@ pub fn encode_navmesh(map: &BakedMap, limits: &AssetLimits) -> Result<Vec<u8>, A
     // Never emit a structurally invalid mesh.
     validate_mesh(mesh)?;
 
-    let section_count = REQUIRED_TAGS.len();
+    let plnk_indices: Vec<usize> = mesh
+        .actions()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| if a.support_id != 0 || a.takeoff_interval.is_some() { Some(i) } else { None })
+        .collect();
+    let has_plnk = !plnk_indices.is_empty();
+    let mut specs: Vec<([u8; 4], usize, u32, u32)> = vec![(TAG_ACTN, actn_len, STRIDE_ACTN, 0), (TAG_EDGE, edge_len, STRIDE_EDGE, 0)];
+    if has_plnk {
+        specs.push((TAG_PLNK, plnk_indices.len(), STRIDE_PLNK, SECTION_FLAG_OPTIONAL));
+    }
+    specs.extend([
+        (TAG_PROF, 1, STRIDE_PROF, 0),
+        (TAG_PRTL, prtl_len, STRIDE_PRTL, 0),
+        (TAG_REGN, regn_len, STRIDE_REGN, 0),
+        (TAG_VERT, vert_len, STRIDE_VERT, 0),
+    ]);
+    let _ = REQUIRED_TAGS;
+    let section_count = specs.len();
     let dir_bytes = (section_count as u64).checked_mul(DIR_ENTRY_LEN as u64).ok_or(AssetError::Overflow { what: "directory size" })?;
     let dir_end = (HEADER_LEN as u64).checked_add(dir_bytes).ok_or(AssetError::Overflow { what: "directory end" })?;
     let mut cursor = align_up_8(dir_end).ok_or(AssetError::Overflow { what: "data start alignment" })?;
 
-    // Order matches REQUIRED_TAGS strictly ascending: ACTN, EDGE, PROF, PRTL, REGN, VERT.
-    let specs: [([u8; 4], usize, u32); 6] = [
-        (TAG_ACTN, actn_len, STRIDE_ACTN),
-        (TAG_EDGE, edge_len, STRIDE_EDGE),
-        (TAG_PROF, 1, STRIDE_PROF),
-        (TAG_PRTL, prtl_len, STRIDE_PRTL),
-        (TAG_REGN, regn_len, STRIDE_REGN),
-        (TAG_VERT, vert_len, STRIDE_VERT),
-    ];
-
-    let mut offsets = [0u64; 6];
-    let mut lengths = [0u64; 6];
-    for (i, &(_, count, stride)) in specs.iter().enumerate() {
+    let mut offsets = vec![0u64; section_count];
+    let mut lengths = vec![0u64; section_count];
+    for (i, &(_, count, stride, _)) in specs.iter().enumerate() {
         let count_u32 = u32::try_from(count).map_err(|_| AssetError::Overflow { what: "section record_count" })?;
         let byte_len = u64::from(count_u32).checked_mul(u64::from(stride)).ok_or(AssetError::Overflow { what: "section byte_length" })?;
         offsets[i] = cursor;
@@ -79,6 +88,10 @@ pub fn encode_navmesh(map: &BakedMap, limits: &AssetLimits) -> Result<Vec<u8>, A
         cursor = cursor.checked_add(byte_len).ok_or(AssetError::Overflow { what: "section end" })?;
         cursor = align_up_8(cursor).ok_or(AssetError::Overflow { what: "section padding" })?;
     }
+    let off_prof = if has_plnk { 3 } else { 2 };
+    let off_prtl = off_prof + 1;
+    let off_regn = off_prof + 2;
+    let off_vert = off_prof + 3;
 
     let file_len = cursor;
     check_limit("file_bytes", file_len, limits.max_file_bytes)?;
@@ -107,12 +120,12 @@ pub fn encode_navmesh(map: &BakedMap, limits: &AssetLimits) -> Result<Vec<u8>, A
     out.extend_from_slice(&[0u8; 16]); // reserved1
     debug_assert_eq!(out.len(), HEADER_LEN);
 
-    // 2. Section directory (6 * 32 = 192 bytes).
-    for (i, &(tag, count, stride)) in specs.iter().enumerate() {
+    // 2. Section directory (sorted strictly ascending by tag).
+    for (i, &(tag, count, stride, flags)) in specs.iter().enumerate() {
         out.extend_from_slice(&tag);
         out.extend_from_slice(&(count as u32).to_le_bytes());
         out.extend_from_slice(&stride.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes()); // mandatory flags
+        out.extend_from_slice(&flags.to_le_bytes());
         out.extend_from_slice(&offsets[i].to_le_bytes());
         out.extend_from_slice(&lengths[i].to_le_bytes());
     }
@@ -167,8 +180,27 @@ pub fn encode_navmesh(map: &BakedMap, limits: &AssetLimits) -> Result<Vec<u8>, A
     }
     pad_to_align_8(&mut out);
 
+    // 4b. Optional PLNK (platformer action support_id and takeoff_interval metadata)
+    if has_plnk {
+        debug_assert_eq!(out.len() as u64, offsets[2]);
+        for &a_idx in &plnk_indices {
+            let a = &mesh.actions()[a_idx];
+            out.extend_from_slice(&(a_idx as u32).to_le_bytes());
+            let (flags, t_min, t_max) = match a.takeoff_interval {
+                None => (0u8, QPoint::default(), QPoint::default()),
+                Some((mn, mx)) => (PLNK_FLAG_HAS_TAKEOFF_INTERVAL, mn, mx),
+            };
+            out.push(flags);
+            out.extend_from_slice(&[0u8; 3]); // reserved
+            out.extend_from_slice(&a.support_id.to_le_bytes());
+            push_qpoint(&mut out, t_min);
+            push_qpoint(&mut out, t_max);
+        }
+        pad_to_align_8(&mut out);
+    }
+
     // 5. PROF
-    debug_assert_eq!(out.len() as u64, offsets[2]);
+    debug_assert_eq!(out.len() as u64, offsets[off_prof]);
     let p = mesh.profile();
     out.extend_from_slice(&normalize_f32_bits(p.radius).to_le_bytes());
     out.extend_from_slice(&normalize_f32_bits(p.height).to_le_bytes());
@@ -183,7 +215,7 @@ pub fn encode_navmesh(map: &BakedMap, limits: &AssetLimits) -> Result<Vec<u8>, A
     pad_to_align_8(&mut out);
 
     // 6. PRTL
-    debug_assert_eq!(out.len() as u64, offsets[3]);
+    debug_assert_eq!(out.len() as u64, offsets[off_prtl]);
     for portal in mesh.portals() {
         out.push(portal.edge_index);
         out.extend_from_slice(&[0u8; 3]);
@@ -194,7 +226,7 @@ pub fn encode_navmesh(map: &BakedMap, limits: &AssetLimits) -> Result<Vec<u8>, A
     pad_to_align_8(&mut out);
 
     // 7. REGN
-    debug_assert_eq!(out.len() as u64, offsets[4]);
+    debug_assert_eq!(out.len() as u64, offsets[off_regn]);
     let mut v_cursor = 0u32;
     let mut t_cursor = 0u32;
     for r in mesh.regions() {
@@ -222,7 +254,7 @@ pub fn encode_navmesh(map: &BakedMap, limits: &AssetLimits) -> Result<Vec<u8>, A
     pad_to_align_8(&mut out);
 
     // 8. VERT
-    debug_assert_eq!(out.len() as u64, offsets[5]);
+    debug_assert_eq!(out.len() as u64, offsets[off_vert]);
     for &v in mesh.vertices() {
         if mode.is_2d() && v.z != 0 {
             return Err(AssetError::InvalidRecord { what: "VERT.z must be 0 in 2D mode" });

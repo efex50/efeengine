@@ -6,6 +6,7 @@ use std::time::Duration;
 use efeengine_platform::time::Instant;
 use thiserror::Error;
 
+use crate::bake::platformer::types::{PlatformBakeConfig, PlatformInputError};
 use crate::error::{NavError, TopologyError};
 use crate::graph::mesh::NavMesh;
 use crate::graph::region::ActionKind;
@@ -372,12 +373,35 @@ pub struct BakeConfig {
     pub input_revision: u64,
     /// Settings used for top-down 2D generation.
     pub top_down: TopDownBakeConfig,
+    /// Settings used for platformer 2D generation.
+    pub platformer: PlatformBakeConfig,
 }
 
 impl BakeConfig {
     /// Create a top-down 2D bake configuration with metre quantization (`1 / 1024`).
     pub fn top_down(radius: f32) -> Self {
-        Self { quantizer: Quantizer::meters(), input_revision: 1, top_down: TopDownBakeConfig::new(radius) }
+        Self {
+            quantizer: Quantizer::meters(),
+            input_revision: 1,
+            top_down: TopDownBakeConfig::new(radius),
+            platformer: PlatformBakeConfig::default(),
+        }
+    }
+
+    /// Create a platformer 2D bake configuration with metre quantization (`1 / 1024`).
+    pub fn platformer(platformer: PlatformBakeConfig) -> Self {
+        Self {
+            quantizer: Quantizer::meters(),
+            input_revision: 1,
+            top_down: TopDownBakeConfig::new(platformer.profile.radius.max(0.01)),
+            platformer,
+        }
+    }
+
+    /// Override platformer baking settings.
+    pub fn with_platformer(mut self, platformer: PlatformBakeConfig) -> Self {
+        self.platformer = platformer;
+        self
     }
 
     /// Override the coordinate quantizer.
@@ -536,6 +560,9 @@ pub enum BakeError {
     /// Malformed 3D ground triangle input.
     #[error("invalid ground3d input: {0}")]
     InvalidGroundInput(#[from] GroundInputError),
+    /// Malformed platformer 2D profile, settings or input data.
+    #[error("invalid platformer input: {0}")]
+    InvalidPlatformInput(#[from] PlatformInputError),
     /// A resource, cell, point, ring, memory or coordinate limit was exceeded.
     #[error("bake limit exceeded ({what}: {value} > {limit})")]
     Limit { what: &'static str, value: u64, limit: u64 },

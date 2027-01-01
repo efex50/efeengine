@@ -21,6 +21,7 @@ pub use efeui_core::dom_plan;
 pub mod fallback;
 pub mod gpu_views;
 mod headless;
+pub mod mod_consent;
 #[cfg(feature = "text")]
 pub mod text_kit;
 pub use efeui_core::id;

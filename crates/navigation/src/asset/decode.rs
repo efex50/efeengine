@@ -4,10 +4,11 @@ use efeengine_core::math::{Vec2, Vec3};
 
 use crate::asset::format::{
     ACTN_FLAG_HAS_VELOCITY, AssetError, AssetHeader, AssetLimits, DIR_ENTRY_LEN, EDGE_FLAG_ENABLED, EFNAV_MAGIC, EFNAV_MAJOR_VERSION,
-    EFNAV_MINOR_VERSION, HASH_LEN, HEADER_LEN, INTEGRITY_HASH_OFFSET, REQUIRED_TAGS, SECTION_ALIGN, SECTION_FLAG_OPTIONAL, STRIDE_ACTN,
-    STRIDE_EDGE, STRIDE_PROF, STRIDE_PRTL, STRIDE_REGN, STRIDE_TILE, STRIDE_VERT, SectionEntry, TAG_ACTN, TAG_EDGE, TAG_PROF, TAG_PRTL,
-    TAG_REGN, TAG_TILE, TAG_VERT, TileRecord, align_up_8, decode_finite_f32, mode_from_byte, read_i32, read_u16, read_u32, read_u64,
-    region_kind_from_byte, tag_string, transition_kind_from_byte, try_reserve_exact, validate_tile_side,
+    EFNAV_MINOR_VERSION, HASH_LEN, HEADER_LEN, INTEGRITY_HASH_OFFSET, PLNK_FLAG_HAS_TAKEOFF_INTERVAL, REQUIRED_TAGS, SECTION_ALIGN,
+    SECTION_FLAG_OPTIONAL, STRIDE_ACTN, STRIDE_EDGE, STRIDE_PLNK, STRIDE_PROF, STRIDE_PRTL, STRIDE_REGN, STRIDE_TILE, STRIDE_VERT,
+    SectionEntry, TAG_ACTN, TAG_EDGE, TAG_PLNK, TAG_PROF, TAG_PRTL, TAG_REGN, TAG_TILE, TAG_VERT, TileRecord, align_up_8,
+    decode_finite_f32, mode_from_byte, read_i32, read_u16, read_u32, read_u64, region_kind_from_byte, tag_string,
+    transition_kind_from_byte, try_reserve_exact, validate_tile_side,
 };
 use crate::bake::input::action_kind_from_code;
 use crate::bake::types::ALGORITHM_REVISION;
@@ -28,6 +29,7 @@ pub struct ParsedDirectory {
     pub regn: SectionEntry,
     pub vert: SectionEntry,
     pub tile: Option<SectionEntry>,
+    pub plnk: Option<SectionEntry>,
     /// Conservative pre-allocation memory estimate for decoded buffers and derived indexes.
     pub estimated_memory_bytes: u64,
 }
@@ -149,6 +151,7 @@ pub fn parse_directory(bytes: &[u8], header: &AssetHeader, limits: &AssetLimits)
     let mut regn = None;
     let mut vert = None;
     let mut tile = None;
+    let mut plnk = None;
 
     for i in 0..count {
         let base = HEADER_LEN + i * DIR_ENTRY_LEN;
@@ -209,6 +212,10 @@ pub fn parse_directory(bytes: &[u8], header: &AssetHeader, limits: &AssetLimits)
                 check_required_layout(entry, STRIDE_VERT, limits.max_vertices, "vertices")?;
                 vert = Some(entry);
             }
+            TAG_PLNK => {
+                check_fixed_layout(entry, STRIDE_PLNK, limits.max_actions, "plnk")?;
+                plnk = Some(entry);
+            }
             TAG_TILE => {
                 check_fixed_layout(entry, STRIDE_TILE, limits.max_tiles, "tiles")?;
                 tile = Some(entry);
@@ -265,7 +272,7 @@ pub fn parse_directory(bytes: &[u8], header: &AssetHeader, limits: &AssetLimits)
         return Err(AssetError::Limit { what: "memory_bytes", value: estimated_memory_bytes, limit: limits.max_memory_bytes });
     }
 
-    Ok(ParsedDirectory { entries, actn, edge, prof, prtl, regn, vert, tile, estimated_memory_bytes })
+    Ok(ParsedDirectory { entries, actn, edge, prof, prtl, regn, vert, tile, plnk, estimated_memory_bytes })
 }
 
 fn check_required_layout(entry: SectionEntry, expected_stride: u32, max_count: usize, limit_name: &'static str) -> Result<(), AssetError> {
@@ -377,6 +384,7 @@ enum DecodePhase {
     Regn,
     Prtl,
     Actn,
+    Plnk,
     Edge,
     Tile,
     Done,
@@ -397,6 +405,7 @@ pub(crate) struct IncrementalDecoder {
     portals: Vec<PortalEdge>,
     actions: Vec<ActionRecord>,
     tiles: Vec<TileRecord>,
+    prev_plnk_action: Option<u32>,
     done_records: u64,
     total_records: u64,
 }
@@ -427,6 +436,7 @@ impl IncrementalDecoder {
             + u64::from(dir.prtl.record_count)
             + u64::from(dir.actn.record_count)
             + u64::from(dir.edge.record_count)
+            + dir.plnk.map_or(0, |p| u64::from(p.record_count))
             + tile_count as u64;
 
         Ok(Self {
@@ -443,6 +453,7 @@ impl IncrementalDecoder {
             portals,
             actions,
             tiles,
+            prev_plnk_action: None,
             done_records: 0,
             total_records,
         })
@@ -536,7 +547,7 @@ impl IncrementalDecoder {
                 }
                 DecodePhase::Actn => {
                     if self.cursor >= self.dir.actn.record_count as usize {
-                        self.phase = DecodePhase::Edge;
+                        self.phase = DecodePhase::Plnk;
                         self.cursor = 0;
                         continue;
                     }
@@ -589,7 +600,58 @@ impl IncrementalDecoder {
                         initial_velocity,
                         duration_ticks,
                         user_tag,
+                        support_id: 0,
+                        takeoff_interval: None,
                     });
+                    self.cursor += 1;
+                    self.done_records += 1;
+                    return Ok(false);
+                }
+                DecodePhase::Plnk => {
+                    let Some(plnk_entry) = self.dir.plnk else {
+                        self.phase = DecodePhase::Edge;
+                        self.cursor = 0;
+                        continue;
+                    };
+                    if self.cursor >= plnk_entry.record_count as usize {
+                        self.phase = DecodePhase::Edge;
+                        self.cursor = 0;
+                        continue;
+                    }
+                    let off = section_rec_offset(plnk_entry, self.cursor)?;
+                    let action_idx = read_u32(bytes, off);
+                    if action_idx as usize >= self.actions.len() {
+                        return Err(AssetError::InvalidRecord { what: "PLNK.action_index out of range" });
+                    }
+                    if let Some(prev) = self.prev_plnk_action
+                        && action_idx <= prev
+                    {
+                        return Err(AssetError::InvalidRecord { what: "PLNK.action_index not strictly ascending" });
+                    }
+                    self.prev_plnk_action = Some(action_idx);
+                    let flags = bytes[off + 4];
+                    if flags & !PLNK_FLAG_HAS_TAKEOFF_INTERVAL != 0 {
+                        return Err(AssetError::InvalidRecord { what: "PLNK.flags" });
+                    }
+                    if bytes[off + 5..off + 8].iter().any(|&b| b != 0) {
+                        return Err(AssetError::NonZeroReserved { what: "PLNK.reserved" });
+                    }
+                    let support_id = read_u64(bytes, off + 8);
+                    let t_min = read_qpoint(bytes, off + 16);
+                    let t_max = read_qpoint(bytes, off + 28);
+                    let takeoff_interval = if flags & PLNK_FLAG_HAS_TAKEOFF_INTERVAL == 0 {
+                        if t_min != QPoint::default() || t_max != QPoint::default() {
+                            return Err(AssetError::NonZeroReserved { what: "PLNK.takeoff_interval" });
+                        }
+                        None
+                    } else {
+                        if !t_min.is_in_range(mode) || !t_max.is_in_range(mode) || t_min.x > t_max.x {
+                            return Err(AssetError::InvalidRecord { what: "PLNK.takeoff_interval out of range" });
+                        }
+                        Some((t_min, t_max))
+                    };
+                    self.actions[action_idx as usize].support_id = support_id;
+                    self.actions[action_idx as usize].takeoff_interval = takeoff_interval;
                     self.cursor += 1;
                     self.done_records += 1;
                     return Ok(false);

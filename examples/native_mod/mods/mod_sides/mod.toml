@@ -1,0 +1,9 @@
+[mod]
+id = "mod_sides"
+version = "1.0.0"
+
+[permissions]
+namespaces = ["test"]
+
+[build]
+entry = "src/main.buke"

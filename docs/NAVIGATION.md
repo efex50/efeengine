@@ -69,11 +69,12 @@ enabling `efeengine-core/client`) and `draw3d` (`DebugLines3D` bridge, adding
   adaptive quadtree subdivision, deterministic rectangle merging, O(n log n) sweep portal
   generation, zone overlays, authored link snapping, incremental BVH and validation).
 
-## Not implemented yet
+## Scope
 
-Physics and scene adapters (WP9), platformer baking (WP10), and ECS agent following,
-dynamic obstacles and runtime link toggling (WP12) belong to later packages. Checks, measurements
-and known limits of the 3D baker: [WP6 review](reports/navigation-baker-evaluation.md#our-baker).
+All three modes have a baker: [3D ground](#3d-source-format-efe-nav-bake), top-down 2D and
+[platformer](#platformer-maps). The scene and physics adapters, agents, obstacles and link switches
+are included. Checks, measurements and known limits of the 3D baker:
+[WP6 review](reports/navigation-baker-evaluation.md#our-baker).
 
 ## Coordinate conventions
 
@@ -376,7 +377,7 @@ The test `crates/nav-bake/tests/docs.rs` bakes this block.
 | Field | Type | Default | Meaning and allowed values |
 |---|---|---|---|
 | `format_version` | `u32` | required | Must be `1` |
-| `mode` | name | required | `Ground3D` for this format. `TopDown2D` has its own fields; `Platform2D` is rejected |
+| `mode` | name | required | `Ground3D` for this format. `TopDown2D` and `Platform2D` have their own fields |
 | `quantizer` | struct | required | How positions become integers, see below |
 | `ground` | `Some(struct)` | `None` | Agent and grid settings. Required for `Ground3D` |
 | `bounds` | `Some(struct)` | `None` | Box that limits the bake, see below |
@@ -385,8 +386,8 @@ The test `crates/nav-bake/tests/docs.rs` bakes this block.
 | `mesh_area` | `u8` | `0` | Area id of all `indices` triangles, `0..=31` |
 | `links3d` | list | `[]` | Off-mesh links |
 
-`top_down`, `walkable`, `obstacles`, `zones` and `links` belong to `TopDown2D`; a `Ground3D` bake
-ignores them.
+`top_down`, `walkable`, `obstacles`, `zones` and `links` belong to `TopDown2D` and `platformer` to
+`Platform2D`; a `Ground3D` bake ignores them.
 
 `quantizer` has `quanta_per_unit` (`u32`, required: integer steps per world unit, a power of two
 from 1 to 1048576; `1024` suits metres) and `origin` (`(x, y, z)`, default `(0.0, 0.0, 0.0)`: a
@@ -794,5 +795,332 @@ polygon mesh and `assets/navigation/topdown-room.efnav`, loaded asynchronously v
 `NavBuilds::request_asset` and verified against the outline's canonical source hash.
 
 Press `6` or launch the demo with `?mode=colliders2d` for the map baked from synchronized physics walls.
-Press `8` or use `?mode=building3d` for a two-floor building baked from 3D triangles by the 3D ground
-baker (stairs, ramp, bridge, door).
+Press `9` or use `?mode=building3d` for a two-floor building baked from 3D triangles by the 3D ground
+baker (stairs, ramp, bridge, door), with an agent that walks a round trip over both floors.
+
+
+## Platformer maps
+
+The platformer baker (`BakeInput::Platform2D`) generates walkable surface intervals, step
+connections, verified fixed-step jump arcs, walk-off drops, optional one-way drop-through links,
+ladders and author links. It has no runtime dependency on `efeengine-physics2d`; physics2d games
+can capture exact colliders with `adapters::physics2d::capture_platformer` (or convert
+`capture` output with `Gathered::into_platformer`).
+
+### Complete example (level → job → path → play action)
+
+```rust
+use efeengine_core::math::Vec2;
+use efeengine_navigation::{
+    ActionKind, BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, FilterId,
+    MapId, NavExtent, NavFilter, NavPath, NavPoint, NavSnapshot, PathQuery, PlatformBakeConfig,
+    PlatformInput, PlatformProfile, PlatformSolid, PlatformSurfaceInput, SearchScratch,
+    find_path_blocking,
+};
+use std::sync::Arc;
+
+let mut profile = PlatformProfile::default_meters();
+profile.allow_drop_through = true;
+let cfg = BakeConfig::platformer(PlatformBakeConfig { profile, ..PlatformBakeConfig::default() });
+
+let input = PlatformInput {
+    surfaces: vec![
+        PlatformSurfaceInput::solid(Vec2::new(-4.0, 0.0), Vec2::new(4.0, 0.0), 0, 1),
+        PlatformSurfaceInput::one_way(Vec2::new(-2.0, 1.5), Vec2::new(2.0, 1.5), 0, 42),
+    ],
+    solids: vec![PlatformSolid::rect(-4.0, -1.0, 4.0, 0.0, 0, 1)],
+    ..PlatformInput::default()
+};
+
+let mut job = BakeJob::new(BakeInput::Platform2D(input), cfg, BakeLimits::default())?;
+let baked = loop {
+    if let BakeProgress::Complete(map) = job.step(BakeBudget::unlimited())? {
+        break map;
+    }
+};
+
+let mut path = NavPath::with_capacity(64, 64, 16);
+let query = PathQuery::new(
+    MapId::INVALID,
+    NavPoint::Two(Vec2::new(0.0, 1.5)),
+    NavPoint::Two(Vec2::new(0.0, 0.0)),
+    FilterId::INVALID,
+    NavExtent::uniform(1.0),
+);
+let _scratch = find_path_blocking(
+    NavSnapshot::new(Arc::new(baked.mesh)),
+    query,
+    NavFilter::all(),
+    SearchScratch::with_capacity(256, 256)?,
+    &mut path,
+)?;
+
+for act in path.actions() {
+    match act.kind {
+        ActionKind::Jump => {
+            // Apply `act.initial_velocity` once, integrate `vy -= gravity * fixed_dt`
+            // before moving by `(vx, vy) * fixed_dt` for ~`act.duration_ticks` ticks.
+        }
+        ActionKind::DropThrough => {
+            // Exclude the collider matching `act.support_id` until feet clear it.
+        }
+        _ => {}
+    }
+}
+```
+
+### Settings (`PlatformProfile` and `PlatformBakeConfig`)
+
+| Setting | Default (metres) | Range / constraint | Advice |
+|---|---:|---|---|
+| `radius` | `0.20` | finite, `> 0` | Match `CharacterController2D::radius` |
+| `height` | `1.00` | finite, `>= 2 * radius` | Full standing capsule height |
+| `max_walk_speed` | `4.00` | finite, `>= 0` | Used for walk-off drops and cost scaling |
+| `max_air_speed` | `4.00` | finite, `>= 0` | Horizontal speed cap for jump arcs |
+| `jump_height` | `2.50` | finite, `>= 0` | `0` disables jump generation; launch speed is `sqrt(2 * g * H)` |
+| `gravity` | `20.00` | finite, `> 0` | Positive downward magnitude |
+| `safe_fall` | `4.00` | finite, `>= 0` | `0` disables drops and drop-throughs |
+| `max_step` | `0.20` | finite, `>= 0` | Match `step_height` on your controller |
+| `min_step_width` | `0.085` | finite, `>= 0` | Rejects razor-thin step lips |
+| `max_slope_radians` | `PI / 4` | finite, `0 <= angle < PI / 2` | Symmetric slope limit |
+| `skin` | `0.0056` | finite, `>= 0` | Match `CharacterController2D::offset` |
+| `fixed_dt` | `1 / 60` | finite, `[1/1000, 0.25]` | Gravity-before-move tick size |
+| `allow_drop_through` | `false` | `bool` | Leave `false` unless your controller can exclude one platform temporarily |
+| `ladder_speed` | `3.00` | finite, `>= 0` | Must be `> 0` when ladders exist |
+| `length_unit` | `1.0` | finite, `> 0` | `1.0` for metres, `32.0` for pixel worlds |
+| `samples_per_interval` | `4` | `1..=64` | Interior takeoff samples per interval |
+| `max_links_per_pair` | `2` | `1..=16` | Retained links per ordered interval pair |
+
+When querying a `Platform2D` game map from Büke scripts, register a filter with
+`NavFilter::all()` and pass its handle from `nav.filter("...")` to `nav.path2`: filter `0` defaults
+to `NavFilter::walkable_only()` (`max_link_cost = 0`), which forbids jump/drop/ladder links.
+
+### What each link type asks of the game
+
+- **`Step`**: walk horizontally (or let autostep climb up to `max_step`) across the seam. Up and down
+  are separate links: a one-way platform does not block a character from below, so there is no step
+  up onto it unless the height difference is tiny, only a jump.
+- **`Jump`**: start from `takeoff` (or anywhere in `takeoff_interval` if set), apply
+  `initial_velocity`, integrate gravity before moving each `fixed_dt` for ~`duration_ticks`.
+- **`Drop`**: keep walking at `initial_velocity.x` with normal gravity. The character rolls over the
+  corner, falls and lands; nothing else is needed. It counts as grounded while it rolls over the
+  corner, so end the action when it is grounded near the height of `landing`.
+- **`DropThrough`**: resolve `support_id` to the one-way platform collider and temporarily exclude
+  only that collider until the character clears it.
+- **`Ladder`**: switch to ladder movement at `ladder_speed` (no gravity) from `takeoff` to
+  `landing`, then exit back to normal movement.
+
+### Ledge rule
+
+Walkable intervals keep the character's foot center inside `[a.x, b.x]` (`0.0` overhang past the
+platform endpoint). `CharacterController2D`'s rounded bottom hemisphere stays grounded slightly
+further past a corner (up to `r * sin(max_slope_climb_angle)`), so `0.0` is conservative and
+guarantees every interval endpoint is firmly supported regardless of slope angle.
+
+### Limits and unsupported mechanics
+
+- Double jump, wall jump and variable jump height are not auto-generated; supply them as explicit
+  `PlatformLinkSpec` author links (mark `validated_physics: false` for game-controlled actions).
+- A jump is only offered when nothing catches the character on the way. Like the engine's character
+  system, the baker treats walkable ground up to `skin + 0.02` length units below a falling
+  character as a landing, also the corner of a platform that it only grazes. Your game should clear
+  the fall speed on ground contact in the same way.
+- A jump is also left out when it only works from one exact spot: it must still land when the takeoff
+  moves four quanta to either side.
+- Fixed-step integration uses gravity before position (`vy -= g * dt; pos += vel * dt`), matching
+  `crates/physics2d/src/scripting/character.rs`.
+- `PlatformInput` requires unique non-zero `source_id` values on separate platforms so drop-through
+  exclusion and landing identity stay unambiguous.
+
+### 500-platform release benchmark
+
+Measured on a 25×20 staggered tower (`500` intervals, `3,820` transitions, `986,208` single-work
+steps) with `cargo test --offline --release -p efeengine-navigation --test platformer_edges bench_500_platforms_release -j 2 -- --ignored --nocapture`:
+
+| Run | Total (ms) | p95 (µs) | p99 (µs) | p99.9 (µs) | Max step (µs) |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 2580.75 | 8.44 | 26.15 | 33.40 | 267.42 (`Assemble`) |
+| 1 | 2692.09 | 8.98 | 26.65 | 37.51 | 1911.27 (`Merge`, shared-host spike) |
+| 2 | 2548.43 | 8.33 | 26.00 | 32.94 | 209.33 (`Assemble`) |
+
+The `p95`/`p99`/`p99.9` step latency is well under the 100 µs target; the remaining `210–270 µs`
+single step in `Assemble` is the one-shot link sort over all 3,820 transitions.
+
+
+## Agents, actions and obstacles
+
+Navigation **never moves a character and never plays an animation**. It publishes where to walk
+(`NavSteering`), which traversal action comes next (`NavActionStarted`), and whether the goal or
+path succeeded or failed. Your game drives movement (for example with `CharacterController2D`) and
+tells navigation when manual actions finish (`NavAgents::finish_action` / `fail_action`).
+
+### Dynamic obstacles and link switches
+
+> **Important:** A blocking obstacle closes the **whole region** it touches (and any link or
+> waypoint edge whose takeoff, landing or straight connecting segment touches the grown shape).
+> In a side view the body of the agent counts from the feet to the head, and for a jump the whole
+> curve of the flight, so a box that hangs in the way closes the jump.
+> On a large open floor made from one big polygon, a single small box will close the entire floor.
+> Use smaller regions or rebuild the map when precise cutouts are needed.
+
+- Shapes: `ObstacleShape::Disc2`, `Box2` (for `TopDown2D` / `Platform2D`) and `Cylinder3`, `Box3`
+  (for `Ground3D`, comparing vertical intervals using `mesh.profile().height`).
+- Effects: `ObstacleEffect::Block` or `ObstacleEffect::CostQ8(q)` (`256 = 1.0`; values below `256`
+  are rejected so the A* lower bound remains admissible).
+- Changes are staged via `Navigation::add_obstacle`, `move_obstacle`, `remove_obstacle` and
+  `set_link_enabled`, and take effect together at the next `publish_pending` boundary
+  (`FixedUpdate`, `order::EARLY + 10`).
+- Each admitted search captures an immutable `Arc<NavOverlay>` inside `NavSnapshot`, so searches
+  running across multiple ticks never see half-updated state and never block or clone the mesh.
+- Overlapping obstacles use per-region and per-transition counters: removing one of two overlapping
+  blockers leaves the region blocked.
+- An obstacle change never turns existing paths `PathValidity::Stale`; instead `validate_path`
+  returns `PathValidity::Blocked` when a region or link ahead of `cursor` is blocked. Obstacles
+  behind `cursor` and in the region the agent is in do not count: it may always walk out.
+- Replacing a map (`replace_map`, `queue_replace_map`, `PublishBatch`) keeps obstacles and
+  `link_id` switches and re-applies them in the same tick. Removing a map or unloading its scene
+  invalidates all of its `ObstacleId` handles.
+- `nearest` skips blocked regions unless called through `nearest_query` with
+  `NearestQuery::with_include_blocked(true)`. An agent starting inside a blocked region may leave
+  it; a goal inside a blocked region behaves identically to an unreachable goal (`NoPath`, or
+  `Partial(PartialReason::Unreachable)` when `allow_partial` is set).
+
+### ECS agents and action events
+
+Install the agent systems with `NavigationPlugin::new().with_agents()`:
+
+- `nav_agent_requests` (`FixedUpdate`, `order::EARLY + 20`)
+- `nav_search` (`FixedUpdate`, `order::EARLY + 30`)
+- `nav_follow` (`FixedUpdate`, `order::EARLY + 40`)
+
+Agents are processed strictly in `(stable_id, entity_bits)` order. `stable_id == 0` or duplicate
+`stable_id` values emit `NavAgentError` once per conflict.
+
+When `auto_finish` is enabled (the default), `Step`, `Jump`, `Drop`, `DropThrough` and `Ladder`
+end as `NavActionResult::Done` once the agent is `grounded` within `landing_radius` of `landing`
+(or the takeoff-interval-shifted landing point) after leaving the takeoff. `Door`, `Lift`,
+`Teleport` and `Custom` always wait for `NavAgents::finish_action(entity, serial)` or
+`fail_action(entity, serial)`. Actions time out as `Failed` after `action_timeout_ticks` (default:
+`max(3 * duration_ticks, 120)`, and no limit for those four kinds when the link has no duration;
+`Some(0)` disables timeouts), triggering a replan from the current position. Removing `NavAgent`, `NavGoal`, the entity or the map while `Acting` emits
+`NavActionFinished` with `NavActionResult::Cancelled` exactly once.
+
+A jump starts when the agent is inside `takeoff_interval`, or up to 0.3 times `arrival_radius` beside
+it. For an exact landing clamp the character's x into the interval when `NavActionStarted` arrives; a
+jump without an interval starts within `arrival_radius` of `takeoff`, so move the character there.
+
+An agent that left its path by more than `off_corridor_distance` searches again. In a side view it
+also does so when it stands on another height than the path, for example after a fall.
+
+An agent whose search failed tries again when it or the goal moved by more than `replan_distance`,
+when an obstacle or a link changed, or after `report_stuck`. A full request queue is not a failure:
+the agent waits and asks again after the cooldown. An agent that could only come closer
+(`NavArrived { partial: true }`) goes on when a link or an obstacle changes, and a second
+`NavArrived` follows when it reaches the goal.
+
+### Complete Rust example
+
+```rust
+use efeengine_core::math::Vec2;
+use efeengine_core::prelude::*;
+use efeengine_navigation::{
+    ActionKind, NavActionFinished, NavActionStarted, NavAgent, NavAgents, NavGoal, NavPoint, NavPosition,
+    NavSteering, Navigation, NavigationPlugin, Obstacle, ObstacleEffect, ObstacleShape,
+};
+
+fn setup(engine: &mut Engine) -> Result<(), Box<dyn std::error::Error>> {
+    engine.add_plugin(NavigationPlugin::new().with_agents())?;
+    let map = engine
+        .resources()
+        .get::<Navigation>()
+        .and_then(|n| n.map("arena"))
+        .expect("arena map loaded");
+
+    // Spawn an agent; NavigationPlugin installs and updates NavFollower and NavSteering.
+    engine.world_mut().spawn((
+        NavAgent::new(1, map),
+        NavPosition { feet: NavPoint::Two(Vec2::new(1.0, 2.0)), grounded: true },
+        NavGoal { position: NavPoint::Two(Vec2::new(12.0, 2.0)), allow_partial: false },
+    ));
+
+    // Drop a blocking box and toggle door link 10 (both apply at the next nav_publish tick).
+    if let Some(nav) = engine.resources_mut().get_mut::<Navigation>() {
+        nav.add_obstacle(
+            map,
+            Obstacle {
+                shape: ObstacleShape::Box2 { center: Vec2::new(5.0, 2.0), half: Vec2::splat(0.5), angle: 0.0 },
+                clearance: 0.0,
+                effect: ObstacleEffect::Block,
+                owner: 1,
+            },
+        )?;
+        nav.set_link_enabled(map, 10, true)?;
+    }
+
+    // Consume steering and action events in FixedUpdate after nav_follow (order::EARLY + 40).
+    engine.add_system(Stage::FixedUpdate, |cx| {
+        let started: Vec<_> = cx.events::<NavActionStarted>().iter().copied().collect();
+        let finished: Vec<_> = cx.events::<NavActionFinished>().iter().copied().collect();
+        for ev in started {
+            // Start the animation for `ev.action.kind` here. Jumps, drops and ladders finish by
+            // themselves on landing. This door has no animation, so it is done at once; otherwise
+            // keep `ev.serial` and finish the action when the animation ends.
+            if ev.action.kind == ActionKind::Door
+                && let Some(agents) = cx.resources.get_mut::<NavAgents>()
+            {
+                let _ = agents.finish_action(ev.entity, ev.serial);
+            }
+        }
+        for _ev in finished {
+            // Return to idle/walk animation.
+        }
+        for (_e, steering) in cx.world.query::<(Entity, &NavSteering)>().iter() {
+            let _dir = steering.direction; // Feed into your own character controller.
+        }
+    });
+    Ok(())
+}
+```
+
+### Complete Büke example
+
+```buke
+from engine import events, NavActionStartedEvent, NavActionFinishedEvent, NavArrivedEvent
+import nav
+
+var current_anim := "idle"
+
+func play_animation(kind: int) -> str:
+    if kind == 1:
+        return "jump"
+    if kind == 4:
+        return "climb"
+    if kind == 5:
+        return "open_door"
+    return "traverse"
+
+func frame(dt: float):
+    for ev in events.read(NavActionStartedEvent):
+        current_anim = play_animation(ev.kind)
+        var steer := nav.agent_steering2(ev.entity)
+        if steer.status == 0 and steer.has_action == 1 and ev.kind == 5:
+            # Door actions always wait for the game to acknowledge completion.
+            nav.finish_action(ev.entity, ev.serial)
+    for ev in events.read(NavActionFinishedEvent):
+        current_anim = "walk"
+    for ev in events.read(NavArrivedEvent):
+        current_anim = "idle"
+```
+
+### Script API additions (`nav`)
+
+- Obstacles & links: `add_disc2`, `add_box2`, `add_cylinder3`, `add_box3`, `move_disc2`,
+  `move_box2`, `move_cylinder3`, `move_box3`, `remove_obstacle`, `set_link_enabled`. Untrusted mods
+  may mutate only their own maps and obstacles (limit: `64` live obstacles per mod); unloading a
+  module removes its obstacles.
+- Agents: `agent_state`, `agent_steering2` (`NavSteering2`), `agent_steering3` (`NavSteering3`),
+  `finish_action`, `fail_action` (trusted scripts only).
+- Host-only events: `nav.action_started` (`NavActionStartedEvent`), `nav.action_finished`
+  (`NavActionFinishedEvent`), `nav.arrived` (`NavArrivedEvent`), `nav.path_failed`
+  (`NavPathFailedEvent`).
+- `nav.valid` now also returns `4` (`VALID_BLOCKED`) when the remaining corridor is blocked.

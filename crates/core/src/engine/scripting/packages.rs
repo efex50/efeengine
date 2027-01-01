@@ -28,6 +28,9 @@
 mod assets;
 mod capabilities;
 mod consent;
+mod consent_display;
+pub mod consent_request;
+pub mod consent_store;
 #[cfg(test)]
 mod consent_tests;
 mod fingerprint;
@@ -752,6 +755,7 @@ impl Scripting {
                 let host_target = self.external_factory.as_deref().and_then(super::ExternalProviderFactory::host_target);
                 let slot = &mut self.modules[idx];
                 slot.native_selection = selection;
+                slot.provider_measurement = self.measure_providers.then(Default::default);
                 let old_ext =
                     std::mem::replace(&mut slot.external, prepared_ext.map(super::external_provider::PreparedExternal::into_slot));
                 let had_old = old_ext.is_some();

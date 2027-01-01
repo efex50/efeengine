@@ -46,6 +46,6 @@ func init():
 
 ## System sides
 
-The compiler accepts `@server_system`, `@client_system` and `@hybrid_system` on free functions (one `dt: float` or `Any` parameter, no return value, same `await`/`spawn_task` rules as `frame`) and on `@script` classes (either order with `@script`). A side decorator on `frame` is allowed. The engine runs each of them only where its side runs ([side model](../MULTIPLAYER.md#the-side-model)), in a game script as in a mod.
+The compiler accepts `@server_system`, `@client_system` and `@hybrid_system` on free functions (one `dt: float` or `Any` parameter, no return value, same `await`/`spawn_task` rules as `frame`) and on `@script` classes (either order with `@script`). A side decorator on `frame` is allowed. Untagged `frame` and untagged `@script` entries default to `Hybrid` (they run on `Server`, `Client`, and when no role is set). `init` is always role-neutral. The engine runs each of them only where its side runs ([side model](../MULTIPLAYER.md#the-side-model)), in a game script as in a mod.
 
 The engine functions are in [[engine-api]]. A complete game: `examples/coin_dash_buke/scripts/main.buke`. To declare your own components and events you need a mod: [[mods]].

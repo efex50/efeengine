@@ -6,6 +6,7 @@ pub mod ground3d;
 pub mod input;
 pub mod job_types;
 pub mod jobs;
+pub mod platformer;
 pub mod tiles;
 pub mod topdown;
 pub mod types;
@@ -24,6 +25,15 @@ pub use input::{
 };
 pub use job_types::{BakeBackend, BakeJob, BakeRequest, BakeSchedulerConfig, BakeTarget, BuildStatus};
 pub use jobs::NavBuilds;
+pub use platformer::{
+    DEFAULT_PLATFORM_MAX_ARC_TICKS, DEFAULT_PLATFORM_MAX_CANDIDATES, DEFAULT_PLATFORM_MAX_LADDERS, DEFAULT_PLATFORM_MAX_LINKS,
+    DEFAULT_PLATFORM_MAX_SOLID_VERTICES, DEFAULT_PLATFORM_MAX_SOLIDS, DEFAULT_PLATFORM_MAX_SURFACES, DEFAULT_PLATFORM_MAX_SWEEP_NODES,
+    DEFAULT_PLATFORM_MAX_ZONES, MAX_PLATFORM_FIXED_DT, MIN_PLATFORM_FIXED_DT, NormalizedLadder, NormalizedPlatform2D,
+    NormalizedPlatformLink, NormalizedSolid, NormalizedSurface, NormalizedZone2D, NormalizedZoneEffect, PLATFORM_MOVEMENT_REVISION,
+    PlatformBakeConfig, PlatformBounds, PlatformInput, PlatformInputError, PlatformLadder, PlatformLimits, PlatformLinkSpec,
+    PlatformProfile, PlatformSettingsQ, PlatformSolid, PlatformSurfaceInput, PlatformZone, PlatformZoneEffect, PlatformerJob,
+    encode_normalized_platformer, hash_normalized_platformer,
+};
 pub use tiles::{SpatialBuildJob, TileCoord, div_floor_i32, div_floor_i64};
 pub use topdown::TopDownJob;
 pub use types::{
