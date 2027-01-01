@@ -142,7 +142,8 @@ Resources a backend gets while it runs (GPU handles join it with the overlay pas
 - `window: u32`: The window this backend instance draws (0 = main). The plugin makes one instance per window that has layers; an instance shows the layers whose `Layer::window` is this (`UiTree::layers_in`) and receives only that window's input events. It is told the whole journal (`sync`) and skips what is not its own.
 - `logical_size: (f32, f32)`: Window size in logical pixels.
 - `scale_factor: f32`
-- `images: Vec<(TextureHandle, Arc<Image>)>`: The engine images (RGBA8) of the textures that `Image` nodes touched by this `sync` (created, or `Kind` changed) use. Filled by the plugin right before `sync`, empty otherwise. When a texture an `Image` node shows is replaced in `Textures`, the plugin adds the new image here and a synthesized `UiChange::Kind(node)` for every node that shows it to the `changes` of that `sync` (the journal of the tree is untouched), so a backend refreshes replaced textures the same way it handles a new image.
+- `images: Vec<(TextureHandle, Arc<Image>)>`: The engine images (RGBA8) of the textures that `Image` nodes or `Style::nine_slice` (including theme classes and states) touched by this `sync` use. Filled by the plugin right before `sync`, empty otherwise. When a texture is replaced or loaded later in `Textures`, the plugin adds the new image here and synthesizes `UiChange::Kind(node)` for `Image` nodes, `UiChange::Style(node)` for nodes using it as a 9-slice, and `UiChange::Theme` when the theme references it (the tree's journal is untouched).
+- `removed_images: Vec<TextureHandle>`: Textures previously handed to backends that were removed from `Textures` since the last `sync`. Backends drop their cached copy (and revoke object URLs on the web) and fall back to `background` (or nothing if unset).
 
 **Methods**
 

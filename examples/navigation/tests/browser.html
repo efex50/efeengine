@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Navigation collider browser test</title>
+<output id="result">Running</output>
+<script type="module">
+const result = document.querySelector("#result");
+const expected = "94c6d5d9008772dc6ac7ee7f29b2a10e85d0e515bb997f91329a0dd14b3f3479";
+const moduleUrl = new URLSearchParams(location.search).get("module") ??
+    "/dist/navigation/pkg/st/navigation_demo.js";
+try {
+    const { default: init, collider_room_hash } = await import(moduleUrl);
+    await init();
+    const actual = collider_room_hash();
+    if (actual !== expected) {
+        throw new Error(`Expected native hash ${expected}, received ${actual}`);
+    }
+    if (collider_room_hash() !== actual) {
+        throw new Error("The repeated browser bake changed the hash");
+    }
+    result.textContent = "PASS — " + actual;
+} catch (error) {
+    result.textContent = "FAIL — " + error.message;
+    throw error;
+}
+</script>
+</html>

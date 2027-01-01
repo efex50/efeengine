@@ -93,6 +93,13 @@ custom forces. All other methods use only `efeengine_core`'s math and ECS types.
   Headroom check: returns whether `controller` can stand at `standing_total_height`.
 - `fn try_resize_character(&self, controller: &mut CharacterController2D, position: Vec2, new_total_height: f32, filter: &QueryFilter2D) -> Result<Option<Vec2>, Physics2DError>`
   Resize `controller` to `new_total_height` (crouch or stand), keeping feet planted.
+- `fn insert_static_collider(&mut self, entity: Entity, collider: &Collider2D, position: Vec2, rotation: f32, scale: Vec2) -> Result<ColliderHandle, Physics2DError>`
+  Insert a standalone static (`Fixed`) collider directly into this physics world without
+  running ECS synchronization, preserving `length_unit` scaling, collision groups, and
+  one-way platform hooks.
+
+  Intended for immutable static query worlds (such as client-side character prediction)
+  built once per geometry epoch in deterministic collider-id order.
 - `fn body_handle(&self, entity: Entity) -> Option<RigidBodyHandle>`
   Raw Rapier rigid-body handle for an entity, if synced.
 - `fn collider_handle(&self, entity: Entity) -> Option<ColliderHandle>`

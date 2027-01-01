@@ -5,7 +5,7 @@ and convex polygon meshes, 3D ground and top-down 2D generation, cooperative/wor
 transactional publication, `.efnav` v1.0 binary assets with steppable untrusted-file validation and
 streaming I/O, bounded nearest-point lookup, incremental weighted A* search, funnel smoothing, the
 runtime `Navigation` scheduler plugin, debug line extraction, and an optional `nav` Büke scripting
-bridge (WP0, WP1, WP3, WP4, WP5, WP6, WP7, WP8, WP11 and WP13 of
+bridge (WP0, WP1, WP3, WP4, WP5, WP6, WP7, WP8, WP9, WP11 and WP13 of
 `docs/reports/2026-12-31-navigation.md`).
 
 Depends on `efeengine-core` (`default-features = false`), `efeengine-platform`, `blake3`
@@ -13,9 +13,10 @@ Depends on `efeengine-core` (`default-features = false`), `efeengine-platform`, 
 (`src/scripting/` and `NavigationPlugin::with_scripts`), `draw2d` (bridge to `DebugDraw2D`, enables
 `efeengine-core/client`) and `draw3d` (bridge to `DebugLines3D`, adds `efeengine-render3d`). A server
 uses neither of the last two.
-Physics/scene adapters (WP9), platformer baking (WP10) and ECS agent following /
-dynamic obstacles (WP12) belong to later packages. The WP6 review and outstanding acceptance
-checks are in [Our baker](../../docs/reports/navigation-baker-evaluation.md#our-baker).
+The optional `physics2d` and `physics3d` features use headless physics crates and `libm`.
+The optional `scene3d` feature uses the renderer crate for published CPU-side model data.
+Platformer baking (WP10) and ECS agent following / dynamic obstacles (WP12) belong to later
+packages. The WP6 review is in [Our baker](../../docs/reports/navigation-baker-evaluation.md#our-baker).
 
 ## Modules (acyclic DAG)
 
@@ -76,6 +77,18 @@ src/
 │       ├── subdivide.rs # Adaptive floor-divided quadtree subdivision with `clearance_proven` fast path and zone overlays
 │       ├── mesh_check.rs # Per-region/per-transition incremental validation and BVH-accelerated 2D link snapping
 │       └── mesh.rs     # Deterministic greedy rectangle merge, O(n log n) sweep portal construction, link snapping and incremental `NavMesh` assembly
+├── adapters/          # Optional synchronized collider and static model extraction (WP9)
+│   ├── error.rs       # Adapter errors and skip reasons
+│   ├── filter.rs      # Source selection, area, group and required-source policy
+│   ├── gather.rs      # Limits, immutable snapshot validation, stepped conversion and content revision
+│   ├── curves.rs      # Deterministic circumscribed subdivision limits
+│   ├── physics.rs     # Shared Rapier capture and filter rules
+│   ├── physics2d.rs   # Grid-enclosed obstacles and candidate platform edges
+│   ├── physics2d/outline.rs # Conservative grid hull
+│   ├── triangles.rs   # Canonical winding-preserving triangle records
+│   ├── physics3d.rs   # Collider triangulation, including compound and heightfield traversal
+│   ├── physics3d/round.rs # Steppable circumscribed round geometry
+│   └── scene3d.rs     # Pinned CPU model revisions, static transforms and mirrored winding
 ├── query/
 │   ├── mod.rs
 │   ├── filter.rs       # `NavFilter`, `AREA_COST_ONE_Q8`, area/capability/link checks
@@ -116,10 +129,15 @@ Imports flow strictly downward: `error` / `ids` → `units` → `config` → `ge
 `decode` / `validate` → `stream` → `mod`) → `debug` / `scripting` (`state` →
 `wire` → `maps` / `queries` → `pump` → `mod`) → `plugin` → `lib`.
 
+Adapters depend on bake input types. Bake, graph and runtime code never import adapters.
+
 ## Tests
 
 ```text
 tests/
+├── physics2d_adapter.rs # Rapier query oracle, top-down hash, filters, limits and revision
+├── physics3d_adapter.rs # Parented shape volumes, budgets, and compound fixture
+├── scene3d_adapter.rs   # Headless asset snapshots, winding and diagnostics
 ├── fixtures/assets/      # Committed `.efnav` v1.0 golden fixtures (empty, two-room top-down, 3D waypoints, platform 2D)
 ├── fixtures/graph/mod.rs # Copied Adana Dust2 & Assault graphs, 2D hole room and U-room builders
 ├── asset.rs              # WP5: golden fixtures, determinism, random round-trips across all 3 modes, optional `TILE`/unknown sections

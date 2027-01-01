@@ -1,0 +1,42 @@
+[package]
+name = "physics-bench"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Determinism and performance benchmark suite (C5) for efeengine-physics2d, efeengine-physics3d, and efeengine-net-physics."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "physics-bench"
+path = "src/main.rs"
+
+[features]
+default = []
+# Enable Rapier/Parry `enhanced-determinism` on both physics crates.
+# Build default and enhanced-determinism in separate invocations to avoid Cargo feature unification.
+enhanced-determinism = [
+    "efeengine-physics2d/enhanced-determinism",
+    "efeengine-physics3d/enhanced-determinism",
+]
+
+[dependencies]
+efeengine-core = { path = "../../crates/core", default-features = false }
+efeengine-net-physics = { path = "../../crates/net-physics", features = ["dim2", "dim3"] }
+efeengine-physics2d = { path = "../../crates/physics2d" }
+efeengine-physics3d = { path = "../../crates/physics3d" }
+efeengine-platform = { path = "../../crates/platform" }
+libm = "0.2.16"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.130"
+
+# Not a guarded runtime crate (docs/PLATFORM.md, "Boundary"): CLI reads/writes JSON files.
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
+

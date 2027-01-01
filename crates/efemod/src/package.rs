@@ -6,7 +6,10 @@ use crate::container;
 use crate::error::PackageError;
 use crate::limits::ReadLimits;
 use crate::manifest::Manifest;
-use crate::native::{NATIVE_DESCRIPTOR_ENTRY, NATIVE_ENTRY_PREFIX, NativePackage, check_native_against_module, validate_native_descriptor};
+use crate::native::{
+    NATIVE_DESCRIPTOR_ENTRY, NATIVE_ENTRY_PREFIX, NativePackage, check_fallback_matches_descriptor, check_native_against_module,
+    validate_native_descriptor,
+};
 use crate::systems::validate_systems;
 
 const ASSETS: &str = "assets/";
@@ -131,7 +134,11 @@ impl Package {
             }
             let descriptor =
                 validate_native_descriptor(&manifest.id, &manifest.version.to_string(), native_manifest, &descriptor_bytes, &embedded)?;
-            check_native_against_module(&descriptor, &module)?;
+            if native_manifest.has_fallback {
+                check_fallback_matches_descriptor(&descriptor, &module)?;
+            } else {
+                check_native_against_module(&descriptor, &module)?;
+            }
             (Some(NativePackage { descriptor, descriptor_bytes, embedded }), ignored.into_iter().map(|(_, n)| n).collect())
         } else {
             let mut all_ignored = ignored;

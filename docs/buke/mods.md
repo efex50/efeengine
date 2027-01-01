@@ -83,6 +83,8 @@ func frame(dt: float):
 
 `@provide` takes and returns numbers, `bool`, `Entity`, `str`, `bytes`, vectors and engine structs. Lists, dicts and your classes cannot cross between mods.
 
+A native mod with a portable EFVM fallback uses the same imports with no platform checks or `cfg` branches. If an optional native mod has no library for the current platform and no fallback, calling one of its imports traps with a readable message saying the provider is unavailable.
+
 Another mod uses them by the mod's id, after listing it in `[dependencies]`:
 
 ```buke mod

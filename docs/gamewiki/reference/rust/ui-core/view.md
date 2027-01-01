@@ -118,6 +118,7 @@ handlers. Built by the constructor functions of `view` (`text`, `button`,
 - `fn min_height(self, v: f32) -> Self`
 - `fn max_height(self, v: f32) -> Self`
 - `fn background(self, v: impl Into<Color>) -> Self`
+- `fn nine_slice(self, v: impl Into<NineSliceStyle>) -> Self`
 - `fn border(self, v: impl Into<Border>) -> Self`
 - `fn text_color(self, v: impl Into<Color>) -> Self`
 - `fn font_size(self, v: f32) -> Self`

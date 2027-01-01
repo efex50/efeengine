@@ -80,8 +80,9 @@ pub mod mods {
         ApprovalPolicy, ApprovedDependency, ApprovedLibrarySource, ApprovedProviderRequest, AssetHandler, BoundConsent, CapabilityInfo,
         ConsentDecision, ConsentError, DefaultPolicy, ExternalProvider, ExternalProviderFactory, Grant, LoadError, LoadInput, LoadReport,
         Loaded, MAX_CONSENT_BYTES, ModBody, ModComponent, ModError, ModItem, ModOptions, ModOverride, ModPolicy, ModRequest, ModSource,
-        NATIVE_PERMISSION, NativeMode, PackageInfo, Preset, PresetPolicy, ProviderError, ProviderStats, Reloaded, RiskLevel, SpawnedBy,
-        UnloadReport, approve_mod, capability_catalog, capability_info, load_approved_mod,
+        NATIVE_PERMISSION, NativeBackend, NativeMode, NativeSelection, NativeSelectionReason, PackageInfo, Preset, PresetPolicy,
+        ProviderError, ProviderStats, Reloaded, RiskLevel, SpawnedBy, UnloadReport, approve_mod, capability_catalog, capability_info,
+        load_approved_mod,
     };
 }
 

@@ -123,6 +123,12 @@ pub trait ExternalProvider: Send {
 
 /// Host-installed factory that turns an approved native package request into an [`ExternalProvider`].
 pub trait ExternalProviderFactory: Send + Sync {
+    /// Returns the host target triple supported by this factory (for example `x86_64-unknown-linux-gnu`),
+    /// or `None` if unknown or unsupported on this platform.
+    fn host_target(&self) -> Option<&str> {
+        None
+    }
+
     /// Prepares a provider instance without committing it to the scripting registry.
     fn prepare(&self, request: &ApprovedProviderRequest<'_>) -> Result<Box<dyn ExternalProvider>, ProviderError>;
 }

@@ -4,13 +4,21 @@ version = "0.1.0"
 publish = false
 edition = "2024"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [[bin]]
 name = "native_mod"
 path = "src/main.rs"
 
 [dependencies]
 efeengine-core = { path = "../../crates/core", default-features = false, features = ["efa", "buke"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 efe-native-host = { path = "../../crates/efe-native-host" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.130"
 
 # Not a guarded runtime crate (docs/PLATFORM.md, "Boundary").
 [lints.clippy]

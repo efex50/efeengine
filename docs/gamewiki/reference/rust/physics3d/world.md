@@ -250,6 +250,15 @@ custom forces. All other methods use only `efeengine_core`'s math and ECS types.
   Rays use `solid = true`, so a `center` inside an obstacle matching `occlusion_filter`
   blocks everything behind that obstacle.
 
+**Methods: world_static**
+
+- `fn insert_static_collider(&mut self, entity: Entity, collider: &Collider3D, position: Vec3, rotation: Quat, scale: Vec3) -> Result<ColliderHandle, Physics3DError>`
+  Insert a standalone static (`Fixed`) collider directly into this physics world without
+  running ECS synchronization, preserving collision groups, surface properties, and scale.
+
+  Intended for immutable static query worlds (such as client-side character prediction)
+  built once per geometry epoch in deterministic collider-id order.
+
 Implements `Default`.
 
 ## Physics3DConfig

@@ -318,24 +318,115 @@ fn to_vm_api_type(ty: &efe_native_abi::types::ApiType) -> VmApiType {
     }
 }
 
+fn to_vm_struct_desc(lay: &efe_native_abi::types::LayoutDesc, owner: &str) -> StructDesc {
+    StructDesc {
+        name: lay.name.clone(),
+        size: lay.size,
+        align: lay.align,
+        fields: lay.fields.iter().map(|f| VmFieldDesc::new(f.name.clone(), f.offset, to_vm_prim(f.ty), f.count)).collect(),
+        doc: String::new(),
+        owner: owner.to_string(),
+        component: None,
+        readonly: false,
+    }
+}
+
+/// Returns an augmented [`efevm::api::ApiIndex`] containing any mod-defined struct layouts from
+/// `desc` that are absent from `api` (checking exact layout equality when both define a struct).
+///
+/// Returns `Ok(None)` when `desc` adds no new layouts, so callers can pass `api` unchanged and
+/// preserve any `efe.api` index hash.
+pub fn augment_api_for_native(
+    api: Option<&efevm::api::ApiIndex>,
+    _mod_id: &str,
+    desc: &NativeDescriptor,
+) -> Result<Option<efevm::api::ApiIndex>, String> {
+    let mut missing = Vec::new();
+    for lay in &desc.layouts {
+        if let Some(existing) = api.and_then(|a| a.struct_type(&lay.name)) {
+            if !efemod::native_layout_matches(lay, existing) {
+                return Err(format!(
+                    "{NATIVE_DESCRIPTOR_ENTRY}: struct layout `{}` disagrees with the API index (descriptor: size {}, align {}, {} field(s); API index: size {}, align {}, {} field(s))",
+                    lay.name,
+                    lay.size,
+                    lay.align,
+                    lay.fields.len(),
+                    existing.size,
+                    existing.align,
+                    existing.fields.len()
+                ));
+            }
+        } else {
+            missing.push(lay);
+        }
+    }
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let mut augmented = api.cloned().unwrap_or_default();
+    if !augmented.game.is_empty() {
+        for ty in &mut augmented.types {
+            if ty.owner.is_empty() {
+                ty.owner.clone_from(&augmented.game);
+            }
+        }
+        // Keep `d.owner` empty for newly added mod-owned structs (`efe-wasm` fills empty owners
+        // from `index.game`, which is informational and not part of `ApiIndex::hash`).
+        augmented.game.clear();
+    }
+    for lay in missing {
+        augmented.types.push(to_vm_struct_desc(lay, ""));
+    }
+    augmented.types.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Some(augmented))
+}
+
+/// Builds [`efe_wasm::TranslateOptions`] for a format 3 `.wasm` fallback module.
+///
+/// If the `.wasm` file already carries an `efe.provide` custom section or `mod.toml` declares
+/// `[[provide]]` / `[[provide_event]]`, those are used as usual and later checked against `desc`
+/// with [`efemod::check_fallback_matches_descriptor`]. Otherwise, provide records are derived
+/// directly from `desc.functions` (expecting `efe_provide_<name>` exports) and `[build] scratch`
+/// is required whenever any parameter is `str`, `bytes`, or a struct.
+#[cfg(feature = "wasm")]
+pub fn wasm_fallback_options(p: &super::PreparedMod, desc: &NativeDescriptor, wasm: &[u8]) -> Result<efe_wasm::TranslateOptions, String> {
+    if !p.provides.is_empty() || !p.events.is_empty() || efe_wasm::has_provide_section(wasm).map_err(|e| e.to_string())? {
+        return Ok(efe_wasm::TranslateOptions { fallback: super::to_fallback(p), ..Default::default() });
+    }
+    let needs_scratch = desc.functions.iter().any(|f| {
+        f.params.iter().any(|pa| {
+            matches!(
+                pa.ty,
+                efe_native_abi::types::ApiType::Str | efe_native_abi::types::ApiType::Bytes | efe_native_abi::types::ApiType::Struct(_)
+            )
+        })
+    });
+    if needs_scratch && p.build.scratch.is_none() {
+        return Err(format!(
+            "{NATIVE_DESCRIPTOR_ENTRY}: native fallback `{}` uses str/bytes/struct parameters and needs `[build] scratch = <bytes>` in mod.toml (or an `efe.provide` scratch record)",
+            p.entry
+        ));
+    }
+    let provides = desc
+        .functions
+        .iter()
+        .map(|f| efe_wasm::FallbackProvide {
+            name: f.name.clone(),
+            export: format!("efe_provide_{}", f.name),
+            doc: f.doc.clone(),
+            params: f.params.iter().map(|pa| VmParam::new(pa.name.clone(), to_vm_api_type(&pa.ty))).collect(),
+            results: f.results.iter().map(|r| VmParam::new(r.name.clone(), to_vm_api_type(&r.ty))).collect(),
+        })
+        .collect();
+    let fallback = efe_wasm::Fallback { provides, events: Vec::new(), scratch: p.build.scratch };
+    Ok(efe_wasm::TranslateOptions { fallback, ..Default::default() })
+}
+
 /// Generates a verified EFVM provider stub module matching `desc`'s exact structs and exported
 /// function signatures, where every stub body traps deterministically with `Unreachable`.
 pub fn generate_stub(desc: &NativeDescriptor) -> Result<Module, String> {
     let mut mb = ModuleBuilder::new();
-    let structs: Vec<StructDesc> = desc
-        .layouts
-        .iter()
-        .map(|lay| StructDesc {
-            name: lay.name.clone(),
-            size: lay.size,
-            align: lay.align,
-            fields: lay.fields.iter().map(|f| VmFieldDesc::new(f.name.clone(), f.offset, to_vm_prim(f.ty), f.count)).collect(),
-            doc: String::new(),
-            owner: String::new(),
-            component: None,
-            readonly: false,
-        })
-        .collect();
+    let structs: Vec<StructDesc> = desc.layouts.iter().map(|lay| to_vm_struct_desc(lay, "")).collect();
     let mut provides = Vec::with_capacity(desc.functions.len());
     for func in &desc.functions {
         let params: Vec<VmParam> = func.params.iter().map(|p| VmParam::new(p.name.clone(), to_vm_api_type(&p.ty))).collect();

@@ -73,12 +73,12 @@ fn validate_invariants(c: &BoundConsent) -> Result<(), ConsentError> {
                 return fmt_err("native_library_hash: required when native_mode is `in_process`");
             }
         }
-        NativeMode::Off => {
+        NativeMode::Off | NativeMode::WasmOnly => {
             if c.native_target.is_some() {
-                return fmt_err("native_target: must be null when native_mode is `off`");
+                return fmt_err(format!("native_target: must be null when native_mode is `{}`", c.native_mode.as_str()));
             }
             if c.native_library_hash.is_some() {
-                return fmt_err("native_library_hash: must be null when native_mode is `off`");
+                return fmt_err(format!("native_library_hash: must be null when native_mode is `{}`", c.native_mode.as_str()));
             }
         }
     }
@@ -341,8 +341,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<BoundConsent, ConsentError> {
 
     let native_mode = match req_str(root, "native_mode", "root")? {
         "off" => NativeMode::Off,
+        "wasm_only" => NativeMode::WasmOnly,
         "in_process" => NativeMode::InProcess,
-        other => return fmt_err(format!("native_mode: unsupported mode `{other}` (expected `off` or `in_process`)")),
+        other => return fmt_err(format!("native_mode: unsupported mode `{other}` (expected `off`, `wasm_only`, or `in_process`)")),
     };
     let native_target = req_opt_str(root, "native_target", "root")?.map(str::to_string);
     let native_library_hash = match req_opt_str(root, "native_library_hash", "root")? {

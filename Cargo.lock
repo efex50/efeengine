@@ -1839,8 +1839,11 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "efeengine-core",
+ "efeengine-physics2d",
+ "efeengine-physics3d",
  "efeengine-platform",
  "efeengine-render3d",
+ "libm",
  "thiserror 2.0.21",
 ]
 
@@ -1852,6 +1855,7 @@ dependencies = [
  "efeengine-multiplayer",
  "efeengine-physics2d",
  "efeengine-physics3d",
+ "libm",
  "log",
  "thiserror 2.0.21",
 ]
@@ -1869,6 +1873,7 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-physics3d",
+ "libm",
  "rapier2d",
  "thiserror 2.0.21",
 ]
@@ -1878,6 +1883,7 @@ name = "efeengine-physics3d"
 version = "0.1.0"
 dependencies = [
  "efeengine-core",
+ "libm",
  "rapier3d",
  "thiserror 2.0.21",
 ]
@@ -3826,6 +3832,7 @@ version = "0.1.0"
 dependencies = [
  "efe-native-host",
  "efeengine-core",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -3834,6 +3841,7 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-navigation",
+ "efeengine-physics2d",
  "efeengine-platform",
  "efeengine-render3d",
  "efeengine-ui",
@@ -4479,6 +4487,21 @@ checksum = "b4c5cc86750666a3ed20bdaf5ca2a0344f9c67674cae0515bec2da16fbaa47db"
 dependencies = [
  "fixedbitset",
  "indexmap",
+]
+
+[[package]]
+name = "physics-bench"
+version = "0.1.0"
+dependencies = [
+ "efeengine-core",
+ "efeengine-net-physics",
+ "efeengine-physics2d",
+ "efeengine-physics3d",
+ "efeengine-platform",
+ "libm",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

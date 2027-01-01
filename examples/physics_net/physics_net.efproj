@@ -4,6 +4,11 @@
     <Name>Physics Net</Name>
     <Package>physics_net</Package>
     <Example></Example>
+    <StartScene>scenes/start.ron</StartScene>
     <EngineVersion>1</EngineVersion>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Scene Include="scenes/start.ron" />
+  </ItemGroup>
 </Project>

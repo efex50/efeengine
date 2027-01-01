@@ -322,6 +322,120 @@ weighted `Zone2` overlays (higher `priority` wins, then higher `source_id`, then
 - **Empty results:** A radius larger than every walkable span succeeds with 0 regions and records
   a `BakeDiagnostic`.
 
+## From colliders and models
+
+Enable `physics2d`, `physics3d` or `scene3d` on `efeengine-navigation` to read that source.
+The default build has no physics or renderer dependency. The physics features also work on
+headless servers. The scene feature links the renderer crate for its model data and runs without
+a GPU device.
+
+### Top-down 2D and platform support
+
+Call after `physics2d_sync` in `PreUpdate` or `physics2d_step` in `FixedUpdate`. Both run at
+`order::PHYSICS`. With a manually managed `Physics2D`, call `physics.sync(world)` first.
+Earlier calls see the last synchronized physics pose and shape, which may lag ECS edits.
+Attached colliders use their synchronized parent body and local offset. Scaling is already
+applied by physics. The adapters report rejected reflections and cyclic parent chains as invalid.
+
+```rust
+use efeengine_core::hecs::World;
+use efeengine_navigation::{Polygon2, Quantizer, TopDownInput};
+use efeengine_navigation::adapters::{AdapterError, AdapterLimits, SourceFilter};
+use efeengine_navigation::adapters::physics2d::{Capture2D, capture};
+use efeengine_physics2d::Physics2D;
+
+fn room(world: &World, physics: &Physics2D) -> Result<TopDownInput, AdapterError> {
+    let grid = Quantizer::meters();
+    let walls = capture(world, physics, Capture2D::new(grid, 0.02),
+        AdapterLimits::default(), SourceFilter::default())?.finish()?;
+    Ok(walls.into_top_down(vec![Polygon2::rect(-10., -10., 10., 10., 0, 0)]))
+}
+```
+
+Use the same quantizer when baking. Circular shapes are circumscribed within the curve tolerance
+before the obstacle rings are enclosed on the integer grid. Grid enclosure adds up to a grid
+square's diagonal to that bound. Segments, polylines and heightfields are thickened into closed
+quads with a configurable half thickness of at least one quantum. Each polyline edge becomes
+a wall, so the interior of a closed polyline stays open. Triangle mesh pieces may overlap.
+Read the `Geometry2D::Surface` records for upward-facing platform support candidates with
+normals, one-way flags, area and source IDs. These candidates and solid outlines are inputs
+for platformer generation. They describe geometry only.
+
+### 3D physics
+
+Call after `physics3d_sync` in `PreUpdate` or `physics3d_step` in `FixedUpdate`, at
+`order::PHYSICS`. With manual physics, call `physics.sync(world)` first. Earlier calls
+see the previous synchronized state. The adapter uses the actual scaled collider and its
+effective world pose, including compound parts. Heightfield diagonals and triangle mesh winding
+come from Rapier. Primitives and hulls emit outward-facing triangles.
+
+```rust
+use efeengine_core::hecs::World;
+use efeengine_navigation::adapters::{AdapterError, AdapterLimits, NavTriangle, SourceFilter};
+use efeengine_navigation::adapters::physics3d::capture;
+use efeengine_physics3d::Physics3D;
+
+fn ground(world: &World, physics: &Physics3D) -> Result<Vec<NavTriangle>, AdapterError> {
+    let captured = capture(world, physics, 0.02, AdapterLimits::default(), SourceFilter::default())?;
+    Ok(captured.finish()?.geometry)
+}
+```
+
+Feed each `NavTriangle` into the ground baker's triangle input using its three world-space
+`vertices`, `area` and `source_id`. Use automatic surface classification for collider geometry so
+steep faces can still block clearance. The baker quantizes and hashes its own input together with
+the profile, zones and links.
+
+### Static scene models
+
+Call after `propagate_transforms` at `order::TRANSFORM` in `PostUpdate`, after
+`render3d_loading` publishes models in `PreUpdate` at `order::EARLY`. Before propagation, a
+published global transform may still describe the previous frame. Headless tools without
+propagation can resolve an authoritative 3D transform chain directly. Attach `NavStatic` and
+`Transform3D` to a model instance, or pass an entity-and-selection list to `capture_selected`.
+Any ECS tag can drive that list.
+
+```rust
+use efeengine_core::hecs::World;
+use efeengine_core::prelude::{MeshHandle, Transform3D};
+use efeengine_navigation::adapters::{AdapterError, AdapterLimits, NavTriangle};
+use efeengine_navigation::adapters::scene3d::{NavStatic, capture};
+use efeengine_render3d::Assets3D;
+
+fn scene(assets: &Assets3D, handle: MeshHandle) -> Result<Vec<NavTriangle>, AdapterError> {
+    let mut world = World::new();
+    world.spawn((handle, Transform3D::default(), NavStatic { area: 3, required: true }));
+    Ok(capture(&world, assets, AdapterLimits::default())?.finish()?.geometry)
+}
+```
+
+The adapter pins the published model from `Assets3D::snapshot()`, applies entity-world and
+node-global matrices, and reverses winding for a mirrored transform. An initial load in progress
+returns `AdapterError::NotReady`. Animated, skinned, interpolated and singular sources are
+reported as invalid. Use static proxy meshes for these objects. Triangles without area are left out
+without dropping the model they belong to.
+
+### Filters, limits and incremental extraction
+
+By default, physics sources include enabled fixed-body and standalone colliders that pass mutual
+collision groups. Set `SourceFilter` to include sensors, one-way colliders, dynamic bodies,
+kinematic bodies or disabled optional colliders. Default group masks match any compatible nonzero
+group. The game's predicate can further exclude entities, assign areas or supply stable IDs.
+Required entities with missing, invalid or disabled geometry return an error. Review
+`SourceReport::skipped` for optional sources.
+
+`capture` takes a bounded census of candidate sources. It copies poses and shares immutable
+Rapier shapes and model buffers. `AdapterLimits` limits candidate count, vertex references,
+triangle count, curve segments and conversion work. Conversion walks large meshes and compounds
+incrementally. Use `finish()` for a one-shot extraction. Across live frames, call `capture`
+again with the same selection and settings, and pass the new capture to
+`job.step_checked(BakeBudget::work(128), &current)`. A changed snapshot returns
+`AdapterError::Changed`. Restart from the latest capture, or discard the job if refreshing the
+capture fails. Dropping the job cancels it.
+
+Use `SourceTracker::observe(gathered.input_hash)` to advance the revision and schedule a rebake
+only when the selected content changes. Movement of excluded sources has no effect. The geometry hash excludes spawn order, step budget and runtime entity IDs.
+
 ## Büke scripting (`nav`)
 
 Design section 15 defines no baking or top-down generation functions for scripts (and explicitly
@@ -435,3 +549,5 @@ draw them, each behind a Cargo feature, so that a server build gets no renderer:
 layers and for the work per tick. Press `M` in the `TopDown2D` scene to switch between the authored
 polygon mesh and `assets/navigation/topdown-room.efnav`, loaded asynchronously via
 `NavBuilds::request_asset` and verified against the outline's canonical source hash.
+
+Press `6` or launch the demo with `?mode=colliders2d` for the map baked from synchronized physics walls.

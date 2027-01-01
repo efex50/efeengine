@@ -169,12 +169,27 @@ Rules checked against the module by the reader (`PackageError::Manifest`):
 - in format version `3`, `efemod::validate_native_descriptor` checks `native/descriptor.json`
   (UTF-8, ≤ 256 KiB, valid ABI v1 descriptor schema, BLAKE3 hash matching `descriptor_hash`,
   `id`/`version`/`abi` matching the manifest, exact 1:1 platform table match, no undeclared
-  `native/` entries, and embedded library size + BLAKE3 hash). `efemod::check_native_against_module`
-  checks that any section-13 struct or provide sharing a name with the descriptor agrees in layout
-  and signature. External libraries are verified later by the loader using the pure function
-  `efemod::verify_external_library(entry, bytes)` (errors name the file and both hashes). Until
-  the native loader and consent flow (D0/D4) exist, `efeengine-core` refuses format `3` packages
-  and native mod folders with a clear error without loading them partly.
+  `native/` entries, and embedded library size + BLAKE3 hash).
+  - **`required` semantics:** `required = true` means a working native library implementation is
+    **mandatory**: browsers (`wasm32`), `WasmOnly`, `Off`, and hosts whose target triple is absent
+    from `native.platforms` must refuse the package even when `has_fallback = true`. Portable mods
+    should set `required = false` and supply a verified EFVM fallback (`has_fallback = true`).
+  - **Fallback & stub matching:** when `has_fallback = true`,
+    `efemod::check_fallback_matches_descriptor` requires `module.efvm`'s section-13 interface to
+    match `native/descriptor.json` **exactly** (same set of struct layouts with identical size,
+    alignment, field names, offsets, counts, and primitive types; same set of provided functions
+    with identical names, parameter names/types, and result names/types; no missing or extra
+    entries). When `has_fallback = false`, `efemod::check_native_against_module` checks entries
+    sharing a name (allowing stubs or Büke glue); an optional mod without a library for the host
+    target and without a fallback loads its verified unavailable-provider stub, whose calls trap
+    with a readable message naming `<mod>.<fn>` and the reason.
+  - External libraries are verified by the loader using the pure function
+    `efemod::verify_external_library(entry, bytes)` (errors name the file and both hashes). A
+    refused, missing, or changed library never falls back silently unless the approval allows it.
+  - Fallbacks and unavailable stubs need no native approval and run under ordinary script
+    permissions (including `user_provided` forcing `jit = false`). Without an installed
+    `ExternalProviderFactory`, approved `InProcess` format `3` packages are refused with
+    `"this build has no native loader"`.
 namespace versions, and the loader reports incompatibilities from there by name.
 
 ## 4. `mod.toml` (the authoring manifest)

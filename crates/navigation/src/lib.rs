@@ -15,7 +15,7 @@
 //!   `DebugLines3D` (`draw3d`) renderer bridges (WP13).
 //!
 //! All predicates, distances, costs, tie-breaking keys and scheduling decisions are deterministic
-//! across native targets and `wasm32`. 3D baking, physics/scene adapters, platformer baking,
+//! across native targets and `wasm32`. 3D baking, platformer baking,
 //! ECS agent following and dynamic obstacles live in subsequent work packages.
 
 // Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
@@ -23,6 +23,8 @@
 // A panic takes the game down: handle the case, or `expect` with the invariant named.
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
+#[cfg(any(feature = "physics2d", feature = "physics3d", feature = "scene3d"))]
+pub mod adapters;
 pub mod asset;
 pub mod bake;
 pub mod config;

@@ -496,3 +496,93 @@ fn mutated_format3_packages_never_panic() {
         let _ = Package::read(&b, &lim);
     }
 }
+
+#[test]
+fn fallback_module_must_match_descriptor_exactly() {
+    let (mut manifest, valid_module, desc_bytes, embedded) = mixed_fixture();
+    manifest.native.as_mut().unwrap().has_fallback = true;
+    let lim = ReadLimits::default();
+
+    // Valid fallback passes Package::read.
+    let ok = Package::write_with_native(&manifest, &valid_module, None, &BTreeMap::new(), Some((&desc_bytes, &embedded))).unwrap();
+    let pkg = Package::read(&ok, &lim).expect("exact fallback matches");
+    assert!(pkg.manifest.native.as_ref().unwrap().has_fallback);
+
+    // Module with no section 13 interface fails.
+    let mut mb = ModuleBuilder::new();
+    let mut fb = FunctionBuilder::new(0);
+    fb.ret(0);
+    let f = mb.add_func(FuncType::new([], []), fb);
+    mb.export_func("noop", f);
+    let no_iface = mb.finish().unwrap().encode();
+    let bytes = Package::write_with_native(&manifest, &no_iface, None, &BTreeMap::new(), Some((&desc_bytes, &embedded))).unwrap();
+    assert!(Package::read(&bytes, &lim).unwrap_err().to_string().contains("missing its section 13 interface"));
+
+    // Missing export (empty interface) fails.
+    let mut mb = ModuleBuilder::new();
+    mb.interface(Interface::default());
+    let empty_iface = mb.finish().unwrap().encode();
+    let bytes = Package::write_with_native(&manifest, &empty_iface, None, &BTreeMap::new(), Some((&desc_bytes, &embedded))).unwrap();
+    assert!(Package::read(&bytes, &lim).unwrap_err().to_string().contains("missing struct layout `Vec3`"));
+
+    // Wrong param name fails.
+    let build_with = |param_name: &str, result_name: &str, extra_fn: bool, extra_struct: bool| -> Vec<u8> {
+        let mut mb = ModuleBuilder::new();
+        let mut fb = FunctionBuilder::new(2);
+        fb.unreachable();
+        let f = mb.add_func(FuncType::new([ValType::I64, ValType::I64], [ValType::F32]), fb);
+        mb.export_func("efe_provide_dot", f);
+        let mut structs = vec![StructDesc {
+            name: "Vec3".into(),
+            size: 12,
+            align: 4,
+            fields: vec![FieldDesc::new("x", 0, Prim::F32, 1), FieldDesc::new("y", 4, Prim::F32, 1), FieldDesc::new("z", 8, Prim::F32, 1)],
+            doc: String::new(),
+            owner: String::new(),
+            component: None,
+            readonly: false,
+        }];
+        if extra_struct {
+            structs.push(StructDesc {
+                name: "Extra".into(),
+                size: 4,
+                align: 4,
+                fields: vec![FieldDesc::new("v", 0, Prim::I32, 1)],
+                doc: String::new(),
+                owner: String::new(),
+                component: None,
+                readonly: false,
+            });
+        }
+        let mut provides = vec![Provide {
+            name: "dot".into(),
+            func: f,
+            doc: "Return the dot product.".into(),
+            params: vec![Param::new(param_name, ApiType::Struct("Vec3".into())), Param::new("b", ApiType::Struct("Vec3".into()))],
+            results: vec![Param::new(result_name, ApiType::F32)],
+        }];
+        if extra_fn {
+            let mut efb = FunctionBuilder::new(0);
+            efb.unreachable();
+            let ef = mb.add_func(FuncType::new([], []), efb);
+            mb.export_func("efe_provide_extra", ef);
+            provides.push(Provide { name: "extra".into(), func: ef, doc: "Extra function.".into(), params: vec![], results: vec![] });
+        }
+        mb.memory(1, Some(1));
+        mb.interface(Interface { structs, provides, events: Vec::new(), scratch: Some((0, 64)) });
+        mb.finish().unwrap().encode()
+    };
+
+    for (mod_bytes, needle) in [
+        (build_with("lhs", "result", false, false), "name mismatch"),
+        (build_with("a", "out", false, false), "name mismatch"),
+        (build_with("a", "result", true, false), "unexpected function `extra`"),
+        (build_with("a", "result", false, true), "unexpected struct layout `Extra`"),
+        (stub_module(true, false), "type mismatch"),
+        (stub_module(false, true), "fallback struct layout `Vec3`"),
+    ] {
+        let bytes = Package::write_with_native(&manifest, &mod_bytes, None, &BTreeMap::new(), Some((&desc_bytes, &embedded))).unwrap();
+        let err = Package::read(&bytes, &lim).unwrap_err().to_string();
+        assert!(err.contains(needle), "expected `{needle}` in `{err}`");
+    }
+}

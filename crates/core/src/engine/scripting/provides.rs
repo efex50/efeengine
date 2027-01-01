@@ -36,6 +36,8 @@ pub(crate) struct ProvideMeta {
     pub bad_struct: Option<String>,
     /// Index into the slot's approved `NativeDescriptor::functions` when backed by an external provider.
     pub external_fn: Option<u32>,
+    /// Readable explanation when this provide belongs to an unavailable optional native stub.
+    pub unavailable_msg: Option<Arc<str>>,
 }
 
 /// Reusable temporary buffers for cross-mod calls that copy `str`, `bytes` or `&Struct` arguments.
@@ -63,11 +65,17 @@ impl ProvideScratch {
 ///
 /// When `external_fns` is provided (sorted `(name, descriptor_functions_index)` pairs from an
 /// approved external provider), matching provides route through `external_provider::call_provide`.
-pub(crate) fn build_provides(module: &Module, external_fns: Option<&[(String, u32)]>) -> Vec<Arc<ProvideMeta>> {
+/// When `unavailable_msg` is provided, every provide traps with a readable unavailable-provider message.
+pub(crate) fn build_provides(
+    module: &Module,
+    external_fns: Option<&[(String, u32)]>,
+    unavailable_msg: Option<&str>,
+) -> Vec<Arc<ProvideMeta>> {
     let Some(iface) = module.data().interface.as_ref() else {
         return Vec::new();
     };
     let scratch = iface.scratch.map_or((0, 0), |(o, n)| (o, n as u64));
+    let unavail: Option<Arc<str>> = unavailable_msg.map(Arc::from);
     let mut out = Vec::with_capacity(iface.provides.len());
     for p in &iface.provides {
         let mut params = Vec::with_capacity(p.params.len());
@@ -111,7 +119,17 @@ pub(crate) fn build_provides(module: &Module, external_fns: Option<&[(String, u3
             let pos = fns.binary_search_by(|(n, _)| n.as_str().cmp(p.name.as_str())).ok()?;
             Some(fns[pos].1)
         });
-        out.push(Arc::new(ProvideMeta { name: p.name.clone(), func: p.func, slots, params, scratch, has_copies, bad_struct, external_fn }));
+        out.push(Arc::new(ProvideMeta {
+            name: p.name.clone(),
+            func: p.func,
+            slots,
+            params,
+            scratch,
+            has_copies,
+            bad_struct,
+            external_fn,
+            unavailable_msg: unavail.clone(),
+        }));
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
@@ -162,6 +180,9 @@ pub(crate) fn call(
     r: &mut Results<'_>,
 ) -> Result<HostOk, Trap> {
     let info = meta(c.host(), id, namespace, name)?;
+    if let Some(msg) = info.unavailable_msg.as_deref() {
+        return Err(Trap::Host(format!("native provider `{qualified}` is unavailable: {msg}")));
+    }
     let raw = a.raw();
     if raw.len() != info.slots {
         return Err(Trap::Host(format!("`{qualified}` was called with {} argument slots, it takes {}", raw.len(), info.slots)));

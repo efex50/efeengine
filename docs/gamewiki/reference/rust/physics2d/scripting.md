@@ -9,7 +9,7 @@ Contents: `BUKE_VEC2_STRUCT`, `COLLISION_STARTED_STRUCT`, `COLLISION_STOPPED_STR
 constant `efeengine_physics2d::scripting::BUKE_VEC2_STRUCT`
 
 ```rust
-pub const BUKE_VEC2_STRUCT: &str = "BukeVec2";
+pub const BUKE_VEC2_STRUCT: &str = WIRE_VEC2;
 ```
 
 Canonical wire struct name for `Vec2` parameters and results (`f64` x, y).

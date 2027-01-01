@@ -11,7 +11,7 @@ The engine's own std-like library: everything that talks to the host (files, net
 | [env](env.md) | `args_os`, `current_dir`, `current_exe`, `temp_dir`, `var`, `var_os` |
 | [error](error.md) | `Error`, `ErrorKind`, `Result` |
 | [fs](fs.md) | `AssetStore`, `Backend`, `ByteStream`, `cache_dir`, `Capabilities`, `create_dir_all`, `data_dir`, `DirAssets`, `DirStorage`, `Entry`, `Estimate`, `is_symlink`, `Key`, `MAX_KEY_BYTES`, `MAX_KEY_SEGMENTS`, `MemoryAssets`, `MemoryStorage`, `Metadata`, `metadata`, `mount`, `Mounts`, `Persistence`, `read`, `read_dir`, `remove_dir_all`, `remove_file`, `rename`, `StorageInfo`, `UserStorage`, `write_atomic` |
-| [net](net.md) | `Datagram`, `Listener`, `Stream`, `tcp_connect`, `tcp_listen`, `udp_bind`, `WebSocket`, `ws_connect`, `ws_connect_with`, `ws_listen`, `WsConfig`, `WsListener` |
+| [net](net.md) | `bind_owned_udp`, `Datagram`, `Listener`, `Stream`, `tcp_connect`, `tcp_listen`, `udp_bind`, `WebSocket`, `ws_connect`, `ws_connect_with`, `ws_listen`, `WsConfig`, `WsListener` |
 | [process](process.md) | `command`, `exit`, `id` |
 | [random](random.md) | `random_bytes` |
 | [request](request.md) | `Completer`, `Request` |

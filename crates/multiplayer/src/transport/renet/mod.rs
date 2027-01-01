@@ -1,8 +1,10 @@
 //! Authenticated, encrypted UDP [`Transport`] backed by upstream `renet` and `renet_netcode`.
 //!
 //! Native only and gated behind the `renet` Cargo feature. Messages use [`Framing::Whole`](super::Framing::Whole):
-//! `renet` handles slicing and reliability on [`Channel::Control`](super::Channel::Control) once,
-//! while `renet_netcode` handles encrypted transport and connection authentication.
+//! `renet` handles slicing and reliability on [`Channel::Control`](super::Channel::Control),
+//! slices large unreliable [`Channel::State`](super::Channel::State) messages without promoting
+//! them to `Control`, keeps [`Channel::Input`](super::Channel::Input) within one datagram, and
+//! `renet_netcode` handles encrypted transport and connection authentication.
 
 mod channels;
 mod client;

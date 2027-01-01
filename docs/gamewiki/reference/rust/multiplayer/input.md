@@ -34,3 +34,13 @@ What a client sends every tick. Clients send only this: never state.
 - `fn decode(r: &mut Reader<'_>) -> Result<Self, WireError>`
   Decode; reject out-of-type values. Range and rate checks belong in the validator
   (`NetAppExt::set_input_validator`).
+
+**Provided**
+
+- `fn clear_edges(&mut self)`
+  Clear what must act in one tick only, such as "jump was pressed". Called on
+  `LocalInput` after a fixed step used it, and by the server before it
+  repeats the last input for a tick whose input did not arrive. Held buttons and axes stay.
+
+  Frames and fixed steps do not match: a frame may run no step or several. So set such a flag
+  with `|=` when the button goes down and let this method clear it.

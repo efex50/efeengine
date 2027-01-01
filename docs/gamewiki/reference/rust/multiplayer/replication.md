@@ -57,7 +57,22 @@ The replicated component types and predicted resources of one engine.
 
 **Methods**
 
+- `fn set_interpolator<T>(&mut self, interpolate: fn(T, T, f32) -> T) -> Result<(), NetError> where T: Component + ScriptType + Copy,`
+  Register a custom interpolation function for a replicated component `T`.
+
+  The function receives the earlier sample `a`, the later sample `b`, and a finite blend
+  factor `t` in `0.0..=1.0`, and returns the value to show. To snap on a teleport or
+  respawn (for example when a discontinuity counter or distance threshold changes),
+  inspect `a` and `b` and return `b`.
+
+  Entity fields carry wire network ids while interpolating and are mapped back to local
+  entities when written. If `interpolate` produces invalid wire data (such as a non-finite
+  float), the later sample `b` is used instead.
+
+  Call this after `NetAppExt::replicate`. It affects only
+  local presentation and does not change `schema_hash`.
 - `fn schema_hash(&self) -> u64`
-  Both peers must agree on this to talk: names, fields and modes of every replicated type.
+  Both peers must agree on this to talk: names, fields and whether each replicated type is
+  predicted. Interpolation, smoothing and custom interpolators are local to each client.
 
 Implements `Default`.

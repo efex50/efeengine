@@ -20,6 +20,19 @@ use crate::warnings::WarnKind;
 use crate::world::Physics2D;
 
 impl Physics2D {
+    /// Entity associated with a synchronized collider, including a manually inserted static collider.
+    pub fn collider_source_entity(&self, handle: rapier2d::geometry::ColliderHandle) -> Option<Entity> {
+        self.collider_entities.get(&handle).map(|entry| entry.0)
+    }
+
+    /// Whether the most recent synchronization rejected an update to this collider.
+    ///
+    /// Rapier can retain the previous valid collider after a rejected edit. A caller that
+    /// requires current geometry should check this along with `collider_handle`.
+    pub fn collider_sync_failed(&self, entity: Entity) -> bool {
+        self.collider_records.get(&entity).is_some_and(|record| record.has_error)
+    }
+
     /// Synchronize ECS entities (`RigidBody2D`, `Collider2D`, `Transform`, `Parent`) into Rapier
     /// and immediately refresh broad-phase AABBs so spatial queries see changes right away.
     pub fn sync(&mut self, world: &World) {
@@ -522,6 +535,11 @@ fn apply_body_state(
         }
     };
 
+    // Without a parent the angle is the one the game wrote: the way through the matrix loses bits.
+    let world_rot = match local_bits {
+        Some((_, rotation)) if raw_parent.is_none() && parent_bits.is_none() => f32::from_bits(rotation),
+        _ => world_rot,
+    };
     let rapier_pose = pose_to_rapier(world_pos, world_rot);
 
     if let Some(rec) = physics.body_records.get_mut(&e) {

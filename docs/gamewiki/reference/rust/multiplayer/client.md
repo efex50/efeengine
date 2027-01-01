@@ -84,7 +84,8 @@ struct `efeengine_multiplayer::LocalInput`
 
 `pub struct LocalInput<I>`
 
-The game writes its current input here; each fixed step samples it.
+The game writes its current input here; each fixed step samples it and then calls
+`NetInput::clear_edges`.
 
 **Fields**
 

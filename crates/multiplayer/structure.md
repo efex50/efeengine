@@ -25,11 +25,14 @@ nothing is added to core. Wire format: `efe-net-protocol`.
 
 Each peer is framed via `Transport::framing(peer)`. `Framing::LinkFragments { max_packet }`
 fragments messages above `min(max_packet, Limits::max_message, Limits::max_reassembled)`.
-`Framing::Whole { max_message, max_unreliable }` sends complete encoded EFEN messages without EFEN
-fragmentation, promotes `State` messages above `max_unreliable` to `Control` when they fit
-`max_message`, shrinks `Input` redundancy (or fails explicitly with `Reason::Protocol` if even one
-input cannot fit) so inputs never become reliable, and rejects inbound `Message::Fragment`.
-`Transport::begin_tick(elapsed)` is called once per frame before polling. Outbound queues keep
+`Framing::Whole { max_message, max_state, max_unreliable }` sends complete encoded EFEN messages without EFEN
+fragmentation, keeps `State` messages up to `max_state` unreliable (promoting to `Control` only above
+`max_state` when they fit `max_message`), shrinks `Input` redundancy to fit `max_unreliable` (or fails
+explicitly with `Reason::Protocol` if even one input cannot fit) so inputs never become reliable, and
+rejects inbound `Message::Fragment`.
+`Transport::begin_tick(elapsed)` is called once per frame before polling; `ServerSession::receive` and
+`ClientSession::receive` skip empty transport flushes while `Playing` so transports that emit
+per-flush ACKs (such as `renet`) send once per tick alongside `State`/`Input`. Outbound queues keep
 ordinary bytes (`<= Limits::max_queued_outbound`) separate from a single reserved large-message slot
 for oversized baselines; `flush` allows one oversized front packet per flush so a legal baseline
 cannot stall permanently. Unsent `State`/`Input` messages are replaced by newer ones and evicted
@@ -116,7 +119,9 @@ the extracted `udp_proxy.rs`), TCP, WebSocket (`--features websocket`) and encry
 token, tampered datagrams, redaction, mixed `TransportMux`, and `edge_cases.rs`: missing EFAD, wrong
 server address, duplicate connection id, reconnect with fresh credentials, plain UDP rejected by a
 `renet` server, baseline larger than flush budget, exact max/max+1 message lengths plus inbound
-oversized drop, and slow client full reliable queue isolating healthy peers). `tests/udp.rs` keeps
+oversized drop, slow client full reliable queue isolating healthy peers, and `renet_fixes.rs`: default 300 ms `control_resend`, large `State` staying unreliable, `begin_tick`
+deferring sends until `flush`, small-state datagram-per-tick bound, no doubled traffic at 150 ms RTT
+with 0% loss, and multi-slice `State` + ordered `Control` under 5% loss). `tests/udp.rs` keeps
 UDP-only cookie, amplification and 1,200-byte datagram assertions. `tests/rooms_mux.rs` covers mixed framing
 through rooms and `TransportMux`, single-counted `ROOM_ENVELOPE_LEN`, and room backlog/inbox byte
 bounds. `tests/admission.rs` covers `EFAD` and `EFTK`/`EFAR` over real sockets (valid, expired,
@@ -132,9 +137,11 @@ secret redaction).
 Feature `renet` (native only; pulls in `renet = "2.0.1"` and `renet_netcode = "2.0.1"` via
 `efeengine_platform::net::bind_owned_udp`). Channel mapping: `Control` = 0 (`ReliableOrdered`),
 `State` = 1 (`Unreliable`), `Input` = 2 (`Unreliable`); send priority order is Control, Input,
-State. Framing is `Framing::Whole { max_message, max_unreliable }` (defaults: 2 MiB control, 1,200 B
-unreliable, 5 MiB channel memory, 4 MiB event queue, 60,000 B/tick budget, 100 ms resend, 1 s close
-drain). `ServerKey` and `ConnectTokenBytes` redact `Debug` output and zero their buffers on drop.
+State. Framing is `Framing::Whole { max_message, max_state, max_unreliable }` (defaults: 2 MiB control,
+`min(max_message, available_bytes_per_tick)` = 60,000 B unreliable sliced `State`, 1,200 B single-datagram
+`Input`, 5 MiB channel memory, 4 MiB event queue, 60,000 B/tick budget, 300 ms resend matching
+`renet::DefaultChannel`, 1 s close drain). When `explicit_tick` is active, `step_network` skips
+`send_packets` unless a peer is draining so `flush` sends once per tick (no extra standalone ACK). `ServerKey` and `ConnectTokenBytes` redact `Debug` output and zero their buffers on drop.
 Local disconnects enter a bounded draining state so queued `Control` messages finish before the
 underlying close and local closes are not reported back as `Disconnected`.
 `local_connect_token` signs tokens with a local key for tests and trusted LAN only; public Internet

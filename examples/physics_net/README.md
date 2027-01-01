@@ -44,3 +44,4 @@ cargo test -p physics_net --no-default-features --features client --test sides
 - `tests/rough_network.rs`: two clients over a rough simulated network (100 ms latency, 30 ms jitter, 5% loss), box pushing, teleport snap, jump side-effect deduplication under forced replay, and handshake digest mismatch rejection.
 - `tests/sides.rs`: verifies server builds register no client systems and client builds register no server or `Physics3D` systems.
 - `tests/processes.rs`: real server and two headless client binaries over real TCP, UDP, and WebSocket sockets.
+- `tests/web/run.mjs`: Chromium and Firefox in one room of a native server: both join (same level geometry on native and wasm32), walk and see each other. The commands are at the top of the file.

@@ -200,10 +200,13 @@ impl<I: NetInput> ClientSession<I> {
             let header = Header { tick: self.tick, ..Header::default() };
             let t = transport(&mut self.transport);
             let framing = t.framing(link.peer);
-            if link.send(framing, Channel::Control, header, &Message::Disconnect { reason: Reason::Quit }, &self.config.limits).is_ok() {
-                link.flush_final(t, &self.config.limits);
-            }
+            let sent =
+                link.send(framing, Channel::Control, header, &Message::Disconnect { reason: Reason::Quit }, &self.config.limits).is_ok()
+                    && link.flush_final(t, &self.config.limits);
             let _ = t.disconnect(link.peer);
+            if sent {
+                let _ = t.flush();
+            }
         }
         self.status = ClientStatus::Disconnected(Reason::Quit);
     }
@@ -254,11 +257,14 @@ impl<I: NetInput> ClientSession<I> {
         self.end(ClientStatus::Disconnected(reason));
     }
 
-    fn flush_link(&mut self, now: Duration) {
+    fn flush_link(&mut self, now: Duration, always_flush_transport: bool) {
         let failed = if let Some(link) = &mut self.link {
             let t = transport(&mut self.transport);
             let res = link.flush(t, now, &self.config.limits, self.config.idle_timeout);
-            if let Err(e) = t.flush() {
+            let sent_any = matches!(res, Ok(true));
+            if (always_flush_transport || sent_any)
+                && let Err(e) = t.flush()
+            {
                 log::warn!("client transport: {e}");
             }
             res.err()
@@ -281,7 +287,7 @@ impl<I: NetInput> ClientSession<I> {
         if let Some(err) = failed {
             return self.fail_link(&err);
         }
-        self.flush_link(now);
+        self.flush_link(now, true);
     }
 
     fn send_inputs(&mut self, header: Header, inputs: Vec<Vec<u8>>, now: Duration) {
@@ -295,7 +301,7 @@ impl<I: NetInput> ClientSession<I> {
         if let Some(err) = failed {
             return self.fail_link(&err);
         }
-        self.flush_link(now);
+        self.flush_link(now, true);
     }
 
     fn end(&mut self, status: ClientStatus) {
@@ -321,6 +327,7 @@ impl<I: NetInput> ClientSession<I> {
         }
         let waiting_since = *self.started.get_or_insert(now);
         let echoed = self.echoed;
+        let mut just_connected = false;
         while !matches!(self.status, ClientStatus::Rejected(_) | ClientStatus::Disconnected(_)) {
             let event = match transport(&mut self.transport).poll() {
                 Ok(Some(event)) => event,
@@ -331,13 +338,18 @@ impl<I: NetInput> ClientSession<I> {
                 }
             };
             match event {
-                TransportEvent::Connected(server) => self.connected(engine, server, now),
+                TransportEvent::Connected(server) => {
+                    self.connected(engine, server, now);
+                    just_connected = true;
+                }
                 TransportEvent::Packet(_, channel, data) => self.packet(engine, channel, &data, now),
                 TransportEvent::Disconnected(_) => self.end(ClientStatus::Disconnected(Reason::Quit)),
             }
         }
         if !matches!(self.status, ClientStatus::Rejected(_) | ClientStatus::Disconnected(_)) {
-            self.flush_link(now);
+            // Skip an empty transport flush during Playing so the tick's single flush happens in
+            // `simulate()` alongside the input packet (avoiding an extra standalone ACK on renet).
+            self.flush_link(now, self.status != ClientStatus::Playing && !just_connected);
         }
         if self.status == ClientStatus::Playing && self.applied.is_some_and(|a| !seq_newer(self.tick, a)) {
             self.catch_up(engine.time().frame(), engine.time().fixed_delta_f64());

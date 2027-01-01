@@ -72,3 +72,7 @@ src/
 - `tests/character_soak.rs` — 2-minute Büke standing soak and 4000-step random arena walk.
 - `tests/scripting.rs` — end-to-end real Büke scripts, host-only events, mod caps, gravity policy, hot reload, and `physics2d` + `physics3d` in one script.
 - `tests/debug_draw.rs` — headless debug line extraction (`--features debug-draw`).
+
+The Rust-only `Physics2D::collider_source_entity` and `collider_sync_failed` accessors let
+consumers identify synchronized colliders and detect a rejected edit when Rapier retains the last
+valid shape.

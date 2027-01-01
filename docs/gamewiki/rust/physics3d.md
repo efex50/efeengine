@@ -478,3 +478,5 @@ have no entity, so queries ignore them.
   object is left out or keeps its last good state, and a warning is logged.
 
 Full signatures: [physics3d](../reference/rust/physics3d/index.md). Back to [the Rust hub](index.md).
+
+To turn synchronized colliders into navigation input, see [From colliders and models](../../NAVIGATION.md#from-colliders-and-models).

@@ -8,11 +8,11 @@ Contents: `ShaderSpriteRenderer`
 
 struct `efeengine_sprite_shaders::ShaderSpriteRenderer`
 
-Wraps `SpriteRenderer` and executes the sprite shader pass immediately after ordinary sprites
-and `Frame2D::draw` debug geometry, before world overlays and UI overlays.
+Wraps `SpriteRenderer` and executes custom sprite shader quads as a
+`SpriteLayerHook` inside the built-in sprite pass.
 
-Because this runs after the built-in sprite pass, shader quads render above all ordinary sprite
-layers (including foreground sprites and debug draw geometry).
+Each shader quad draws on its `SpriteQuad::layer`, after sprites and quad batches on that layer
+and before sprites of higher layers. `Frame2D::draw` debug geometry stays above all layers.
 
 **Methods**
 

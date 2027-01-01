@@ -310,13 +310,11 @@ pub fn sizes_and_unknown_peers(mut f: impl TransportFixture) {
     let framing = f.server().framing(client_peer);
     let limit_for = |channel: Channel| match framing {
         Framing::LinkFragments { max_packet } => max_packet,
-        Framing::Whole { max_message, max_unreliable } => {
-            if channel.reliable() {
-                max_message
-            } else {
-                max_unreliable
-            }
-        }
+        Framing::Whole { max_message, max_state, max_unreliable } => match channel {
+            Channel::Control => max_message,
+            Channel::State => max_state,
+            Channel::Input => max_unreliable,
+        },
     };
 
     for channel in [Channel::Control, Channel::State, Channel::Input] {
@@ -325,18 +323,13 @@ pub fn sizes_and_unknown_peers(mut f: impl TransportFixture) {
         let too_big: Arc<[u8]> = vec![0; max + 1].into();
         f.client().send(server_peer, channel, fits).expect("max-size send succeeds");
         assert_eq!(f.client().send(server_peer, channel, too_big), Err(TransportError::TooLarge), "channel {channel:?}");
+        if channel == Channel::Control && caps.empty_payload {
+            f.client().send(server_peer, Channel::Control, Arc::from([])).expect("empty send succeeds");
+        }
+        let _ = f.client().flush();
+        let want = if channel == Channel::Control { 1 + usize::from(caps.empty_payload) } else { 1 };
+        wait_for(&mut f, "full-size packet", 1000, |f| f.server_log().packets(channel).len() == want);
     }
-    if caps.empty_payload {
-        f.client().send(server_peer, Channel::Control, Arc::from([])).expect("empty send succeeds");
-    }
-    let _ = f.client().flush();
-
-    let expected_control = 1 + usize::from(caps.empty_payload);
-    wait_for(&mut f, "full-size packets", 1000, |f| {
-        f.server_log().packets(Channel::Control).len() == expected_control
-            && f.server_log().packets(Channel::State).len() == 1
-            && f.server_log().packets(Channel::Input).len() == 1
-    });
 
     assert_eq!(f.server_log().packets(Channel::Control)[0].len(), limit_for(Channel::Control));
     if caps.empty_payload {

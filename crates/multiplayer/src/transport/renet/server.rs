@@ -287,7 +287,7 @@ impl RenetServerTransport {
                     }
                     let Some(bytes) = self.server.receive_message(client_id, cid) else { continue };
                     progressed = true;
-                    let max_in = if channel.reliable() { self.limits.max_message } else { self.limits.max_unreliable };
+                    let max_in = self.limits.max_len_for(channel);
                     if bytes.len() > max_in {
                         violators.push((peer, RenetDisconnectReason::MessageTooLarge));
                         break;
@@ -335,8 +335,12 @@ impl RenetServerTransport {
         self.transport.update(dt, &mut self.server).map_err(|e| TransportError::Io(e.to_string()))?;
         self.drain_server_events()?;
         self.drain_messages();
-        self.transport.send_packets(&mut self.server);
-        self.finish_draining()
+        let draining = self.peers.values().any(|p| matches!(p.state, PeerState::Draining { .. }));
+        if !self.explicit_tick || draining {
+            self.transport.send_packets(&mut self.server);
+            self.finish_draining()?;
+        }
+        Ok(())
     }
 }
 
@@ -379,7 +383,7 @@ impl Transport for RenetServerTransport {
         if !matches!(entry.state, PeerState::Connected) || !self.server.is_connected(entry.client_id) {
             return Err(TransportError::NotConnected);
         }
-        let max = if channel.reliable() { self.limits.max_message } else { self.limits.max_unreliable };
+        let max = self.limits.max_len_for(channel);
         if data.len() > max {
             return Err(TransportError::TooLarge);
         }
@@ -414,7 +418,11 @@ impl Transport for RenetServerTransport {
     }
 
     fn framing(&self, _peer: PeerId) -> Framing {
-        Framing::Whole { max_message: self.limits.max_message, max_unreliable: self.limits.max_unreliable }
+        Framing::Whole {
+            max_message: self.limits.max_message,
+            max_state: self.limits.max_state_bytes(),
+            max_unreliable: self.limits.max_unreliable,
+        }
     }
 
     fn begin_tick(&mut self, elapsed: Duration) -> Result<(), TransportError> {

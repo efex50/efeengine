@@ -255,15 +255,17 @@ impl Scripting {
                                     }
                                 }
                             }
-                            match self.prepare_or_refuse_external(
-                                &b.pkg,
-                                &b.hash,
-                                consent.as_ref(),
-                                b.package_dir.as_deref(),
-                                b.prepared.take(),
-                            ) {
-                                Ok(prep) => b.prepared = prep,
-                                Err(e) => return Err((e.to_string(), true)),
+                            if matches!(consent.as_ref().map(|c| c.native_mode), Some(super::packages::NativeMode::InProcess)) {
+                                match self.prepare_or_refuse_external(
+                                    &b.pkg,
+                                    &b.hash,
+                                    consent.as_ref(),
+                                    b.package_dir.as_deref(),
+                                    b.prepared.take(),
+                                ) {
+                                    Ok(prep) => b.prepared = prep,
+                                    Err(e) => return Err((e.to_string(), true)),
+                                }
                             }
                         }
                         prepared.insert(t.idx, (b, kept));
@@ -556,7 +558,8 @@ impl Scripting {
                 continue;
             };
             let module = ModuleId(idx as u32);
-            if self.modules[idx].package.as_ref().is_some_and(|p| p.hash == c.hash) {
+            let same_hash = self.modules[idx].package.as_ref().is_some_and(|p| p.hash == c.hash);
+            if same_hash && !self.native_selection_differs(idx, &c.manifest) {
                 report.skipped.push((c.label, module));
             } else if reload {
                 changed.push(c);
@@ -706,7 +709,8 @@ impl Scripting {
             let (b, _) = build(self)?;
             return Ok(Reloaded::Loaded(self.load_package_item(b, res, world, types)?));
         };
-        if self.modules[idx].package.as_ref().is_some_and(|p| p.hash == hash) {
+        let same_hash = self.modules[idx].package.as_ref().is_some_and(|p| p.hash == hash);
+        if same_hash && !self.native_selection_differs(idx, manifest) {
             return Ok(Reloaded::Unchanged(ModuleId(idx as u32)));
         }
         let target = Target {
