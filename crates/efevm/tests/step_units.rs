@@ -632,6 +632,7 @@ fn step_units_matches_resume_units_differential() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the machine code of the JIT")]
 fn step_units_after_jit_suspend() {
     let reg = mixed_registry();
     let imports = reg.imports();
