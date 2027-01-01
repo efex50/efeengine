@@ -36,8 +36,54 @@ struct AppliedFootprint {
 enum PendingOverlayOp {
     Add { id: ObstacleId, map: MapId, obstacle: Obstacle },
     Move { id: ObstacleId, map: MapId, shape: ObstacleShape },
+    SetCarve { id: ObstacleId, map: MapId, carve: bool },
     Remove { id: ObstacleId, map: MapId },
     SetLink { map: MapId, link_id: u64, enabled: bool },
+}
+
+/// Normalize `-0.0` to `+0.0` and return exact `f32` bit pattern for deterministic equality.
+#[inline]
+fn norm_bits(v: f32) -> u32 {
+    if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() }
+}
+
+/// Canonical bitwise equality for `(shape, clearance)` treating `-0.0` and `+0.0` as equal.
+pub(crate) fn same_carve_geometry(a: (ObstacleShape, f32), b: (ObstacleShape, f32)) -> bool {
+    if norm_bits(a.1) != norm_bits(b.1) {
+        return false;
+    }
+    match (a.0, b.0) {
+        (ObstacleShape::Disc2 { center: ca, radius: ra }, ObstacleShape::Disc2 { center: cb, radius: rb }) => {
+            norm_bits(ca.x) == norm_bits(cb.x) && norm_bits(ca.y) == norm_bits(cb.y) && norm_bits(ra) == norm_bits(rb)
+        }
+        (ObstacleShape::Box2 { center: ca, half: ha, angle: aa }, ObstacleShape::Box2 { center: cb, half: hb, angle: ab }) => {
+            norm_bits(ca.x) == norm_bits(cb.x)
+                && norm_bits(ca.y) == norm_bits(cb.y)
+                && norm_bits(ha.x) == norm_bits(hb.x)
+                && norm_bits(ha.y) == norm_bits(hb.y)
+                && norm_bits(aa) == norm_bits(ab)
+        }
+        (ObstacleShape::Cylinder3 { base: ba, radius: ra, height: ha }, ObstacleShape::Cylinder3 { base: bb, radius: rb, height: hb }) => {
+            norm_bits(ba.x) == norm_bits(bb.x)
+                && norm_bits(ba.y) == norm_bits(bb.y)
+                && norm_bits(ba.z) == norm_bits(bb.z)
+                && norm_bits(ra) == norm_bits(rb)
+                && norm_bits(ha) == norm_bits(hb)
+        }
+        (ObstacleShape::Box3 { center: ca, half: ha, rotation: ra }, ObstacleShape::Box3 { center: cb, half: hb, rotation: rb }) => {
+            norm_bits(ca.x) == norm_bits(cb.x)
+                && norm_bits(ca.y) == norm_bits(cb.y)
+                && norm_bits(ca.z) == norm_bits(cb.z)
+                && norm_bits(ha.x) == norm_bits(hb.x)
+                && norm_bits(ha.y) == norm_bits(hb.y)
+                && norm_bits(ha.z) == norm_bits(hb.z)
+                && norm_bits(ra.x) == norm_bits(rb.x)
+                && norm_bits(ra.y) == norm_bits(rb.y)
+                && norm_bits(ra.z) == norm_bits(rb.z)
+                && norm_bits(ra.w) == norm_bits(rb.w)
+        }
+        _ => false,
+    }
 }
 
 /// Per-map overlay bookkeeping retained across mesh replacements until the map is removed.
@@ -45,6 +91,9 @@ enum PendingOverlayOp {
 pub(crate) struct MapOverlayState {
     /// Active published obstacle descriptors keyed by handle slot (retained for mesh replacement).
     published: BTreeMap<ObstacleId, Obstacle>,
+    /// The holes of the live mesh. An obstacle with exactly this shape and clearance is left out of
+    /// the overlay; one that moved away is not, and is again when it comes back to its hole.
+    baked_carved: BTreeMap<ObstacleId, (ObstacleShape, f32)>,
     /// Exact region/transition footprint currently counted for each published obstacle.
     applied: BTreeMap<ObstacleId, AppliedFootprint>,
     /// Per-region blocking obstacle counts (lazily allocated to `mesh.region_count()`).
@@ -110,9 +159,20 @@ impl MapOverlayState {
             || !self.link_switches.is_empty()
     }
 
+    /// Whether the live mesh has a hole for exactly this obstacle at this place.
+    fn in_own_hole(&self, id: ObstacleId, obs: Obstacle) -> bool {
+        obs.carve
+            && obs.effect == ObstacleEffect::Block
+            && self.baked_carved.get(&id).is_some_and(|&baked| same_carve_geometry(baked, (obs.shape, obs.clearance)))
+    }
+
     /// Count the regions and links that `obs` touches, in place of what obstacle `id` touched before.
     /// A moving obstacle that still touches the same ones changes nothing and wakes nobody.
     fn apply_footprint(&mut self, mesh: &NavMesh, id: ObstacleId, obs: Obstacle) {
+        if self.in_own_hole(id, obs) {
+            self.unapply_footprint(id);
+            return;
+        }
         let Ok(prep) = PreparedObstacle::from_shape(mesh, obs.shape, obs.clearance) else {
             self.unapply_footprint(id);
             return;
@@ -349,6 +409,56 @@ impl MapOverlayState {
         );
         if overlay.is_empty() { None } else { Some(Arc::new(overlay)) }
     }
+
+    pub(crate) fn path_clear_of_obstacles(&self, mesh: &NavMesh, path: &NavPath, cursor: usize) -> bool {
+        let pts = path.points();
+        if cursor >= pts.len() {
+            return false;
+        }
+        let mode = mesh.mode();
+        let actions = path.actions();
+        for pt in &pts[cursor..] {
+            if let Some(ai) = pt.action {
+                if mode == crate::units::NavMode::Platform2D {
+                    return false;
+                }
+                if !self.link_switches.is_empty()
+                    && let Some(act) = actions.get(ai as usize)
+                    && act.link_id != 0
+                    && self.link_switches.get(&act.link_id) == Some(&false)
+                {
+                    return false;
+                }
+            }
+        }
+        let q = mesh.quantizer();
+        let start = cursor.saturating_sub(1);
+        for obs in self.published.values() {
+            if obs.effect != ObstacleEffect::Block || obs.shape.is_3d() != mode.is_3d() {
+                continue;
+            }
+            let Ok(prep) = PreparedObstacle::from_shape(mesh, obs.shape, obs.clearance) else {
+                return false;
+            };
+            for i in start..pts.len() {
+                let Ok(qa) = q.quantize_point(mode, pts[i].position) else {
+                    return false;
+                };
+                if prep.touches_segment(qa, qa) {
+                    return false;
+                }
+                if i + 1 < pts.len() {
+                    let Ok(qb) = q.quantize_point(mode, pts[i + 1].position) else {
+                        return false;
+                    };
+                    if prep.touches_segment(qa, qb) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
 }
 
 /// Generational obstacle handle table and queued overlay transactions across all loaded maps.
@@ -514,9 +624,60 @@ impl OverlayState {
         }
     }
 
+    pub(crate) fn set_obstacle_carve(&mut self, id: ObstacleId, carve: bool) -> Result<(), NavError> {
+        if !id.is_valid() {
+            return Err(NavError::InvalidHandle);
+        }
+        let slot = self.slots.get_mut(id.slot() as usize).ok_or(NavError::InvalidHandle)?;
+        if slot.retired || slot.generation != id.generation() {
+            return Err(NavError::InvalidHandle);
+        }
+        let live = slot.live.as_mut().ok_or(NavError::InvalidHandle)?;
+        if carve && !matches!(live.submitted.effect, ObstacleEffect::Block) {
+            return Err(NavError::InvalidArgument);
+        }
+        live.submitted.carve = carve;
+        let map = live.map;
+        self.pending.push(PendingOverlayOp::SetCarve { id, map, carve });
+        Ok(())
+    }
+
+    pub(crate) fn published_obstacles(&self, map: MapId) -> impl Iterator<Item = (ObstacleId, Obstacle)> + '_ {
+        self.per_map.get(&map).into_iter().flat_map(|s| s.published.iter().map(|(&id, &obs)| (id, obs)))
+    }
+
+    pub(crate) fn is_baked_carved(&self, map: MapId, id: ObstacleId) -> bool {
+        self.per_map.get(&map).is_some_and(|s| s.published.get(&id).is_some_and(|&obs| s.in_own_hole(id, obs)))
+    }
+
+    /// The holes of the live mesh of `map` in [`ObstacleId`] order, also those of obstacles that
+    /// moved away or were removed since.
+    pub(crate) fn baked_holes(&self, map: MapId) -> impl Iterator<Item = (ObstacleId, ObstacleShape, f32)> + '_ {
+        self.per_map.get(&map).into_iter().flat_map(|s| s.baked_carved.iter().map(|(&id, &(shape, clearance))| (id, shape, clearance)))
+    }
+
+    pub(crate) fn path_clear_of_obstacles(&self, map: MapId, mesh: &NavMesh, path: &NavPath, cursor: usize) -> bool {
+        self.per_map.get(&map).is_none_or(|s| s.path_clear_of_obstacles(mesh, path, cursor))
+    }
+
     /// Re-apply every published obstacle and link switch of `map` onto a newly replaced mesh.
-    pub(crate) fn rebuild_for_replaced_map(&mut self, map: MapId, mesh: &NavMesh) -> Option<Arc<NavOverlay>> {
+    ///
+    /// When `carved` is `Some(list)`, exactly those `(id, shape, clearance)` entries are treated as
+    /// already baked into `mesh` and skipped from the overlay in the same step. When `None` (a game
+    /// `replace_map`), all carved state is cleared and every obstacle acts through the overlay again.
+    pub(crate) fn rebuild_for_replaced_map(
+        &mut self,
+        map: MapId,
+        mesh: &NavMesh,
+        carved: Option<&[(ObstacleId, ObstacleShape, f32)]>,
+    ) -> Option<Arc<NavOverlay>> {
         let state = self.per_map.get_mut(&map)?;
+        state.baked_carved.clear();
+        if let Some(list) = carved {
+            for &(id, shape, clearance) in list {
+                state.baked_carved.insert(id, (shape, clearance));
+            }
+        }
         let overlay = state.rebuild_for_mesh(mesh);
         state.revision = state.revision.saturating_add(1);
         overlay
@@ -551,6 +712,23 @@ impl OverlayState {
                     let state = self.per_map.entry(map).or_default();
                     if let Some(obs) = state.published.get_mut(&id) {
                         obs.shape = shape;
+                        let updated = *obs;
+                        if updated.shape.is_3d() == mesh.mode().is_3d() {
+                            state.apply_footprint(&mesh, id, updated);
+                        } else {
+                            state.unapply_footprint(id);
+                        }
+                        touched_maps.insert(map);
+                    }
+                }
+                PendingOverlayOp::SetCarve { id, map, carve } => {
+                    let Some(mesh) = mesh_for(map) else { continue };
+                    let state = self.per_map.entry(map).or_default();
+                    if let Some(obs) = state.published.get_mut(&id) {
+                        if obs.carve == carve {
+                            continue;
+                        }
+                        obs.carve = carve;
                         let updated = *obs;
                         if updated.shape.is_3d() == mesh.mode().is_3d() {
                             state.apply_footprint(&mesh, id, updated);

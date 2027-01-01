@@ -6,9 +6,9 @@
 use efeengine_core::math::{Vec2, Vec3};
 use efeengine_core::prelude::*;
 use efeengine_navigation::{
-    AREA_COST_ONE_Q8, AssetLoadRequest, BakeBudget, BakeId, BakeSchedulerConfig, BuildStatus, FilterId, MapId, NavBuilds, NavConfig,
-    NavDebugLayers, NavDebugStats, NavFilter, NavMode, NavPoint, Navigation, NavigationPlugin, ObstacleId, PathQuery, RequestId,
-    RequestPriority, RequestStatus,
+    AREA_COST_ONE_Q8, AssetLoadRequest, BakeBudget, BakeId, BakeSchedulerConfig, BuildStatus, CarveConfig, CarveStatus, FilterId, MapId,
+    NavBuilds, NavCarving, NavConfig, NavDebugLayers, NavDebugStats, NavFilter, NavMode, NavPoint, Navigation, NavigationPlugin,
+    ObstacleId, PathQuery, RequestId, RequestPriority, RequestStatus,
 };
 use efeengine_platform::Bytes;
 use efeengine_platform::fs::{AssetStore, Key, MemoryAssets};
@@ -89,6 +89,10 @@ pub struct DemoState {
     pub topdown_door_open: bool,
     /// Re-submit the primary demo path once this map's overlay revision advances past the recorded value.
     pub pending_overlay_replan: Option<(MapId, u64)>,
+    /// Last seen topology revision of `TopDown2DColliders` (re-paths automatically after a carve publish).
+    pub colliders_map_rev: u64,
+    /// Latest carving status of `TopDown2DColliders` for HUD display.
+    pub colliders_carve_status: CarveStatus,
     /// Whether autoplay cycles presets, modes and request bursts automatically.
     pub autoplay: bool,
     autoplay_timer: f32,
@@ -242,6 +246,15 @@ impl DemoState {
                 self.submit_primary(nav);
             }
         }
+        let colliders_map = self.maps[DemoScene::TopDown2DColliders.index()];
+        if let Ok(rev) = nav.map_revision(colliders_map)
+            && rev != self.colliders_map_rev
+        {
+            self.colliders_map_rev = rev;
+            if self.scene == DemoScene::TopDown2DColliders {
+                self.submit_primary(nav);
+            }
+        }
         if let Some(req) = self.active_request
             && let Ok(status) = nav.status(req)
         {
@@ -311,7 +324,7 @@ pub fn cycle_budget(cx: &mut Ctx<'_>) {
         .and_then(|s| s.topdown_baked_map.is_valid().then_some(s.topdown_baked_map))
         .and_then(|id| cx.resources.get::<Navigation>().and_then(|n| n.snapshot(id).ok()))
         .map(|snap| snap.mesh().clone());
-    let Some(state) = cx.resources.get_mut::<DemoState>() else { return };
+    let Some(mut state) = cx.resources.remove::<DemoState>() else { return };
     let next_idx = BUDGET_PRESETS.iter().position(|&b| b == state.work_per_tick).map_or(0, |i| (i + 1) % BUDGET_PRESETS.len());
     let next_budget = BUDGET_PRESETS[next_idx];
     let (mut nav, maps, filter) = build_navigation(next_budget);
@@ -326,8 +339,21 @@ pub fn cycle_budget(cx: &mut Ctx<'_>) {
     state.burst_requests.clear();
     state.demo_obstacle = None;
     state.topdown_door_open = true;
+    state.colliders_map_rev = nav.map_revision(maps[DemoScene::TopDown2DColliders.index()]).unwrap_or(1);
+    if let Some(carving) = cx.resources.get_mut::<NavCarving>() {
+        register_colliders_source(carving, &nav, maps[DemoScene::TopDown2DColliders.index()]);
+    }
     state.submit_primary(&mut nav);
+    cx.resources.insert(state);
     cx.resources.insert(nav);
+}
+
+fn register_colliders_source(carving: &mut NavCarving, nav: &Navigation, map: MapId) {
+    if let Ok((input, cfg, limits)) = crate::collider_room::source()
+        && let Err(err) = carving.register_source(nav, map, input, cfg, limits)
+    {
+        global_error(&format!("[navigation_demo] register colliders2d source: {err}"));
+    }
 }
 
 /// Install the headless navigation runtime, all 5 authored maps, async `.efnav` load and `DemoState`.
@@ -335,8 +361,14 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
     let (mut nav, maps, filter) = build_navigation(controls.work_per_tick);
     if !engine.has_plugin("efeengine-navigation") {
         let cfg = *nav.config();
-        let build_cfg = BakeSchedulerConfig { use_workers: false, cooperative_budget: BakeBudget::work(256), ..Default::default() };
-        engine.add_plugin(NavigationPlugin::with_config(cfg).with_agents().with_build_config(build_cfg)).expect("navigation plugin");
+        let build_cfg = BakeSchedulerConfig { use_workers: false, cooperative_budget: BakeBudget::work(2048), ..Default::default() };
+        engine
+            .add_plugin(NavigationPlugin::with_config(cfg).with_agents().with_build_config(build_cfg).with_carving(CarveConfig::default()))
+            .expect("navigation plugin");
+    }
+    let colliders_map = maps[DemoScene::TopDown2DColliders.index()];
+    if let Some(carving) = engine.resources_mut().get_mut::<NavCarving>() {
+        register_colliders_source(carving, &nav, colliders_map);
     }
     let load_id = engine.resources_mut().get_mut::<NavBuilds>().map(request_topdown_asset);
     let scene = controls.scene;
@@ -370,6 +402,8 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
         demo_obstacle: None,
         topdown_door_open: true,
         pending_overlay_replan: None,
+        colliders_map_rev: nav.map_revision(colliders_map).unwrap_or(1),
+        colliders_carve_status: CarveStatus::Idle,
         autoplay: controls.autoplay,
         autoplay_timer: 0.0,
         autoplay_step: 0,
@@ -406,6 +440,10 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
             }
 
             let Some(mut state) = cx.resources.remove::<DemoState>() else { return };
+            let colliders_map = state.maps[DemoScene::TopDown2DColliders.index()];
+            if let Some(carving) = cx.resources.get::<NavCarving>() {
+                state.colliders_carve_status = carving.status(colliders_map);
+            }
             let load_status = state.topdown_baked_load.and_then(|id| cx.resources.get::<NavBuilds>().and_then(|b| b.status(id).ok()));
             if let Some(nav) = cx.resources.get_mut::<Navigation>() {
                 if let Some(st) = load_status {

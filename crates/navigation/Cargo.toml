@@ -53,5 +53,9 @@ required-features = ["physics2d"]
 name = "agents_platformer"
 required-features = ["physics2d"]
 
+[[test]]
+name = "ground3d_walk"
+required-features = ["physics3d"]
+
 [lints]
 workspace = true

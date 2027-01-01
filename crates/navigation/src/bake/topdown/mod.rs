@@ -37,6 +37,7 @@ enum State {
 pub struct TopDownJob {
     input_revision: u64,
     limits: BakeLimits,
+    drop_unsnapped_links: bool,
     state: State,
     input_hash: Option<[u8; 32]>,
     stats: BakeStats,
@@ -49,7 +50,14 @@ impl TopDownJob {
         let initial_stage = BakeStage::Normalize;
         let mut stats = BakeStats::initial(initial_stage);
         stats.stage_total = norm_job.estimated_total();
-        Ok(Self { input_revision: config.input_revision, limits, state: State::Normalize(Box::new(norm_job)), input_hash: None, stats })
+        Ok(Self {
+            input_revision: config.input_revision,
+            limits,
+            drop_unsnapped_links: false,
+            state: State::Normalize(Box::new(norm_job)),
+            input_hash: None,
+            stats,
+        })
     }
 
     /// Start from an already normalized, validated and hashed [`NormalizedTopDown`] snapshot.
@@ -63,10 +71,16 @@ impl TopDownJob {
         Ok(Self {
             input_revision,
             limits,
+            drop_unsnapped_links: false,
             state: State::EdgeIndex { normalized, input_hash, builder: Box::new(builder) },
             input_hash: Some(input_hash),
             stats,
         })
+    }
+
+    pub(crate) fn with_drop_unsnapped_links(mut self, drop: bool) -> Self {
+        self.drop_unsnapped_links = drop;
+        self
     }
 
     fn update_progress(&mut self, stage: BakeStage, stage_done: u64, stage_total: u64, scratch_bytes: u64) {
@@ -238,7 +252,8 @@ impl BakeKernel for TopDownJob {
                         }
                         Ok(Some((cells, diagnostics))) => {
                             self.stats.diagnostic_count = diagnostics.len();
-                            let assembler = MeshAssembleJob::new(normalized.clone(), cells, diagnostics, self.limits);
+                            let assembler = MeshAssembleJob::new(normalized.clone(), cells, diagnostics, self.limits)
+                                .with_drop_unsnapped_links(self.drop_unsnapped_links);
                             let scratch = normalized.memory_bytes_estimate() + assembler.memory_bytes_estimate();
                             self.update_progress(assembler.stage(), 0, assembler.estimated_total(), scratch);
                             self.state = State::Assemble { normalized, input_hash, assembler: Box::new(assembler) };
@@ -270,6 +285,7 @@ impl BakeKernel for TopDownJob {
                             let empty = mesh.region_count() == 0;
                             self.stats.diagnostic_count = diagnostics.len();
                             self.stats.empty_result = empty;
+                            self.stats.dropped_links = assembler.dropped_links();
                             self.stats.stage = BakeStage::Done;
                             self.stats.progress_bps = 10_000;
                             self.stats.scratch_bytes_estimate = 0;

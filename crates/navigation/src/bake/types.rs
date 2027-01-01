@@ -144,6 +144,9 @@ pub struct BakeStats {
     pub scratch_bytes_estimate: u64,
     /// `true` when baking finished with zero walkable regions (e.g. radius larger than room).
     pub empty_result: bool,
+    /// Number of authored links (or ladders in platformer mode) dropped because an endpoint
+    /// could not snap onto the generated mesh.
+    pub dropped_links: u32,
 }
 
 impl BakeStats {
@@ -159,6 +162,7 @@ impl BakeStats {
             diagnostic_count: 0,
             scratch_bytes_estimate: 0,
             empty_result: false,
+            dropped_links: 0,
         }
     }
 }

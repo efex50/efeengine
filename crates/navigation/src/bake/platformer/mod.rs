@@ -430,6 +430,7 @@ impl BakeKernel for PlatformerJob {
                     remaining = remaining.saturating_sub(1);
                     match builder.step_one() {
                         Ok(Some(extra_links)) => {
+                            self.stats.dropped_links = self.stats.dropped_links.saturating_add(builder.dropped_links());
                             if links.len().saturating_add(extra_links.len()) > self.limits.max_transitions {
                                 self.state = State::Cancelled;
                                 return Err(BakeError::Limit {

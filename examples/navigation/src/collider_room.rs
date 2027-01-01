@@ -7,7 +7,8 @@ use efeengine_navigation::adapters::{AdapterLimits, SourceFilter, SourceSelectio
 use efeengine_navigation::{BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, BakedMap, Polygon2, TopDownBakeConfig};
 use efeengine_physics2d::{Collider2D, Physics2D, Physics2DConfig};
 
-pub(crate) fn bake() -> Result<BakedMap, Box<dyn std::error::Error>> {
+/// Return the uncarved bake input, config and limits for the `colliders2d` demo scene.
+pub(crate) fn source() -> Result<(BakeInput, BakeConfig, BakeLimits), Box<dyn std::error::Error>> {
     let mut world = World::new();
     for (collider, position, rotation) in [
         (Collider2D::cuboid(2.1, 0.75), Vec2::new(-3., -1.), 0.52),
@@ -25,7 +26,12 @@ pub(crate) fn bake() -> Result<BakedMap, Box<dyn std::error::Error>> {
     };
     let geometry = capture(&world, &physics, Capture2D::new(cfg.quantizer, 0.025), AdapterLimits::default(), filter)?.finish()?;
     let input = geometry.into_top_down(vec![Polygon2::rect(-10., -10., 10., 10., 0, 0)]);
-    let mut job = BakeJob::new(BakeInput::TopDown2D(input), cfg, BakeLimits::default())?;
+    Ok((BakeInput::TopDown2D(input), cfg, BakeLimits::default()))
+}
+
+pub(crate) fn bake() -> Result<BakedMap, Box<dyn std::error::Error>> {
+    let (input, cfg, limits) = source()?;
+    let mut job = BakeJob::new(input, cfg, limits)?;
     loop {
         if let BakeProgress::Complete(map) = job.step(BakeBudget::unlimited())? {
             return Ok(map);

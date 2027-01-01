@@ -131,15 +131,31 @@ pub struct Obstacle {
     pub effect: ObstacleEffect,
     /// Caller/module ownership tag (opaque to the core runtime; used by scripts/games).
     pub owner: u64,
+    /// When `true` (only valid with [`ObstacleEffect::Block`]), background carving cuts a precise
+    /// hole around this obstacle once it has come to rest.
+    pub carve: bool,
 }
 
 impl Obstacle {
-    /// Validate shape, clearance, effect and dimension compatibility with `mode`.
+    /// Enable or disable background carving for this obstacle.
+    ///
+    /// Carving is only allowed for [`ObstacleEffect::Block`] obstacles and has no effect unless
+    /// [`NavigationPlugin::with_carving`](crate::NavigationPlugin::with_carving) is enabled and a
+    /// map source is registered on [`NavCarving`](crate::NavCarving).
+    pub const fn with_carve(mut self, carve: bool) -> Self {
+        self.carve = carve;
+        self
+    }
+
+    /// Validate shape, clearance, effect, carve flag and dimension compatibility with `mode`.
     pub fn validate(self, mode: NavMode) -> Result<(), NavError> {
         if !self.clearance.is_finite() || self.clearance < 0.0 {
             return Err(NavError::InvalidArgument);
         }
         self.effect.validate()?;
+        if self.carve && !matches!(self.effect, ObstacleEffect::Block) {
+            return Err(NavError::InvalidArgument);
+        }
         self.shape.validate(mode)
     }
 }
@@ -171,7 +187,7 @@ pub(crate) struct PreparedObstacle {
 }
 
 #[inline]
-fn round_to_i64_with_err(v: f64, origin: f64, qpu: f64) -> Result<(i64, f64), NavError> {
+pub(crate) fn round_to_i64_with_err(v: f64, origin: f64, qpu: f64) -> Result<(i64, f64), NavError> {
     let scaled = (v - origin) * qpu;
     if !scaled.is_finite() || scaled.abs() > 1.0e14 {
         return Err(NavError::Limit);
@@ -239,7 +255,7 @@ fn plane_box_to_aabb(mode: NavMode, u_min: i64, u_max: i64, v_min: i64, v_max: i
 }
 
 /// Andrews monotone chain convex hull in CCW order (deduplicated, handles 1/2/N points).
-fn convex_hull_ccw(mut pts: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+pub(crate) fn convex_hull_ccw(mut pts: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     pts.sort_unstable();
     pts.dedup();
     if pts.len() <= 2 {
@@ -320,7 +336,7 @@ fn build_prepared_convex(
 }
 
 /// Rotate local `(lx, ly, lz)` by a unit quaternion `(qx, qy, qz, qw)` in `f64` for cross-target determinism.
-fn rotate_f64(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+pub(crate) fn rotate_f64(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
     let (qx, qy, qz, qw) = (q[0], q[1], q[2], q[3]);
     let tx = 2.0 * (qy * v[2] - qz * v[1]);
     let ty = 2.0 * (qz * v[0] - qx * v[2]);

@@ -86,6 +86,8 @@ pub struct GroundMeshAssembleJob {
     /// The BVH, from its construction to the final mesh.
     spatial: Option<SpatialIndex>,
     draft_trans: TransitionAssembly,
+    drop_unsnapped_links: bool,
+    dropped_links: u32,
     phase: Phase,
     work_done: u64,
     estimated_total: u64,
@@ -109,10 +111,21 @@ impl GroundMeshAssembleJob {
             regions: Vec::new(),
             spatial: None,
             draft_trans: TransitionAssembly::default(),
+            drop_unsnapped_links: false,
+            dropped_links: 0,
             phase: Phase::ComputeCornerHeights { cursor: 0 },
             work_done: 0,
             estimated_total: est,
         })
+    }
+
+    pub(crate) fn with_drop_unsnapped_links(mut self, drop: bool) -> Self {
+        self.drop_unsnapped_links = drop;
+        self
+    }
+
+    pub(crate) const fn dropped_links(&self) -> u32 {
+        self.dropped_links
     }
 
     /// Atomic work units completed so far.
@@ -323,20 +336,37 @@ impl GroundMeshAssembleJob {
                     if job.step(&self.regions, &self.vertices, spatial) {
                         let result = search.take().expect("active link search").finish();
                         match start.take() {
-                            None => {
-                                start = Some(result.ok_or(GroundInputError::InvalidLink {
-                                    link_index: cursor,
-                                    reason: "link start does not snap onto any generated region",
-                                })?);
-                            }
-                            Some(from) => {
-                                let to = result.ok_or(GroundInputError::InvalidLink {
-                                    link_index: cursor,
-                                    reason: "link end does not snap onto any generated region",
-                                })?;
-                                edges = draft_link(cursor, link, from, to)?;
-                                cursor += 1;
-                            }
+                            None => match result {
+                                Some(from) => start = Some(from),
+                                None if self.drop_unsnapped_links => {
+                                    self.dropped_links = self.dropped_links.saturating_add(1);
+                                    cursor += 1;
+                                }
+                                None => {
+                                    return Err(GroundInputError::InvalidLink {
+                                        link_index: cursor,
+                                        reason: "link start does not snap onto any generated region",
+                                    }
+                                    .into());
+                                }
+                            },
+                            Some(from) => match result {
+                                Some(to) => {
+                                    edges = draft_link(cursor, link, from, to)?;
+                                    cursor += 1;
+                                }
+                                None if self.drop_unsnapped_links => {
+                                    self.dropped_links = self.dropped_links.saturating_add(1);
+                                    cursor += 1;
+                                }
+                                None => {
+                                    return Err(GroundInputError::InvalidLink {
+                                        link_index: cursor,
+                                        reason: "link end does not snap onto any generated region",
+                                    }
+                                    .into());
+                                }
+                            },
                         }
                     }
                     for edge in edges.into_iter().flatten() {

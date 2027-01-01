@@ -407,9 +407,11 @@ pub fn run_agent_requests(cx: &mut Ctx<'_>) {
                             slot.emit_failed_once(NavError::NoPath, &mut agents.outbox);
                         }
                         RequestStatus::Cancelled => {}
+                        // The path in use is checked against the new map below; it may still be good.
                         RequestStatus::Stale => {
-                            slot.clear_path();
-                            slot.state = FollowerState::Waiting;
+                            if !slot.has_path {
+                                slot.state = FollowerState::Waiting;
+                            }
                             slot.force_replan = true;
                         }
                         RequestStatus::Failed(err) => {
@@ -421,15 +423,20 @@ pub fn run_agent_requests(cx: &mut Ctx<'_>) {
                     }
                     let _ = nav.release(req);
                     slot.pending_request = None;
+                    slot.pending_revision = 0;
                     slot.replaced_pending = false;
                 }
                 Err(_) => {
                     slot.pending_request = None;
+                    slot.pending_revision = 0;
                     slot.replaced_pending = false;
                 }
                 Ok(_) => {}
             }
         }
+
+        let live_map_rev = nav.map_revision(row.agent.map).unwrap_or(0);
+        let map_rev_changed = live_map_rev != slot.last_map_rev;
 
         // 8. Validate any retained path against the live map & dynamic overlay.
         let mut path_blocked_or_stale = false;
@@ -447,11 +454,20 @@ pub fn run_agent_requests(cx: &mut Ctx<'_>) {
                     }
                 }
                 PathValidity::Stale => {
-                    slot.clear_path();
-                    slot.state = FollowerState::Waiting;
-                    slot.stand_still(row.pos.feet);
-                    path_blocked_or_stale = true;
-                    slot.force_replan = true;
+                    if nav.path_clear_after_carve_replace(&slot.path, slot.cursor) {
+                        // A carve publish replaced the map while the remaining path still avoids
+                        // every live obstacle: keep walking and refresh the path in the background.
+                        if slot.pending_request.is_none() || slot.pending_revision != live_map_rev {
+                            path_blocked_or_stale = true;
+                            slot.force_replan = true;
+                        }
+                    } else {
+                        slot.clear_path();
+                        slot.state = FollowerState::Waiting;
+                        slot.stand_still(row.pos.feet);
+                        path_blocked_or_stale = true;
+                        slot.force_replan = true;
+                    }
                 }
                 PathValidity::MapRemoved => {
                     slot.clear_path();
@@ -479,7 +495,7 @@ pub fn run_agent_requests(cx: &mut Ctx<'_>) {
             && (dist_to_corridor(mode, row.pos.feet, slot.path.points(), slot.cursor) > row.agent.off_corridor_distance
                 || on_wrong_level(mode, row.pos, slot.path.points(), slot.cursor, row.agent.arrival_radius));
         let stopped_short = slot.state == FollowerState::Arrived && slot.has_path && matches!(slot.path.outcome, PathOutcome::Partial(_));
-        let blocked_wakeup = (slot.state == FollowerState::Blocked || stopped_short) && overlay_changed;
+        let blocked_wakeup = (slot.state == FollowerState::Blocked || stopped_short) && (overlay_changed || map_rev_changed);
         // Pushed or carried away since the failed search: the goal may be reachable from here.
         let moved_since_failure = matches!(slot.state, FollowerState::Blocked | FollowerState::Failed(_))
             && slot.planned_from.is_some_and(|from| point_dist_any(from, row.pos.feet) > row.agent.replan_distance);
@@ -516,9 +532,11 @@ pub fn run_agent_requests(cx: &mut Ctx<'_>) {
             match nav.request_path(q) {
                 Ok(req) => {
                     slot.pending_request = Some(req);
+                    slot.pending_revision = live_map_rev;
                     slot.planned_goal = Some(goal);
                     slot.last_replan_tick = Some(tick);
                     slot.last_overlay_rev = overlay_rev;
+                    slot.last_map_rev = live_map_rev;
                     slot.force_replan = false;
                     slot.stuck_requested = false;
                     if !slot.has_path {
@@ -547,8 +565,9 @@ pub fn run_agent_requests(cx: &mut Ctx<'_>) {
                     slot.emit_failed_once(err, &mut agents.outbox);
                 }
             }
-        } else if overlay_changed && !blocked_wakeup {
+        } else if (overlay_changed || map_rev_changed) && !blocked_wakeup {
             slot.last_overlay_rev = overlay_rev;
+            slot.last_map_rev = live_map_rev;
         }
     }
 

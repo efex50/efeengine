@@ -325,6 +325,7 @@ fn state_table_blocked_stale_off_corridor_stuck_and_map_removed() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -347,6 +348,7 @@ fn state_table_blocked_stale_off_corridor_stuck_and_map_removed() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -577,6 +579,7 @@ fn random_5000_tick_run_every_started_has_exactly_one_finished() {
                     clearance: 0.0,
                     effect: ObstacleEffect::Block,
                     owner: 1,
+                    carve: false,
                 },
             ) {
                 obs.push(id);

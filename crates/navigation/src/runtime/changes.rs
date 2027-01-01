@@ -1,9 +1,22 @@
 //! Transactional map publication records applied atomically at the fixed-tick boundary.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use efeengine_platform::{Completer, Request};
 
 use crate::graph::mesh::NavMesh;
-use crate::ids::MapId;
+use crate::ids::{MapId, ObstacleId};
+use crate::runtime::overlay_geom::ObstacleShape;
+
+/// Metadata attached to a background-carved map publication so the mesh swap and overlay update
+/// happen atomically in the same fixed-tick publish step.
+#[derive(Clone)]
+pub(crate) struct CarvePublishMeta {
+    pub(crate) carved: Arc<[(ObstacleId, ObstacleShape, f32)]>,
+    pub(crate) expected_game_replace_gen: u64,
+    pub(crate) aborted: Arc<AtomicBool>,
+}
 
 /// Logical identity of a map source used to supersede outdated bake jobs and publications.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,18 +93,25 @@ pub struct PublishOp {
     pub source_revision: u64,
     /// Optional completion receipt signaled when `publish_pending` processes this op.
     pub receipt: Option<Completer<PublishOutcome>>,
+    /// Internal carve metadata when published by [`NavCarving`](crate::NavCarving).
+    pub(crate) carve_meta: Option<CarvePublishMeta>,
 }
 
 impl PublishOp {
     /// Create a publication operation and return its non-blocking [`Request<PublishOutcome>`].
     pub fn with_receipt(target: PublishTarget, mesh: NavMesh, source_revision: u64) -> (Self, Request<PublishOutcome>) {
         let (completer, request) = Request::pending();
-        (Self { target, mesh, source_revision, receipt: Some(completer) }, request)
+        (Self { target, mesh, source_revision, receipt: Some(completer), carve_meta: None }, request)
     }
 
     /// Create a fire-and-forget publication operation.
     pub fn new(target: PublishTarget, mesh: NavMesh, source_revision: u64) -> Self {
-        Self { target, mesh, source_revision, receipt: None }
+        Self { target, mesh, source_revision, receipt: None, carve_meta: None }
+    }
+
+    pub(crate) fn with_carve_meta(mut self, meta: Option<CarvePublishMeta>) -> Self {
+        self.carve_meta = meta;
+        self
     }
 }
 

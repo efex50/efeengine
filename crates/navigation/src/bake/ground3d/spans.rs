@@ -611,7 +611,7 @@ fn can_step_between(a: WalkSpan, b: WalkSpan, dir: usize, settings: GroundSettin
         return false;
     }
 
-    // Shared vertical clearance over the step riser must fit agent height + skin.
+    // Shared vertical clearance over the step riser must fit agent height + 2 * skin.
     let top_floor = i64::from(a.y_max_q.max(b.y_max_q));
     if let Some(ca) = a.ceiling_y_q()
         && i64::from(ca) - top_floor < settings.clearance_q

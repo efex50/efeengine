@@ -6,6 +6,7 @@ use efeengine_core::prelude::{Engine, Plugin, Stage, order};
 
 use crate::bake::job_types::BakeSchedulerConfig;
 use crate::bake::jobs::NavBuilds;
+use crate::carve::{CARVE_SYSTEM, CarveConfig, NavCarving, run_carve_tick};
 use crate::config::NavConfig;
 use crate::runtime::scheduler::Navigation;
 
@@ -40,6 +41,8 @@ pub struct NavigationPlugin {
     pub build_config: BakeSchedulerConfig,
     /// Whether to install [`NavAgents`](crate::NavAgents) and the fixed-tick agent systems.
     pub agents: bool,
+    /// Optional configuration enabling [`NavCarving`] and `nav_carve` background obstacle carving.
+    pub carving: Option<CarveConfig>,
     /// Whether to register the `nav` Büke scripting namespace (requires feature `scripts`).
     #[cfg(feature = "scripts")]
     pub scripts: bool,
@@ -58,6 +61,7 @@ impl NavigationPlugin {
             config: NavConfig::default(),
             build_config: BakeSchedulerConfig::default(),
             agents: false,
+            carving: None,
             #[cfg(feature = "scripts")]
             scripts: false,
         }
@@ -69,6 +73,7 @@ impl NavigationPlugin {
             config,
             build_config: BakeSchedulerConfig::default(),
             agents: false,
+            carving: None,
             #[cfg(feature = "scripts")]
             scripts: false,
         }
@@ -77,6 +82,14 @@ impl NavigationPlugin {
     /// Enable the [`NavAgents`](crate::NavAgents) resource and `nav_agent_requests` / `nav_follow` systems.
     pub fn with_agents(mut self) -> Self {
         self.agents = true;
+        self
+    }
+
+    /// Enable the [`NavCarving`] resource and `nav_carve` fixed-tick system (`order::EARLY + 15`).
+    ///
+    /// Without this option nothing is allocated and no carving system is scheduled.
+    pub fn with_carving(mut self, config: CarveConfig) -> Self {
+        self.carving = Some(config);
         self
     }
 
@@ -104,6 +117,9 @@ impl Plugin for NavigationPlugin {
         engine.insert_resource(NavBuilds::new(self.build_config));
         if self.agents {
             engine.insert_resource(crate::agents::NavAgents::new());
+        }
+        if let Some(carve_cfg) = self.carving {
+            engine.insert_resource(NavCarving::new(carve_cfg));
         }
 
         #[cfg(feature = "scripts")]
@@ -136,11 +152,17 @@ impl Plugin for NavigationPlugin {
                     }
                 }
                 if !unloads.is_empty()
-                    && let Some(builds) = cx.resources.get_mut::<NavBuilds>()
+                    && let Some(mut builds) = cx.resources.remove::<NavBuilds>()
                 {
                     for &(_, scene_id) in &unloads {
                         builds.handle_scene_unloaded(scene_id);
                     }
+                    if let Some(carving) = cx.resources.get_mut::<NavCarving>() {
+                        for &(_, scene_id) in &unloads {
+                            carving.handle_scene_unloaded(scene_id, &mut builds);
+                        }
+                    }
+                    cx.resources.insert(builds);
                 }
             })
             .order(order::INPUT + 25)
@@ -154,6 +176,10 @@ impl Plugin for NavigationPlugin {
             })
             .order(order::EARLY + 10)
             .name(PUBLISH_SYSTEM);
+
+        if self.carving.is_some() {
+            engine.add_system(Stage::FixedUpdate, run_carve_tick).order(order::EARLY + 15).name(CARVE_SYSTEM);
+        }
 
         if self.agents {
             engine.add_system(Stage::FixedUpdate, crate::agents::run_agent_requests).order(order::EARLY + 20).name(AGENT_REQUESTS_SYSTEM);

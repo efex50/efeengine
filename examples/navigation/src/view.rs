@@ -454,6 +454,8 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
             None
         };
         let topdown_obs = scene == DemoScene::TopDown2DRoom && cx.resources.get::<DemoState>().is_some_and(|s| s.demo_obstacle.is_some());
+        let colliders_obs =
+            scene == DemoScene::TopDown2DColliders && cx.resources.get::<DemoState>().is_some_and(|s| s.demo_obstacle.is_some());
         let topdown_door_open = cx.resources.get::<DemoState>().is_none_or(|s| s.topdown_door_open);
         let head_screen = if scene == DemoScene::Platform2DAgent {
             let head_w = cx.resources.get::<crate::agent_demo::EcsPlatformerDemo>().map(|d| d.head_world_pos());
@@ -488,6 +490,14 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
                         crate::agent_demo::TOPDOWN_OBSTACLE_CENTER,
                         crate::agent_demo::TOPDOWN_OBSTACLE_HALF,
                         [1.0, 0.25, 0.2, 1.0],
+                    );
+                }
+                if colliders_obs {
+                    crate::agent_demo::draw_box_2d(
+                        dd,
+                        crate::agent_demo::COLLIDERS_OBSTACLE_CENTER,
+                        crate::agent_demo::COLLIDERS_OBSTACLE_HALF,
+                        [1.0, 0.55, 0.15, 1.0],
                     );
                 }
                 if scene == DemoScene::TopDown2DRoom {

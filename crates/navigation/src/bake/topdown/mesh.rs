@@ -105,6 +105,8 @@ pub struct MeshAssembleJob {
     regions: Vec<Region>,
     draft_trans: Vec<DraftTrans>,
     diagnostics: Vec<BakeDiagnostic>,
+    drop_unsnapped_links: bool,
+    dropped_links: u32,
     phase: AssemblePhase,
     work_done: u64,
     estimated_total: u64,
@@ -134,10 +136,21 @@ impl MeshAssembleJob {
             regions: Vec::new(),
             draft_trans: Vec::new(),
             diagnostics,
+            drop_unsnapped_links: false,
+            dropped_links: 0,
             phase,
             work_done: 0,
             estimated_total,
         }
+    }
+
+    pub(crate) fn with_drop_unsnapped_links(mut self, drop: bool) -> Self {
+        self.drop_unsnapped_links = drop;
+        self
+    }
+
+    pub(crate) const fn dropped_links(&self) -> u32 {
+        self.dropped_links
     }
 
     /// Current high-level stage (`Merge`, `Assemble` or `Validate`).
@@ -529,9 +542,25 @@ impl MeshAssembleJob {
 
     fn snap_one_link(&mut self, idx: usize, link: &NormalizedLink, spatial: &SpatialIndex) -> Result<(), BakeError> {
         let Some((from_r, from_pt)) = snap_point_2d(&self.regions, &self.vertices, spatial, link.from, link.snap_horizontal_q) else {
+            if self.drop_unsnapped_links {
+                self.dropped_links = self.dropped_links.saturating_add(1);
+                self.diagnostics.push(BakeDiagnostic::new(
+                    BakeStage::Assemble,
+                    format!("dropped link #{idx}: start point could not snap within snap_extent"),
+                ));
+                return Ok(());
+            }
             return Err(TopDownInputError::InvalidLink { link_index: idx, reason: "start point could not snap within snap_extent" }.into());
         };
         let Some((to_r, to_pt)) = snap_point_2d(&self.regions, &self.vertices, spatial, link.to, link.snap_horizontal_q) else {
+            if self.drop_unsnapped_links {
+                self.dropped_links = self.dropped_links.saturating_add(1);
+                self.diagnostics.push(BakeDiagnostic::new(
+                    BakeStage::Assemble,
+                    format!("dropped link #{idx}: end point could not snap within snap_extent"),
+                ));
+                return Ok(());
+            }
             return Err(TopDownInputError::InvalidLink { link_index: idx, reason: "end point could not snap within snap_extent" }.into());
         };
         let kind = action_kind_from_code(link.kind_code);

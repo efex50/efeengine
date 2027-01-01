@@ -17,6 +17,10 @@ use crate::maps::DemoScene;
 use crate::platformer_gen::{DEMO_DT, DEMO_GRAVITY, GeneratedPlatformer, build};
 use crate::state::DemoState;
 
+/// Droppable carve crate center and half-extents for `TopDown2DColliders`.
+pub const COLLIDERS_OBSTACLE_CENTER: Vec2 = vec2(0.0, -0.5);
+pub const COLLIDERS_OBSTACLE_HALF: Vec2 = vec2(0.9, 0.9);
+
 /// Center and half-extents of the droppable box obstacle in `TopDown2DRoom` (blocks north lane).
 pub const TOPDOWN_OBSTACLE_CENTER: Vec2 = vec2(0.0, 6.0);
 pub const TOPDOWN_OBSTACLE_HALF: Vec2 = vec2(1.0, 1.5);
@@ -274,6 +278,7 @@ pub fn toggle_demo_obstacle(cx: &mut Ctx<'_>) {
                     clearance: 0.0,
                     effect: ObstacleEffect::Block,
                     owner: 1,
+                    carve: false,
                 };
                 if let Ok(id) = nav.add_obstacle(demo.map, obs) {
                     demo.obstacle = Some(id);
@@ -293,6 +298,18 @@ pub fn toggle_demo_obstacle(cx: &mut Ctx<'_>) {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
+            };
+            if let Ok(id) = nav.add_obstacle(state.active_map(), obs) {
+                state.demo_obstacle = Some(id);
+            }
+        } else if scene == DemoScene::TopDown2DColliders {
+            let obs = Obstacle {
+                shape: ObstacleShape::Box2 { center: COLLIDERS_OBSTACLE_CENTER, half: COLLIDERS_OBSTACLE_HALF, angle: 0.0 },
+                clearance: 0.0,
+                effect: ObstacleEffect::Block,
+                owner: 1,
+                carve: true,
             };
             if let Ok(id) = nav.add_obstacle(state.active_map(), obs) {
                 state.demo_obstacle = Some(id);

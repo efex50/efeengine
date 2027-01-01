@@ -35,6 +35,7 @@ pub(crate) struct AgentSlot {
     pub(crate) state: FollowerState,
     pub(crate) cursor: usize,
     pub(crate) pending_request: Option<RequestId>,
+    pub(crate) pending_revision: u64,
     pub(crate) path: NavPath,
     pub(crate) has_path: bool,
     pub(crate) suffix_dist: Vec<f32>,
@@ -56,6 +57,7 @@ pub(crate) struct AgentSlot {
     pub(crate) force_replan: bool,
     pub(crate) stuck_requested: bool,
     pub(crate) last_overlay_rev: u64,
+    pub(crate) last_map_rev: u64,
     pub(crate) seen_epoch: u64,
     pub(crate) config_err_reported: Option<NavAgentErrorKind>,
 }
@@ -70,6 +72,7 @@ impl AgentSlot {
             state: FollowerState::Idle,
             cursor: 0,
             pending_request: None,
+            pending_revision: 0,
             path: NavPath::with_capacity(64, 64, 16),
             has_path: false,
             suffix_dist: Vec::with_capacity(64),
@@ -87,6 +90,7 @@ impl AgentSlot {
             force_replan: false,
             stuck_requested: false,
             last_overlay_rev: 0,
+            last_map_rev: 0,
             seen_epoch: 0,
             config_err_reported: None,
         }
