@@ -100,7 +100,7 @@ pub fn reference_hashes() -> Result<String, String> {
 /// The result of [`reference_hashes`] on every platform. It changes with the baker, the hash or
 /// the asset format.
 pub const REFERENCE_HASHES: &str =
-    "ac917e629e47954c0b61da734710b4e11675cf2d2dffaadd7f778d0b68a7307a:75c7fcf4f3eb99bf7a13654281970acd88c6aa907a21fe7edbb3b27fd4c5d8e4";
+    "0b0364b8284d89b2bd172ec1d2bbae0c8165ae2e2ab54b48e21f0547d62c52b7:4183d2192f06776683a43fddc6cccd8e3897f6ac55b17fe6b86a2cedbcc2b148";
 
 #[cfg(test)]
 mod tests {

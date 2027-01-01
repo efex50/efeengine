@@ -120,7 +120,8 @@ fn headroom_at_effective_limit_is_walkable() {
     let mut settings = GroundBakeSettings::indoor_default();
     settings.profile.height = 1.75;
     settings.profile.skin = 0.03125;
-    for (height, expected) in [(1.75, false), (1.78125, true)] {
+    // The capsule controller keeps `skin` under the feet and above the head: `1.75 + 2 * 0.03125 = 1.8125`.
+    for (height, expected) in [(1.78125, false), (1.8125, true)] {
         let mut m = MeshBuilder::new();
         m.add_floor_slab(0.0, 0.0, 4.0, 4.0, 0.0, 0.0);
         m.add_box(0.0, height, 0.0, 4.0, height + 0.25, 4.0);

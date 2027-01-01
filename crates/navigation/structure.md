@@ -190,7 +190,7 @@ tests/
 ├── plugin.rs             # Empty plugin, scene unload on 0-step frame, 30/60/144 Hz completion tick invariance
 ├── scripting.rs          # (`scripts`) All 3 modes, mod map/polygon/link authoring, cancel, wire-vec coexistence, docs/NAVIGATION.md Büke example
 ├── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
-├── fixtures/ground3d/   # Shared triangle fixtures, bake helpers and standing-clearance checks
+├── fixtures/ground3d/   # Shared triangle fixtures, bake helpers, standing-clearance checks and `physics3d` walk/agent/reverse-check harness (`walk.rs`, `walk_checks.rs`)
 ├── ground3d.rs         # Indoor fixtures, layers, link roles, budgets and asset round trip
 ├── ground3d_memory.rs  # Counting allocator: scratch estimate, every limit, largest allocation and largest free
 ├── ground3d_hostile.rs # Hand-calculated scenes: spiral stairs, cracks, thin walls, extreme profiles, coordinate limits, bounds, roles
@@ -199,6 +199,7 @@ tests/
 ├── ground3d_random.rs  # 72 seeded random scenes judged by `fixtures/ground3d/{scenes,judge,judge_geom}.rs`, with planted-fault checks of the judge
 │                         (`print_scene_hashes`, ignored, prints output hashes to compare a refactoring)
 ├── ground3d_seams.rs   # Diagonal and signed-coordinate seams
+├── ground3d_walk.rs    # (`physics3d`) Real `CharacterController3D` walk proof on hand-made scenes (incl. `two-floors.navsrc`), 48+ random scenes (`EFE_NAV_SEEDS` ignored sweep), ECS `NavAgent` walks, ceiling skin regression, and 8-direction reverse coverage check
 ├── jobs.rs               # WP8: `BakeJob` step budgets (measured), cancel at every step, mock 3D kernel, worker vs cooperative parity, draining worker slot retention, stale revision discarding, queue limit, hash tests
 ├── agents.rs             # WP12: follower states, action serials, timeouts, 5000-tick random run, 1000 agents, zero-alloc following
 ├── agents_recovery.rs    # WP12: goals that never rest, full queue, agent under an obstacle, search during an action, dead ends, jump blocking
