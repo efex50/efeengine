@@ -1,0 +1,16 @@
+from test import hit
+
+@server_system
+func server_tick(dt: float):
+    hit(1)
+
+@client_system
+func client_tick(dt: float):
+    hit(2)
+
+@hybrid_system
+func hybrid_tick(dt: float):
+    hit(3)
+
+func frame(dt: float):
+    hit(4)

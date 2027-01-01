@@ -86,6 +86,28 @@ func frame(dt: float):
         print("dead")
 ```
 
+## System sides
+
+Mark frame functions or `@script` classes with `@server_system`, `@client_system` or
+`@hybrid_system` (one `dt: float` parameter and no return value on free functions; at most one side
+decorator per declaration). Untagged `frame` and untagged `@script` entries default to `Hybrid`:
+
+| System side | Server role | Client role | No role |
+|---|---|---|---|
+| `@server_system` | Run | Skip | Run |
+| `@client_system` | Skip | Run | Run |
+| `@hybrid_system` (or untagged `frame` / `@script`) | Run | Run | Run |
+
+- `init` is always role-neutral and runs once per load/reload so globals stay initialized on every role.
+- Side decorators schedule automatic execution only: they do **not** block another mod from calling
+  a `@provide` function on a side where the provider's own systems are disabled, and they do not
+  hide bytecode from a client.
+- On a role switch, tasks spawned by an ineligible side are cancelled before resuming and
+  `Script.state` resets for entity entries leaving or re-entering eligibility; shared globals survive
+  until reload.
+- Details and package format 2 rules: [System sides in MOD_LOADING](../../MOD_LOADING.md#system-sides-package-format-2)
+  and [Büke mods syntax](../../buke/mods.md).
+
 ## Permissions
 
 - A mod gets the overlap of what its manifest asks and what the game's policy grants. Importing

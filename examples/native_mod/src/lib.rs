@@ -12,6 +12,7 @@ use efeengine_core::prelude::{Engine, EngineConfig};
 mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod launcher;
+pub mod mod_sides;
 #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
 pub mod window;
 

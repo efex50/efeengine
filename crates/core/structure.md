@@ -175,6 +175,7 @@ crates/core
     ├── mod_components.rs           `[[meta.component]]` registration, script/Rust access, unload cleanup, swap migration, grant limits
     ├── order.rs                    system `order` numbers and `Plugin` dependencies/ownership
     ├── packages.rs                 `.efmod` policies, grants, id clashes, dependency resolution, assets, memory limits, `watch_package`
+    ├── mod_sides/                  A6 acceptance suite (`common.rs`, `main.rs`, `additional.rs`, `security.rs`, `fixtures/`): 4-counter matrix across Büke, EFA, checked-in C and Rust/Wasm (`wasm-mods`), raw EFVM, entity scripts, cold/warm caches, in-place reload, unload+load, serial/parallel multi-lane, leak/budget/invalid-metadata checks, and security edge cases
     ├── system_sides_reload/        A5 integration tests (`common.rs`, `main.rs`, `tasks.rs`): behavioral-fingerprint rebuilds/skips, metadata-only reloads, `Script` rebinding, rollback, sleeping tasks, raw-path refusals
     ├── preset_policy.rs            `PresetPolicy`, `Preset`, `ModOverride` (all presets vs full request, `.with`/`.without`, prefix descendants, overrides, limits, reload, unknown names)
     ├── parallel.rs                 determinism (`Threads::Single` vs `Threads::Fixed(4)`) across par/exclusive/script systems
