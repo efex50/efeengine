@@ -48,7 +48,7 @@ crates/core
 │       ├── time.rs       `Time`: clamped delta (`MAX_DELTA` = 0.25 s), `clear_delta`, elapsed, frame counter, fixed-step accumulator & alpha
 │       ├── resources.rs  `Resources` type map with per-resource change ticks (`Res`, `ResMut` stamps on `DerefMut`)
 │       ├── events.rs     double-buffered `Events<T>` (`send`, `extend_readable`, `update`) and type-erased `EventRegistry`
-│       ├── parallel.rs   `Executor` (pool-backed parallel batch runner), `Access`, `ParCtx` (checked queries, change ticks, `par_for_each`, `res_changed`, `game_input`), `ParCommands`
+│       ├── parallel.rs   `Executor` (pool-backed parallel batch runner), `Access`, `ParCtx` (checked queries, change ticks, `par_for_each`, `res_changed`, `game_input`), `ParCommands` (unit tests in `parallel/tests.rs` and `parallel/payload_tests.rs`)
 │       ├── schedule.rs   `Stage` (7 stages), `Schedule` (lazy sort by `(order, idx)` + parallel batching), `SystemEntry` (`.order()`, `.name()`, `.enabled()`, `.run_if()`), `RunCtx`, `Ctx`, `ScheduleCommands`, `ScheduleError`
 │       ├── order.rs      stage order constants (`INPUT` -1000, `EARLY`, `SCRIPTS`, `USER` 0, `PHYSICS` 500, `TRANSFORM` 900, `LATE`)
 │       ├── plugin.rs     `Plugin` trait (`name`, `dependencies`, `build`), `PluginError`
@@ -106,7 +106,7 @@ crates/core
 │       │   ├── mod.rs              `Scripting`, `Send`/`Sync` compile-time assertions, cached topology/event-size tables and reusable `Arc<FrameView>` / lane hosts, public re-exports
 │       │   ├── types.rs            leaf shared types (`ModuleId`, `LogLevel`, `LogLine`, `Script`, `SpawnedBy`, `ScriptEvent`, `ScriptEventError`, `ScriptError`, `ModuleInfo`, `ScriptReloadPolicy`, `ScriptStats`, `CodeStats`, `Grant`, `PackageInfo`, `ModError`, `REPL_MODULE`, defaults, `monotonic_now`, `is_buke_ns`, `is_canonical_wire_vec`, `same_layout`) with no sibling imports
 │       │   ├── native.rs           JIT / AOT backend attachment, `register_aot`, `runs_on_aot`
-│       │   ├── host.rs             `ScriptHost`, `ModuleSlot`, `CallTarget`, `CallResults`, `module_may_spawn`, dense lane slots via `module_owner`, take/run/restore re-entrancy guard
+│       │   ├── host.rs             `ScriptHost`, dense lane slots via `module_owner`, world/event/log host APIs (submodules in `host/`: `slot.rs` for `CallResults`/`Watch`/`ModuleSlot`/`RunError`/`FrameView`/`format_trap`, `run.rs` for `CopyIn`/`ProvideCall`/take-run-restore re-entrancy guard/`drive`)
 │       │   ├── api_engine.rs       `engine.{world, script, random, input, time, events, log, mods, native}` host functions
 │       │   ├── external_provider.rs safe D3 seam (`ExternalProvider`, `ExternalProviderFactory`, `ApprovedLibrarySource`, `ApprovedProviderRequest`, `ProviderError`, `ProviderStats`, `compare_descriptors`, `check_dependent_provide_compat`, `prepare_provider`)
 │       │   ├── external_provider/call.rs ABI v1 call marshalling, full input/output validation, accounting/stats, `engine.native.{load, unload, loaded, call}` glue
