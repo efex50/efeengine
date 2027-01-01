@@ -479,4 +479,4 @@ have no entity, so queries ignore them.
 
 Full signatures: [physics3d](../reference/rust/physics3d/index.md). Back to [the Rust hub](index.md).
 
-To turn synchronized colliders into navigation input, see [From colliders and models](../../NAVIGATION.md#from-colliders-and-models).
+For pathfinding, see [navigation](navigation.md). To turn synchronized colliders into navigation input, see [From colliders and models](../../NAVIGATION.md#from-colliders-and-models).

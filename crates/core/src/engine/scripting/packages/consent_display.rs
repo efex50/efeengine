@@ -172,6 +172,7 @@ fn permission_title(id: &str) -> &str {
         "physics3d" => "3D physics",
         "engine.particles2d" => "2D particles",
         "engine.text2d" => "2D text",
+        "nav" => "Path finding",
         "engine.world" => "Game world access",
         "engine.input" => "Player input",
         "engine.events" => "Script events",

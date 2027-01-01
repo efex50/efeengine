@@ -20,14 +20,14 @@ How to use the engine's API from Rust and from Büke. It is a tree: pick a branc
 ```text
 gamewiki/
   SKILL.md
-  rust/        start, testing, capture, tools, recipes, 2D and 3D physics
+  rust/        start, testing, capture, tools, recipes, 2D and 3D physics, navigation
     core/      world, systems, resources, input, time, scenes, windows, threads
     render/    sprites, textures, draw2d, 3D, shaders, your own renderer
     ui/        tree, signals, theme, world-space UI
     media/     audio, video
     scripting/ run scripts, give them an API, load mods
     online/    storage, platform, multiplayer
-  buke/        world, frame, events, physics2d, physics3d, audio, ui, video, shader, mods, std, recipes
+  buke/        world, frame, events, physics2d, physics3d, navigation, audio, ui, video, shader, mods, std, recipes
   reference/   every public item; generated, search it
 ```
 

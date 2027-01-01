@@ -231,4 +231,4 @@ Full signatures: [assets](../../reference/rust/render3d/assets.md),
 [components](../../reference/rust/render3d/components.md),
 [contract](../../reference/rust/render3d/contract.md). Guide: [RENDER3D.md](../../../RENDER3D.md).
 
-For navigation geometry from static model instances, see [From colliders and models](../../../NAVIGATION.md#from-colliders-and-models).
+For pathfinding, see [navigation](../navigation.md). For navigation geometry from static model instances, see [From colliders and models](../../../NAVIGATION.md#from-colliders-and-models).

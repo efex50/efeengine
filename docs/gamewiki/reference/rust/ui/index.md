@@ -17,6 +17,7 @@ efeengine-ui: the common UI API (see `docs/ui/API.md`).
 | [editor](editor.md) | `ARROW_PX`, `BOX_PX`, `CENTER_PX`, `decompose`, `Drag`, `drag_transform`, `EditorCamera`, `EditorHistory`, `EditorMode`, `EditorMsg`, `EditorPanel`, `EditorPlugin`, `EditorRequest`, `EditorSelection`, `EditorState`, `EditorUi`, `EditorView`, `FieldKey`, `frame_box`, `Geom`, `geometry`, `GizmoTool`, `Handle`, `HANDLE_PX`, `HISTORY_LIMIT`, `hit`, `HIT_PX`, `LeftTab`, `list_scenes`, `MAX_ZOOM`, `MIN_ZOOM`, `pan`, `parent_affine_of`, `parse_scalar`, `pick`, `PrefabInfo`, `REFRESH`, `removable`, `RING_PX`, `ROTATE_SNAP`, `SCALE_SNAP`, `SCENES_DIR`, `screen_to_world`, `snap`, `sprite_size`, `TAB`, `WHEEL_ZOOM`, `with_element`, `world_affine_of`, `world_to_screen`, `zoom_at` |
 | [fallback](fallback.md) | `Atlas`, `AtlasUpdate`, `check_mark`, `DEFAULT_FAMILY`, `FallbackBackend`, `GlyphQuad`, `LINE_HEIGHT`, `Mesh`, `record`, `Recorded`, `render_sdl`, `render_wgpu`, `SdlShooter`, `Shot`, `TextCell`, `TextSpec`, `TextSystem`, `WgpuShooter` |
 | [headless](headless.md) | `HeadlessBackend` |
+| [mod_consent](mod_consent.md) | `ConsentLabels`, `ConsentReply`, `ModConsent`, `ModConsentPlugin`, `TextKey` |
 | [native](native.md) | `encode_png`, `IcedBackend`, `render_offscreen`, `render_offscreen_represented`, `render_offscreen_with_cursor`, `Screenshot` |
 | [painter](painter.md) | `EngineUiExt`, `UiPainter`, `UiPainters`, `ViewTarget` |
 | [plugin](plugin.md) | `UiPlugin` |

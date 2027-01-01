@@ -266,6 +266,142 @@ Payload for `physics3d.joint_broken`: emitted once when a joint exceeds its brea
 - `impulse: f32`: Peak constraint impulse magnitude on the breaking step.
 - `force: f32`: Equivalent force magnitude (`impulse / dt`) on the breaking step.
 
+## NavAction2
+
+struct
+
+2D traversal action returned by nav.action2.
+
+- `takeoff: Vec2`: Takeoff position.
+- `landing: Vec2`: Landing position.
+- `velocity: Vec2`: Initial velocity when has_velocity == 1.
+- `kind: i32`: Action kind (0=Step..8=Custom, -1 on error).
+- `duration_ticks: i32`: Duration in fixed ticks (0 if unspecified).
+- `tag: i32`: Opaque game-defined tag.
+- `status: i32`: 0 ok, else negative ERR_* code.
+- `link_id: i64`: Persistent authored link ID.
+- `has_velocity: i32`: 1 when velocity is set, else 0.
+- `has_takeoff_interval: i32`: 1 when takeoff_min/takeoff_max are set, else 0.
+- `support_id: i64`: Platform support ID (e.g. collider for DropThrough), else 0.
+- `takeoff_min: Vec2`: Left end of valid takeoff interval when has_takeoff_interval == 1.
+- `takeoff_max: Vec2`: Right end of valid takeoff interval when has_takeoff_interval == 1.
+
+## NavAction3
+
+struct
+
+3D traversal action returned by nav.action3.
+
+- `takeoff: Vec3`: Takeoff position.
+- `landing: Vec3`: Landing position.
+- `velocity: Vec3`: Initial velocity when has_velocity == 1.
+- `kind: i32`: Action kind (0=Step..8=Custom, -1 on error).
+- `duration_ticks: i32`: Duration in fixed ticks (0 if unspecified).
+- `tag: i32`: Opaque game-defined tag.
+- `link_id: i64`: Persistent authored link ID.
+- `status: i32`: 0 ok, else negative ERR_* code.
+- `has_velocity: i32`: 1 when velocity is set, else 0.
+
+## NavActionFinishedEvent
+
+struct
+
+Payload for nav.action_finished emitted exactly once per nav.action_started.
+
+- `entity: Entity`: Agent entity.
+- `stable_id: i64`: Agent stable_id.
+- `serial: i64`: Serial matching nav.action_started.
+- `link_id: i64`: Persistent authored link ID.
+- `kind: i32`: ActionKind (0=Step..8=Custom).
+- `result: i32`: 0=Done, 1=Failed, 2=Cancelled.
+- `user_tag: i32`: Opaque game-defined tag.
+
+## NavActionStartedEvent
+
+struct
+
+Payload for nav.action_started emitted when an agent reaches an action takeoff.
+
+- `entity: Entity`: Agent entity.
+- `stable_id: i64`: Agent stable_id.
+- `serial: i64`: Unique serial for nav.finish_action / nav.fail_action.
+- `link_id: i64`: Persistent authored link ID (0 if unassigned).
+- `kind: i32`: ActionKind (0=Step..8=Custom).
+- `user_tag: i32`: Opaque game-defined tag.
+- `duration_ticks: i32`: Expected duration in fixed ticks.
+
+## NavArrivedEvent
+
+struct
+
+Payload for nav.arrived emitted once per goal.
+
+- `entity: Entity`: Agent entity.
+- `stable_id: i64`: Agent stable_id.
+- `partial: i32`: 1 if the reached path was partial, else 0.
+
+## NavPathFailedEvent
+
+struct
+
+Payload for nav.path_failed emitted once per goal.
+
+- `entity: Entity`: Agent entity.
+- `stable_id: i64`: Agent stable_id.
+- `reason: i32`: Negative ERR_* reason code.
+
+## NavPoint2
+
+struct
+
+Single 2D point returned by nav.point2.
+
+- `position: Vec2`: World-space 2D position.
+- `area: i32`: Region area ID (0..31).
+- `action: i32`: Action index for nav.action2, or -1 if none.
+- `status: i32`: 0 ok, else negative ERR_* code.
+- `link_id: i64`: Persistent link ID when action >= 0, else 0.
+
+## NavPoint3
+
+struct
+
+Single 3D point returned by nav.point3.
+
+- `position: Vec3`: World-space 3D position.
+- `area: i32`: Region area ID (0..31).
+- `action: i32`: Action index for nav.action3, or -1 if none.
+- `status: i32`: 0 ok, else negative ERR_* code.
+- `link_id: i64`: Persistent link ID when action >= 0, else 0.
+
+## NavSteering2
+
+struct
+
+2D steering instruction returned by nav.agent_steering2.
+
+- `target: Vec2`: World-space 2D target position.
+- `direction: Vec2`: Unit direction vector, or zero when standing.
+- `action_serial: i64`: Active action serial when has_action == 1.
+- `remaining: f32`: Remaining distance along the path corridor.
+- `action_kind: i32`: ActionKind when has_action == 1, else -1.
+- `has_action: i32`: 1 while Acting, else 0.
+- `status: i32`: 0 ok, else negative ERR_* code.
+
+## NavSteering3
+
+struct
+
+3D steering instruction returned by nav.agent_steering3.
+
+- `target: Vec3`: World-space 3D target position.
+- `direction: Vec3`: Unit direction vector, or zero when standing.
+- `action_serial: i64`: Active action serial when has_action == 1.
+- `remaining: f32`: Remaining distance along the path corridor.
+- `action_kind: i32`: ActionKind when has_action == 1, else -1.
+- `has_action: i32`: 1 while Acting, else 0.
+- `status: i32`: 0 ok, else negative ERR_* code.
+
 ## RayHit
 
 struct

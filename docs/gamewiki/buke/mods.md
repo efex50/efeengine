@@ -113,8 +113,8 @@ decorator per declaration). Untagged `frame` and untagged `@script` entries defa
 - A mod gets the overlap of what its manifest asks and what the game's policy grants. Importing
   something outside it **refuses the whole mod** at load. Without a policy the game grants nothing.
 - Names: `engine.world`, `engine.events`, `engine.random`, ... one by one (or `engine` for all),
-  `audio`, `ui`, `video`, `physics3d`, and the game's own, for example `game`.
-- Reading an engine event needs both `engine.events` and its namespace (`audio`, `ui`, `physics3d`).
+  `audio`, `ui`, `video`, `physics2d`, `physics3d`, `engine.particles2d`, `engine.text2d`, `engine.native`, `nav`, and the game's own, for example `game`.
+- Reading an engine event needs both `engine.events` and its namespace (`audio`, `ui`, `physics2d`, `physics3d`, `nav`).
 - Dependencies need no entry: listing them in `[dependencies]` is enough.
 - Shader stages are asked in `[permissions.shader]` ([shader](shader.md)).
 - Games can pick a permission level in one line with `PresetPolicy`:
@@ -123,9 +123,9 @@ decorator per declaration). Untagged `frame` and untagged `@script` entries defa
 |---|---|---|
 | `restricted` | `engine.log`, `engine.math`, `engine.time`, `engine.random`, `engine.mods`, plus game namespaces named by the host | none |
 | `visual` | same as `restricted` | `shader.vertex`, `shader.fragment` |
-| `trusted` | `restricted` + `engine.world`, `engine.input`, `engine.events`, `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d` | `vertex`, `fragment`, `compute`, `loops` |
+| `trusted` | `restricted` + `engine.world`, `engine.input`, `engine.events`, `engine.script`, `audio`, `ui`, `video`, `physics2d`, `physics3d` | `vertex`, `fragment`, `compute`, `loops`, `textures` |
 
-  `console` is opt-in even in `trusted`, and unknown/future namespaces are never granted silently.
+  `console`, `engine.native`, `engine.particles2d`, `engine.text2d` and `nav` are opt-in via `.with(...)` even in `trusted`. Unknown/future namespaces are never granted silently.
   Engine mods have no host file access (`engine.mods` reads only the mod's own package assets and
   `[meta]`; `std.fs` is only in the standalone `efescript` CLI). Full table and Rust API:
   [mods in Rust](../rust/scripting/mods.md#presets-and-permissions).

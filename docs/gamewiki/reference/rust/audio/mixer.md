@@ -31,6 +31,9 @@ struct `efeengine_audio::Mixer`
 
 **Methods**
 
+- `fn apply(&mut self, cmd: AudioCommand)`
+- `fn render(&mut self, out: &mut [f32])`
+  Mixes into `out` (interleaved stereo, any length), overwriting it.
 - `fn new(cfg: MixerConfig, events: flume::Sender<AudioEvent>) -> Self`
   `events` must be an unbounded channel: the mixer never blocks on it and drops an event when
   it is full.
@@ -46,9 +49,6 @@ struct `efeengine_audio::Mixer`
   Voices not yet finished, including ones ramping out.
 - `fn positions(&self) -> Arc<VoicePositions>`
   Shared lock-free table of voice positions, readable from the game thread.
-- `fn apply(&mut self, cmd: AudioCommand)`
-- `fn render(&mut self, out: &mut [f32])`
-  Mixes into `out` (interleaved stereo, any length), overwriting it.
 
 ## MixerConfig
 

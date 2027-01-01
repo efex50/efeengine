@@ -147,7 +147,7 @@ fn pages(ix: &ApiIndex, folder: &str, rows: &mut String) -> BTreeMap<String, Str
 
 fn expected() -> BTreeMap<String, String> {
     let mut index = format!(
-        "# Büke API reference\n\n{NOTE}\n\nWhat a script or mod can call when the game installs the audio, UI, video, shader and 3D physics plugins. \
+        "# Büke API reference\n\n{NOTE}\n\nWhat a script or mod can call when the game installs the audio, UI, video, particles2d, text2d, shader, 2D/3D physics and navigation plugins. \
          A game adds its own functions: `cargo xtask api-export <example>` writes its complete index.\n\n\
          `int` stands for the 32 and 64 bit integers of the engine, `float` for both float sizes.\n\n\
          ## In the engine\n\n| Page | Contents |\n|---|---|\n"

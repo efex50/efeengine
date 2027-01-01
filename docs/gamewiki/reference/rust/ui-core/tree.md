@@ -107,97 +107,6 @@ The UI tree resource: nodes, layers, keys, theme, fonts and the change journal.
 
 **Methods**
 
-- `fn new() -> Self`
-- `fn get(&self, id: WidgetId) -> Option<&Node>`
-  The node of `id`, or `None` if the id is stale.
-- `fn contains(&self, id: WidgetId) -> bool`
-- `fn len(&self) -> usize`
-  Number of live nodes (layer roots included).
-- `fn is_empty(&self) -> bool`
-- `fn iter(&self) -> impl Iterator<Item = (WidgetId, &Node)>`
-  Every live node with its id, in slot order.
-- `fn parent(&self, id: WidgetId) -> Option<WidgetId>`
-- `fn children(&self, id: WidgetId) -> &[WidgetId]`
-  The children in order (empty for a stale id).
-- `fn kind(&self, id: WidgetId) -> Option<&NodeKind>`
-- `fn text_of(&self, id: WidgetId) -> Option<&str>`
-  The text a node shows: `Text` text, `Button` / `Checkbox` label, `TextInput` value.
-- `fn value(&self, id: WidgetId) -> Option<UiValue>`
-  The value of a `Checkbox` (`Bool`), `Slider` (`F32`) or `TextInput` (`Text`).
-- `fn visible(&self, id: WidgetId) -> Option<bool>`
-- `fn enabled(&self, id: WidgetId) -> Option<bool>`
-- `fn is_shown(&self, id: WidgetId) -> bool`
-  `true` if the node and all its ancestors are visible.
-- `fn is_enabled(&self, id: WidgetId) -> bool`
-  `true` if the node and all its ancestors are enabled.
-- `fn owner_of(&self, id: WidgetId) -> Option<&Owner>`
-- `fn layer_of(&self, id: WidgetId) -> Option<WidgetId>`
-  The root layer node a node lives under (itself for a layer root).
-- `fn layers(&self) -> Vec<WidgetId>`
-  The layer roots, lowest z first (creation order for equal z).
-- `fn layers_in(&self, window: u32) -> Vec<WidgetId>`
-  The layer roots shown in `window`, lowest z first.
-- `fn layer_window(&self, id: WidgetId) -> Option<u32>`
-  The window a layer root is shown in (`None` if `id` is not a layer root).
-- `fn window_of(&self, id: WidgetId) -> Option<u32>`
-  The window the node `id` is shown in: that of the layer it lives on.
-- `fn layer_windows(&self) -> Vec<u32>`
-  Every window that has a layer, ascending.
-- `fn snapshot_changes(&self) -> Vec<UiChange>`
-  The journal entries that would build the tree from nothing: what a backend that joins
-  late (a new window's) is synced with. Parents come before their children.
-- `fn modal_active(&self) -> bool`
-  `true` if a visible modal layer exists (in any window).
-- `fn is_below_modal(&self, id: WidgetId) -> bool`
-  `true` if a visible modal layer sits above the layer `id` lives on (higher `z`, same window).
-- `fn subtree(&self, id: WidgetId) -> Vec<WidgetId>`
-  All nodes under `id`, depth first, `id` itself first (empty for a stale id).
-- `fn nodes_of(&self, owner: &Owner) -> Vec<WidgetId>`
-  Ids of all nodes owned by `owner`.
-- `fn find(&self, key: &str) -> Option<WidgetId>`
-  The node with string key `key`.
-- `fn key_of(&self, id: WidgetId) -> Option<&str>`
-- `fn set_key(&mut self, id: WidgetId, key: &str) -> Result<(), TreeError>`
-  Gives a node a key, unique in the tree (replaces its old key). Setting the key a node
-  already has is fine.
-- `fn clear_key(&mut self, id: WidgetId)`
-- `fn owner(&self) -> &Owner`
-  The owner given to nodes created from now on.
-- `fn set_owner(&mut self, owner: Owner) -> Owner`
-  Sets the owner of nodes created from now on; returns the previous one.
-- `fn with_owner<R>(&mut self, owner: Owner, f: impl FnOnce(&mut UiTree) -> R) -> R`
-  Runs `f` with `owner` as the current owner.
-- `fn remove_owner(&mut self, owner: &Owner) -> usize`
-  Removes every node of `owner` (with their subtrees); returns how many nodes went.
-- `fn class_id(&mut self, name: &str) -> ClassId`
-  The id of class `name`, interning it on first use.
-- `fn class_name(&self, id: ClassId) -> Option<&str>`
-- `fn class_names(&self, id: WidgetId) -> Vec<&str>`
-  The class names of a node, in order.
-- `fn has_class(&self, id: WidgetId, name: &str) -> bool`
-- `fn blur_window(&mut self, window: u32)`
-  Asks the backends to drop the keyboard focus of the text input in `window` (a core
-  `WindowId`'s number, 0 = main): the next `sync` unfocuses it, the backend reports
-  `Focus(false)` and its capture's `keyboard` goes false, so the game gets its keys back.
-  Does nothing when no text input has focus there. Use it when a form is done (submit,
-  Escape, a tab switch).
-- `fn blur(&mut self)`
-  `blur_window` for every window.
-- `fn scroll_into_view(&mut self, id: WidgetId) -> bool`
-  Asks the backends to scroll the node into view (one `UiChange::ScrollTo` entry, a
-  command like `UiChange::Blur`). Returns `false` for a stale id.
-- `fn scroll_to_key(&mut self, key: &str) -> bool`
-  `scroll_into_view` for the node with string key `key`. Returns
-  `false` when no such node exists.
-- `fn changes(&self) -> &[UiChange]`
-  The changes since the last `take_changes`.
-- `fn take_changes(&mut self) -> Vec<UiChange>`
-  Takes the journal (the UI plugin does this once per frame before `sync`).
-
-  `Moved` entries are coalesced here: one per node (the last one's place in the journal),
-  rewritten to the node's final parent and index, so every `index` is valid against the
-  final tree whatever moves, inserts and removals came after the entry was written (see
-  `UiChange`).
 - `fn layer(&mut self, name: &str, layer: Layer) -> WidgetId`
   Creates (or updates) the layer `name`: a root container with key `name`. An existing
   layer of that name keeps its id and children and gets the new `Layer` data.
@@ -294,5 +203,96 @@ The UI tree resource: nodes, layers, keys, theme, fonts and the change journal.
 - `fn bind_class(&mut self, id: WidgetId, b: Bind<String>)`
   Binds the (single) class of a node.
 - `fn bind_image(&mut self, id: WidgetId, b: Bind<ImageId>)`
+- `fn new() -> Self`
+- `fn get(&self, id: WidgetId) -> Option<&Node>`
+  The node of `id`, or `None` if the id is stale.
+- `fn contains(&self, id: WidgetId) -> bool`
+- `fn len(&self) -> usize`
+  Number of live nodes (layer roots included).
+- `fn is_empty(&self) -> bool`
+- `fn iter(&self) -> impl Iterator<Item = (WidgetId, &Node)>`
+  Every live node with its id, in slot order.
+- `fn parent(&self, id: WidgetId) -> Option<WidgetId>`
+- `fn children(&self, id: WidgetId) -> &[WidgetId]`
+  The children in order (empty for a stale id).
+- `fn kind(&self, id: WidgetId) -> Option<&NodeKind>`
+- `fn text_of(&self, id: WidgetId) -> Option<&str>`
+  The text a node shows: `Text` text, `Button` / `Checkbox` label, `TextInput` value.
+- `fn value(&self, id: WidgetId) -> Option<UiValue>`
+  The value of a `Checkbox` (`Bool`), `Slider` (`F32`) or `TextInput` (`Text`).
+- `fn visible(&self, id: WidgetId) -> Option<bool>`
+- `fn enabled(&self, id: WidgetId) -> Option<bool>`
+- `fn is_shown(&self, id: WidgetId) -> bool`
+  `true` if the node and all its ancestors are visible.
+- `fn is_enabled(&self, id: WidgetId) -> bool`
+  `true` if the node and all its ancestors are enabled.
+- `fn owner_of(&self, id: WidgetId) -> Option<&Owner>`
+- `fn layer_of(&self, id: WidgetId) -> Option<WidgetId>`
+  The root layer node a node lives under (itself for a layer root).
+- `fn layers(&self) -> Vec<WidgetId>`
+  The layer roots, lowest z first (creation order for equal z).
+- `fn layers_in(&self, window: u32) -> Vec<WidgetId>`
+  The layer roots shown in `window`, lowest z first.
+- `fn layer_window(&self, id: WidgetId) -> Option<u32>`
+  The window a layer root is shown in (`None` if `id` is not a layer root).
+- `fn window_of(&self, id: WidgetId) -> Option<u32>`
+  The window the node `id` is shown in: that of the layer it lives on.
+- `fn layer_windows(&self) -> Vec<u32>`
+  Every window that has a layer, ascending.
+- `fn snapshot_changes(&self) -> Vec<UiChange>`
+  The journal entries that would build the tree from nothing: what a backend that joins
+  late (a new window's) is synced with. Parents come before their children.
+- `fn modal_active(&self) -> bool`
+  `true` if a visible modal layer exists (in any window).
+- `fn is_below_modal(&self, id: WidgetId) -> bool`
+  `true` if a visible modal layer sits above the layer `id` lives on (higher `z`, same window).
+- `fn subtree(&self, id: WidgetId) -> Vec<WidgetId>`
+  All nodes under `id`, depth first, `id` itself first (empty for a stale id).
+- `fn nodes_of(&self, owner: &Owner) -> Vec<WidgetId>`
+  Ids of all nodes owned by `owner`.
+- `fn find(&self, key: &str) -> Option<WidgetId>`
+  The node with string key `key`.
+- `fn key_of(&self, id: WidgetId) -> Option<&str>`
+- `fn set_key(&mut self, id: WidgetId, key: &str) -> Result<(), TreeError>`
+  Gives a node a key, unique in the tree (replaces its old key). Setting the key a node
+  already has is fine.
+- `fn clear_key(&mut self, id: WidgetId)`
+- `fn owner(&self) -> &Owner`
+  The owner given to nodes created from now on.
+- `fn set_owner(&mut self, owner: Owner) -> Owner`
+  Sets the owner of nodes created from now on; returns the previous one.
+- `fn with_owner<R>(&mut self, owner: Owner, f: impl FnOnce(&mut UiTree) -> R) -> R`
+  Runs `f` with `owner` as the current owner.
+- `fn remove_owner(&mut self, owner: &Owner) -> usize`
+  Removes every node of `owner` (with their subtrees); returns how many nodes went.
+- `fn class_id(&mut self, name: &str) -> ClassId`
+  The id of class `name`, interning it on first use.
+- `fn class_name(&self, id: ClassId) -> Option<&str>`
+- `fn class_names(&self, id: WidgetId) -> Vec<&str>`
+  The class names of a node, in order.
+- `fn has_class(&self, id: WidgetId, name: &str) -> bool`
+- `fn blur_window(&mut self, window: u32)`
+  Asks the backends to drop the keyboard focus of the text input in `window` (a core
+  `WindowId`'s number, 0 = main): the next `sync` unfocuses it, the backend reports
+  `Focus(false)` and its capture's `keyboard` goes false, so the game gets its keys back.
+  Does nothing when no text input has focus there. Use it when a form is done (submit,
+  Escape, a tab switch).
+- `fn blur(&mut self)`
+  `blur_window` for every window.
+- `fn scroll_into_view(&mut self, id: WidgetId) -> bool`
+  Asks the backends to scroll the node into view (one `UiChange::ScrollTo` entry, a
+  command like `UiChange::Blur`). Returns `false` for a stale id.
+- `fn scroll_to_key(&mut self, key: &str) -> bool`
+  `scroll_into_view` for the node with string key `key`. Returns
+  `false` when no such node exists.
+- `fn changes(&self) -> &[UiChange]`
+  The changes since the last `take_changes`.
+- `fn take_changes(&mut self) -> Vec<UiChange>`
+  Takes the journal (the UI plugin does this once per frame before `sync`).
+
+  `Moved` entries are coalesced here: one per node (the last one's place in the journal),
+  rewritten to the node's final parent and index, so every `index` is valid against the
+  final tree whatever moves, inserts and removals came after the entry was written (see
+  `UiChange`).
 
 Implements `Default`.

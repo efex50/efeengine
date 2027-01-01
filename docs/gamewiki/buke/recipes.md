@@ -1,6 +1,6 @@
 # Büke recipes
 
-Short complete game scripts. APIs: [world](world.md), [events](events.md), [ui](ui.md), [audio](audio.md).
+Short complete game scripts. APIs: [world](world.md), [events](events.md), [ui](ui.md), [audio](audio.md), [navigation](navigation.md).
 
 ## Move with the keys
 
@@ -224,4 +224,153 @@ func frame(dt: float):
     if input.key_pressed("Space") and not running:
         running = true                 # the task starts next frame
         spawn_task(countdown, 3)
+```
+
+## Enemy follows the player
+
+Looks up `"arena"`, plans a path from the enemy to the player, moves along the returned waypoints,
+and releases the request on arrival. See [navigation](navigation.md).
+
+```buke script
+from engine import world, Transform
+import nav
+
+var map_h := 0
+var req := 0
+var cursor := 0
+var count := 0
+var enemy: Entity
+var player: Entity
+var arrived := false
+
+func init():
+    player = world.spawn()
+    world.insert(player, Transform(position = Vec2(9.0, 2.0), scale = Vec2(1.0, 1.0)))
+    enemy = world.spawn()
+    world.insert(enemy, Transform(position = Vec2(1.0, 2.0), scale = Vec2(1.0, 1.0)))
+
+func frame(dt: float):
+    if arrived:
+        return
+    if map_h <= 0:
+        map_h = nav.map("arena")
+        if map_h > 0:
+            var p := world.get(player, Transform)
+            var e := world.get(enemy, Transform)
+            if p != null and e != null:
+                req = nav.path2(map_h, e.position, p.position, 0, false)
+        return
+    if req <= 0:
+        return
+    var st := nav.status(req)
+    if st == 0:
+        return
+    if st != 1 and st != 2:
+        nav.release(req)
+        req = 0
+        return
+    if count == 0:
+        count = nav.count(req)
+    var et := world.get(enemy, Transform)
+    var pt := nav.point2(req, cursor)
+    if et == null or pt.status != 0:
+        return
+    var delta := pt.position - et.position
+    var dist := delta.length()
+    var step := 6.0 * dt
+    if dist <= step:
+        et.position = pt.position
+        cursor += 1
+    else:
+        et.position = et.position + delta / dist * step
+    world.set(enemy, et)
+    if cursor >= count:
+        nav.release(req)
+        req = 0
+        arrived = true
+        print("ENEMY_ARRIVED")
+```
+
+## Door closes the way
+
+Toggles link `10` on `"door_map"` (requires a filter `"all"` that allows links, because filter
+`0` on game maps uses `walkable_only()`).
+
+```buke script
+import nav
+
+var map_h := 0
+var flt := 0
+var req := 0
+var step := 0
+
+func frame(dt: float):
+    if step == 0:
+        map_h = nav.map("door_map")
+        flt = nav.filter("all")
+        if map_h > 0 and flt > 0:
+            nav.set_link_enabled(map_h, 10, false)
+            step = 1
+        return
+    if step == 1:
+        step = 2
+        return
+    if step == 2:
+        req = nav.path2(map_h, Vec2(1.0, 2.0), Vec2(9.0, 2.0), flt, false)
+        step = 3
+        return
+    if step == 3:
+        var st := nav.status(req)
+        if st == 0:
+            return
+        print(f"DOOR_CLOSED status={st}")
+        nav.release(req)
+        nav.set_link_enabled(map_h, 10, true)
+        step = 4
+        return
+    if step == 4:
+        step = 5
+        return
+    if step == 5:
+        req = nav.path2(map_h, Vec2(1.0, 2.0), Vec2(9.0, 2.0), flt, false)
+        step = 6
+        return
+    if step == 6:
+        var st := nav.status(req)
+        if st == 0:
+            return
+        print(f"DOOR_OPEN status={st}")
+        nav.release(req)
+        step = 7
+```
+
+## Platformer enemy that jumps and climbs
+
+Listens to `NavActionStartedEvent`, `NavActionFinishedEvent` and `NavArrivedEvent` (needs
+`NavigationPlugin::new().with_agents().with_scripts()`).
+
+```buke script
+from engine import events, NavActionStartedEvent, NavActionFinishedEvent, NavArrivedEvent
+import nav
+
+var anim := "idle"
+
+func frame(dt: float):
+    for ev in events.read(NavActionStartedEvent):
+        if ev.kind == 1:
+            anim = "jump"
+        elif ev.kind == 4:
+            anim = "climb"
+        else:
+            anim = "action"
+        print(f"ANIM_START={anim}")
+        var steer := nav.agent_steering2(ev.entity)
+        if steer.status == 0 and steer.has_action == 1 and ev.kind == 5:
+            nav.finish_action(ev.entity, ev.serial)
+    for ev in events.read(NavActionFinishedEvent):
+        anim = "walk"
+        print("ANIM_FINISH=walk")
+    for ev in events.read(NavArrivedEvent):
+        anim = "idle"
+        print("ANIM_IDLE")
 ```

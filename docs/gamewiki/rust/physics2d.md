@@ -178,4 +178,4 @@ by `length_unit`).
 
 Back to [the Rust hub](index.md).
 
-To turn synchronized colliders into navigation input, see [From colliders and models](../../NAVIGATION.md#from-colliders-and-models).
+For pathfinding, see [navigation](navigation.md). To turn synchronized colliders into navigation input, see [From colliders and models](../../NAVIGATION.md#from-colliders-and-models).

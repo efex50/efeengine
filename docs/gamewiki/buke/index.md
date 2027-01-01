@@ -15,6 +15,7 @@ What a `.buke` game script or mod can call. The language itself is in the
 | set or remove world-space 2D text | [text2d](text2d.md) |
 | simulate 2D physics, one-way platforms, rays, characters and triggers | [physics2d](physics2d.md) |
 | simulate 3D physics, rays, characters and triggers | [physics3d](physics3d.md) |
+| pathfinding, agents, obstacles and mod-owned maps | [navigation](navigation.md) |
 | draw with a mod's own shader | [shader](shader.md) |
 | write a mod, permissions, share data between mods | [mods](mods.md) |
 | write a command line program (`std.*`) | [std](std.md) |
@@ -22,7 +23,7 @@ What a `.buke` game script or mod can call. The language itself is in the
 
 ## Imports
 
-`audio`, `ui`, `video`, `physics2d` and `physics3d` are top-level namespaces, not part of `engine`. `from engine import audio` does not compile.
+`audio`, `ui`, `video`, `physics2d`, `physics3d` and `nav` are top-level namespaces, not part of `engine`. `from engine import audio` does not compile.
 
 ```buke script
 from engine import world, events, script, input, time, random, math, log
@@ -32,6 +33,7 @@ import ui
 import video
 import physics2d
 import physics3d
+import nav
 from audio import AudioFinished                    # event structs
 from ui import UiSignal
 from physics2d import SensorEntered2D
@@ -58,6 +60,7 @@ Add the plugin before loading any script or mod, or the import does not compile.
 | `engine.text2d` | `efeengine_text2d::Text2DPlugin` |
 | `physics2d` | `efeengine_physics2d::Physics2DPlugin` |
 | `physics3d` | `efeengine_physics3d::Physics3DPlugin` |
+| `nav` | `efeengine_navigation::NavigationPlugin::new().with_scripts()` (feature `scripts`) |
 | `engine.shader` | `SpriteShaderPlugin` (2D) or `Render3DPlugin` with feature `shader-mods` |
 
 ## Script or mod

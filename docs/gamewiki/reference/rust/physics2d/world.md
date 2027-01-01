@@ -133,6 +133,13 @@ custom forces. All other methods use only `efeengine_core`'s math and ECS types.
 
 **Methods: sync**
 
+- `fn collider_source_entity(&self, handle: rapier2d::geometry::ColliderHandle) -> Option<Entity>`
+  Entity associated with a synchronized collider, including a manually inserted static collider.
+- `fn collider_sync_failed(&self, entity: Entity) -> bool`
+  Whether the most recent synchronization rejected an update to this collider.
+
+  Rapier can retain the previous valid collider after a rejected edit. A caller that
+  requires current geometry should check this along with `collider_handle`.
 - `fn sync(&mut self, world: &World)`
   Synchronize ECS entities (`RigidBody2D`, `Collider2D`, `Transform`, `Parent`) into Rapier
   and immediately refresh broad-phase AABBs so spatial queries see changes right away.

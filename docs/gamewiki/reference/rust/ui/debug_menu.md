@@ -92,6 +92,7 @@ tab is showing (so the view stays cheap). A resource.
 - `jit_available: bool`: The `jit` feature is compiled in and the target supports it.
 - `stats: ScriptStats`
 - `modules: Vec<ModuleInfo>`: Every module slot, loaded or not, in id order.
+- `providers: Vec<ProviderDiagnostics>`: Call measurements and selected provider modes.
 - `age: f32`: Seconds since the last refresh, as of that refresh (so 0; infinite while the tab is not showing: the next show reads at once). Not advanced between refreshes.
 
 **Methods**

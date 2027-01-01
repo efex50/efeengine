@@ -111,7 +111,7 @@ struct `efeengine_video::VideoScripts`
 
 Resource configuring and tracking script/mod video access.
 
-Cheap to clone (`Arc<Mutex<_>>`); inserted into `Engine` when `register` succeeds.
+Cheap to clone (`Arc<Mutex<_>>`); inserted into `efeengine_core::prelude::Engine` when `register` succeeds.
 
 **Methods**
 

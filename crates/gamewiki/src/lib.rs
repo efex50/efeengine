@@ -26,6 +26,7 @@ notes! {
     BukeText2d = "buke/text2d.md";
     BukePhysics2d = "buke/physics2d.md";
     BukePhysics3d = "buke/physics3d.md";
+    BukeNavigation = "buke/navigation.md";
     BukeShader = "buke/shader.md";
     BukeMods = "buke/mods.md";
     BukeStd = "buke/std.md";
@@ -38,6 +39,7 @@ notes! {
     RustTools = "rust/tools.md";
     RustPhysics2d = "rust/physics2d.md";
     RustPhysics3d = "rust/physics3d.md";
+    RustNavigation = "rust/navigation.md";
     RustCoreIndex = "rust/core/index.md";
     RustCoreWorld = "rust/core/world.md";
     RustCoreSystems = "rust/core/systems.md";
