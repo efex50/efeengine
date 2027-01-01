@@ -50,6 +50,8 @@ pub(crate) struct FunnelState {
     portal_cursor: usize,
     // Tracking next action / region transition right after a portal run finishes.
     after_run_step: Option<usize>,
+    /// Where the last portal run ended, when the corridor goes on from there (at a takeoff).
+    after_run_pt: Option<QPoint>,
     finished: bool,
 }
 
@@ -81,6 +83,7 @@ impl FunnelState {
             expand_idx: 0,
             portal_cursor: 0,
             after_run_step: None,
+            after_run_pt: None,
             finished: false,
         }
     }
@@ -127,7 +130,13 @@ impl FunnelState {
                     // Start a new segment/run from `corridor_cursor`.
                     let cur_step = scratch.corridor_steps[self.corridor_cursor];
                     let cur_region = &regions[cur_step.region as usize];
-                    let entry_pt = if self.corridor_cursor == 0 { self.start_pt } else { cur_step.arrival.to_qpoint_rounded() };
+                    // `arrival` is the middle of the portal into this region. A portal run already left
+                    // it behind, so going on from there would send the path back.
+                    let entry_pt = match self.after_run_pt.take() {
+                        Some(pt) => pt,
+                        None if self.corridor_cursor == 0 => self.start_pt,
+                        None => cur_step.arrival.to_qpoint_rounded(),
+                    };
 
                     if self.corridor_cursor + 1 >= steps_len {
                         // Trailing walk from the last arrival point to `end_pt`.
@@ -461,6 +470,7 @@ impl FunnelState {
                             self.sub = FunnelSubPhase::Done;
                         } else {
                             self.corridor_cursor = end_idx;
+                            self.after_run_pt = Some(self.run_end_pt);
                             self.sub = FunnelSubPhase::ScanCorridor;
                         }
                     } else {

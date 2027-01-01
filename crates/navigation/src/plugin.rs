@@ -200,6 +200,9 @@ impl Plugin for NavigationPlugin {
 
         engine
             .add_system(Stage::Update, |cx| {
+                if cx.resources.get::<NavBuilds>().as_deref().is_none_or(NavBuilds::is_empty) {
+                    return;
+                }
                 let Some(mut builds) = cx.resources.remove::<NavBuilds>() else {
                     return;
                 };

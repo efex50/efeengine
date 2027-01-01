@@ -112,6 +112,10 @@ storage and performs no per-tick iteration.
   Immediate bounded nearest-point lookup using a fixed stack buffer (zero allocation).
 - `fn nearest_query(&self, map: MapId, query: NearestQuery, filter: FilterId, work: &mut WorkBudget) -> Result<Option<NavLocation>, NavError>`
   Immediate bounded nearest-point lookup supporting `NearestQuery::include_blocked` and hints.
+- `fn validate_path(&self, path: &NavPath, cursor: usize) -> PathValidity`
+  Validate a retained path and cursor against the current live map revision and dynamic overlay.
+
+  Obstacles or disabled links behind `cursor` do not invalidate the remaining path.
 - `fn request_path(&mut self, query: PathQuery) -> Result<RequestId, NavError>`
   Enqueue a scheduled pathfinding request against the current snapshot of `query.map`.
 - `fn request_nearest(&mut self, map: MapId, filter: FilterId, query: NearestQuery) -> Result<RequestId, NavError>`
@@ -134,10 +138,6 @@ storage and performs no per-tick iteration.
   Cancel and release every live request owned by `owner`.
 - `fn release(&mut self, request: RequestId) -> Result<(), NavError>`
   Release a request slot, cancelling it if pending and returning its pooled buffers.
-- `fn validate_path(&self, path: &NavPath, cursor: usize) -> PathValidity`
-  Validate a retained path and cursor against the current live map revision and dynamic overlay.
-
-  Obstacles or disabled links behind `cursor` do not invalidate the remaining path.
 - `fn begin_frame(&mut self)`
   Reset per-frame telemetry counters (called at `PreUpdate` by `NavigationPlugin`).
 - `fn advance_tick(&mut self)`

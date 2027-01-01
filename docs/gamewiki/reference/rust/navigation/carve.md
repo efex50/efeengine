@@ -76,6 +76,8 @@ is used; without it nothing is allocated and no per-tick work runs.
   Return the current carving status for `map` (`Idle` when unregistered).
 - `fn dropped_links(&self, map: MapId) -> u32`
   Number of source links (or ladders in platformer mode) dropped by the latest carved bake of `map`.
+- `fn is_empty(&self) -> bool`
+  Returns `true` when no map sources are registered and no cancellations are pending.
 - `fn carved(&self, obstacle: ObstacleId) -> bool`
   Returns `true` when `obstacle` is currently carved into its map's live mesh (and suppressed
   in the overlay).

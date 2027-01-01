@@ -42,13 +42,15 @@ pub mod events;
 pub mod follow;
 mod geometry;
 mod slot;
+mod systems;
 
 pub use components::{
     DEFAULT_ARRIVAL_RADIUS, DEFAULT_LANDING_RADIUS, DEFAULT_OFF_CORRIDOR_DISTANCE, DEFAULT_REPLAN_COOLDOWN_TICKS, DEFAULT_REPLAN_DISTANCE,
     FollowerState, NavAgent, NavFollower, NavGoal, NavPosition, NavSteering, NextAction,
 };
 pub use events::{NavActionFinished, NavActionResult, NavActionStarted, NavAgentError, NavAgentErrorKind, NavArrived, NavPathFailed};
-pub use follow::{NavAgents, run_agent_requests, run_follow};
+pub use follow::NavAgents;
+pub use systems::{run_agent_requests, run_follow};
 
 /// Registered name of the `FixedUpdate` agent request collection system (`order::EARLY + 20`).
 pub const AGENT_REQUESTS_SYSTEM: &str = "nav_agent_requests";

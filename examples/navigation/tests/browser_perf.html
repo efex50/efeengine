@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Navigation browser performance benchmark</title>
+<pre id="result">Running</pre>
+<script type="module">
+const result = document.querySelector("#result");
+const moduleUrl = new URLSearchParams(location.search).get("module") ??
+    "/dist/navigation/pkg/st/navigation_demo.js";
+try {
+    const { default: init, nav_perf_report } = await import(moduleUrl);
+    await init();
+    result.textContent = nav_perf_report();
+} catch (error) {
+    result.textContent = "FAIL — " + error.message;
+    throw error;
+}
+</script>
+</html>

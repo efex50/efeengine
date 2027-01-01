@@ -32,4 +32,18 @@ cargo build -p net_game "${net_game[@]}" --bin net_game_server
 cargo run -q -p net_game "${net_game[@]}" --bin net_game_server -- --listen 127.0.0.1:0 --seconds 1 | grep -q '^listening 127.0.0.1:'
 # no client systems in the server binary's system list (M1.4), and the hostile-client tests
 cargo test -q -p net_game "${net_game[@]}"
+
+# Default navigation and navigation+scripts must stay headless without physics or rendering crates.
+nav_forbidden='^(rapier[23]d|parry[23]d|sdl3|sdl3-sys|sdl3-src|wgpu|wgpu-[a-z-]+|naga|raw-window-handle|pollster|efeengine-render3d|efeengine-physics2d|efeengine-physics3d|efeengine-audio|bevy|bevy_[a-z-]+) '
+check_nav() {
+    local tree leaked
+    tree=$(cargo tree -p efeengine-navigation "$@" -e normal --target all --prefix none)
+    if leaked=$(grep -E "$nav_forbidden" <<<"$tree" | sort -u); then
+        echo "efeengine-navigation $* depends on forbidden crates:" >&2
+        echo "$leaked" >&2
+        exit 1
+    fi
+}
+check_nav --no-default-features
+check_nav --no-default-features --features scripts
 echo "server dependency check passed"

@@ -6,8 +6,8 @@ mod fixtures;
 use efeengine_core::math::{Vec2, Vec3};
 use efeengine_navigation::geometry::predicates::segment_crosses_portal_closed;
 use efeengine_navigation::{
-    ActionKind, AgentProfile, FilterId, MapId, NavExtent, NavFilter, NavGraphBuilder, NavMode, NavPath, NavPoint, PathOutcome, PathQuery,
-    Quantizer, SearchScratch, TransitionSpec, find_path_blocking,
+    ActionKind, AgentProfile, FilterId, LinkDirection, LinkSpec, MapId, NavExtent, NavFilter, NavGraphBuilder, NavMode, NavPath, NavPoint,
+    PathOutcome, PathQuery, Quantizer, SearchScratch, TransitionSpec, find_path_blocking,
 };
 
 #[test]
@@ -155,6 +155,46 @@ fn funnel_splits_at_action_links() {
         pts,
         vec![(Vec2::new(1.0, 1.0), None), (Vec2::new(5.5, 4.0), Some(0)), (Vec2::new(8.5, 4.0), None), (Vec2::new(19.0, 1.0), None),]
     );
+}
+
+/// The path went to the takeoff, back to the middle of the last portal and to the takeoff again.
+#[test]
+fn a_link_after_a_portal_is_reached_without_turning_back() {
+    let mut b = NavGraphBuilder::new(NavMode::TopDown2D, AgentProfile::top_down(0.35));
+    // Two rooms with a wide shared edge, and a door from the corner of the second one.
+    b.add_polygon(&fixtures::rect_2d(0.0, 0.0, 12.0, 3.0), 0).unwrap();
+    b.add_polygon(&fixtures::rect_2d(0.0, 3.0, 12.0, 6.0), 0).unwrap();
+    b.add_polygon(&fixtures::rect_2d(13.0, 3.0, 24.0, 6.0), 0).unwrap();
+    b.connect_shared_edges().unwrap();
+    b.add_link(LinkSpec {
+        id: 1,
+        from: NavPoint::Two(Vec2::new(11.0, 4.5)),
+        to: NavPoint::Two(Vec2::new(14.0, 4.5)),
+        snap_extent: NavExtent::top_down(0.1),
+        direction: LinkDirection::Both,
+        kind: ActionKind::Door,
+        required_capabilities: 0,
+        area: 0,
+        traversal_cost: 2000,
+        user_tag: 0,
+        enabled: true,
+        initial_velocity: None,
+        duration_ticks: 0,
+    })
+    .unwrap();
+    let mesh = b.build().unwrap();
+    let q = PathQuery::new(
+        MapId::INVALID,
+        NavPoint::Two(Vec2::new(9.0, 1.0)),
+        NavPoint::Two(Vec2::new(20.0, 4.5)),
+        FilterId::INVALID,
+        NavExtent::top_down(0.5),
+    );
+    let mut path = NavPath::with_capacity(32, 32, 4);
+    find_path_blocking(mesh.snapshot(), q, NavFilter::all(), SearchScratch::with_capacity(64, 32).unwrap(), &mut path).unwrap();
+    let points: Vec<_> = path.points().iter().map(|p| (p.position.as_two().unwrap(), p.action.is_some())).collect();
+    let expected = [(9.0, 1.0, false), (11.0, 4.5, true), (14.0, 4.5, false), (20.0, 4.5, false)];
+    assert_eq!(points, expected.map(|(x, y, action)| (Vec2::new(x, y), action)));
 }
 
 #[test]

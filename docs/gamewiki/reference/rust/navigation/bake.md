@@ -269,7 +269,7 @@ The exact same state machine runs offline in CLI tools, cooperatively on single-
 - `fn new(input: BakeInput, config: BakeConfig, limits: BakeLimits) -> Result<Self, BakeError>`
   Construct a bake job for `input` using `config` and `limits`.
 - `fn from_kernel(kernel: Box<dyn BakeKernel>) -> Self`
-  Wrap a custom `BakeKernel` (used by future 3D/platformer builders and unit tests).
+  Wrap a custom `BakeKernel` (asset streaming and unit tests use it).
 - `fn mode(&self) -> NavMode`
   Navigation mode produced by this job.
 - `fn input_hash(&self) -> Option<[u8; 32]>`

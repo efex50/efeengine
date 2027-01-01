@@ -17,7 +17,7 @@ const DT: f64 = 1.0 / 60.0;
 fn engine_with_all() -> Engine {
     let mut e = Engine::with_config(EngineConfig::headless()).expect("engine");
     e.add_plugin(NavigationPlugin::with_config(NavConfig::default()).with_agents().with_scripts()).expect("nav plugin");
-    e.set_mod_policy(PresetPolicy::restricted().game("nav").game("engine.events").budget(50_000_000));
+    e.set_mod_policy(PresetPolicy::restricted().with("nav").with("engine.events").budget(50_000_000));
     e
 }
 
@@ -438,7 +438,7 @@ fn set_obstacle_carve_carve_status_and_mod_denied_on_game_map() {
             .with_scripts(),
     )
     .expect("nav plugin");
-    e.set_mod_policy(PresetPolicy::restricted().game("nav").budget(50_000_000));
+    e.set_mod_policy(PresetPolicy::restricted().with("nav").budget(50_000_000));
 
     let input = TopDownInput { walkable: vec![Polygon2::rect(0.0, 0.0, 10.0, 10.0, 0, 1)], ..Default::default() };
     let cfg = BakeConfig::top_down(0.35).with_top_down(TopDownBakeConfig::new(0.35).with_cell_sizes(0.25, 4.0));

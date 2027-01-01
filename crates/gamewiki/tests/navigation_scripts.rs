@@ -129,7 +129,7 @@ fn jump_and_ladder_map() -> efeengine_navigation::NavMesh {
 fn nav_engine() -> Engine {
     let mut e = Engine::with_config(EngineConfig::headless()).expect("engine");
     e.add_plugin(NavigationPlugin::new().with_agents().with_scripts()).expect("nav");
-    e.set_mod_policy(PresetPolicy::restricted().game("nav").budget(50_000_000));
+    e.set_mod_policy(PresetPolicy::restricted().with("nav").budget(50_000_000));
     e
 }
 

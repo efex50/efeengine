@@ -216,6 +216,11 @@ impl NavCarving {
         self.maps.get(&map).map_or(0, |s| s.dropped_links)
     }
 
+    /// Returns `true` when no map sources are registered and no cancellations are pending.
+    pub fn is_empty(&self) -> bool {
+        self.maps.is_empty() && self.pending_cancels.is_empty()
+    }
+
     /// Returns `true` when `obstacle` is currently carved into its map's live mesh (and suppressed
     /// in the overlay).
     pub fn carved(&self, obstacle: ObstacleId) -> bool {
@@ -246,6 +251,19 @@ impl NavCarving {
         self.flush_cancels(builds);
         self.carved_live.clear();
         if self.maps.is_empty() {
+            return;
+        }
+
+        if self.maps.iter().all(|(&map, state)| {
+            state.active_job.is_none()
+                && state.tracked.is_empty()
+                && state.stale_hole_ticks.is_none()
+                && state.failed_set.is_none()
+                && matches!(state.status, CarveStatus::Idle)
+                && nav.map_game_replace_gen(map).ok() == Some(state.game_replace_gen)
+                && nav.published_obstacles(map).all(|(_, obs)| !(obs.carve && obs.effect == ObstacleEffect::Block))
+                && nav.baked_holes(map).next().is_none()
+        }) {
             return;
         }
 
@@ -356,7 +374,7 @@ impl NavCarving {
                         combined.push(*hole);
                     }
                 }
-                combined.sort_by_key(|e| e.id);
+                combined.sort_unstable_by_key(|e| e.id);
                 combined
             } else {
                 ready_set
@@ -445,6 +463,9 @@ impl NavCarving {
 
 /// `FixedUpdate` system (`order::EARLY + 15`) driving [`NavCarving::tick`].
 pub fn run_carve_tick(cx: &mut Ctx<'_>) {
+    if cx.resources.get::<NavCarving>().as_deref().is_none_or(NavCarving::is_empty) {
+        return;
+    }
     let Some(mut carving) = cx.resources.remove::<NavCarving>() else {
         return;
     };
