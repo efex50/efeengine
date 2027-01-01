@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::error::{NavError, TopologyError};
 use crate::graph::mesh::NavMesh;
+use crate::graph::region::ActionKind;
 use crate::units::{NavMode, Quantizer};
 
 /// Monotonic revision of the deterministic baking algorithm included in every input hash.
@@ -459,6 +460,70 @@ pub enum TopDownInputError {
     InvalidLink { link_index: usize, reason: &'static str },
 }
 
+/// Detailed validation error returned for malformed 3D ground geometry inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum GroundInputError {
+    /// At least one source triangle is required.
+    #[error("ground3d input contains no triangles")]
+    EmptyTriangles,
+    /// A triangle vertex coordinate is `NaN` or infinite.
+    #[error("non-finite coordinate in triangle #{tri_index} vertex {vertex_index}")]
+    NonFiniteCoord { tri_index: usize, vertex_index: usize },
+    /// A triangle vertex coordinate exceeds `[-MAX_COORD_Q, MAX_COORD_Q]` after quantization.
+    #[error("coordinate out of quantized range in triangle #{tri_index} vertex {vertex_index}")]
+    CoordOutOfRange { tri_index: usize, vertex_index: usize },
+    /// A triangle area ID lies outside `0..32`.
+    #[error("invalid area id {area} in triangle #{tri_index} (expected 0..32)")]
+    InvalidArea { tri_index: usize, area: u8 },
+    /// A triangle uses a flag that this baker does not recognize.
+    #[error("unknown source flag bits {bits:#04x} in triangle #{tri_index}")]
+    InvalidFlags { tri_index: usize, bits: u8 },
+    /// Explicit baking bounds are non-finite, inverted or out of quantized range.
+    #[error("invalid ground3d bounds: {reason}")]
+    InvalidBounds { reason: &'static str },
+    /// An authored link is malformed, duplicate or cannot snap onto the generated mesh.
+    #[error("invalid authored link #{link_index}: {reason}")]
+    InvalidLink { link_index: usize, reason: &'static str },
+    /// Integer arithmetic overflowed safe bounds while validating or quantizing geometry.
+    #[error("integer overflow while validating ground3d input ({what})")]
+    Overflow { what: &'static str },
+}
+
+/// Canonical action kind byte used in hashing, sorting and `.efnav` encoding.
+pub const fn action_kind_code(kind: ActionKind) -> u8 {
+    match kind {
+        ActionKind::Step => 0,
+        ActionKind::Jump => 1,
+        ActionKind::Drop => 2,
+        ActionKind::DropThrough => 3,
+        ActionKind::Ladder => 4,
+        ActionKind::Door => 5,
+        ActionKind::Lift => 6,
+        ActionKind::Teleport => 7,
+        ActionKind::Custom => 8,
+    }
+}
+
+/// Recover [`ActionKind`] from its canonical byte code.
+pub const fn action_kind_from_code(code: u8) -> ActionKind {
+    match code {
+        0 => ActionKind::Step,
+        1 => ActionKind::Jump,
+        2 => ActionKind::Drop,
+        3 => ActionKind::DropThrough,
+        4 => ActionKind::Ladder,
+        5 => ActionKind::Door,
+        6 => ActionKind::Lift,
+        7 => ActionKind::Teleport,
+        _ => ActionKind::Custom,
+    }
+}
+
+/// Normalize `-0.0` to `+0.0` so IEEE-754 signed zeros hash identically.
+pub fn normalize_f32_bits(v: f32) -> u32 {
+    if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() }
+}
+
 /// Public error type for baking, input validation, job scheduling and publication.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum BakeError {
@@ -468,6 +533,9 @@ pub enum BakeError {
     /// Malformed top-down 2D polygon input.
     #[error("invalid top-down input: {0}")]
     InvalidInput(#[from] TopDownInputError),
+    /// Malformed 3D ground triangle input.
+    #[error("invalid ground3d input: {0}")]
+    InvalidGroundInput(#[from] GroundInputError),
     /// A resource, cell, point, ring, memory or coordinate limit was exceeded.
     #[error("bake limit exceeded ({what}: {value} > {limit})")]
     Limit { what: &'static str, value: u64, limit: u64 },

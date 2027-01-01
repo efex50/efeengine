@@ -548,6 +548,7 @@ dependencies = [
 name = "nav-eval"
 version = "0.0.0"
 dependencies = [
+ "efeengine-core",
  "efeengine-navigation",
  "landmark",
  "rerecast",

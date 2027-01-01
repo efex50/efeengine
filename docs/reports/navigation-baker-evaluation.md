@@ -288,3 +288,86 @@ Both bakers emit convex polygons **already CCW** in `efeengine-navigation`'s `(x
 - `physics3d` character-controller replay against generated meshes (out of scope for WP2; belongs to WP6/WP9).
 - Upstream GitHub activity, issue backlog, release cadence, and security advisories (no network).
 - `huge_span_1e6` live execution (skipped to avoid aborting/OOMing the shared host; verified by inspecting `HeightfieldBuilder::build` and `Heightfield::new`).
+
+## Our baker
+
+The WP6 implementation uses the regular `BakeJob` contract. This review covers the existing
+implementation and the fixes in the worktree. The rerecast measurements above are the WP2
+baseline. No new comparative measurements are included below.
+
+### Review against the navigation design
+
+Paths in the implementation column are relative to `crates/navigation/src/bake/ground3d/` unless
+they start with `../`.
+
+| Requirement | Implementation | Test or evidence | Status |
+|---|---|---|---|
+| A. Validate finite vertices, flags, area IDs, quantizer, config and bounds | `validate.rs:104`, `validate.rs:322`, `types.rs:289` | `bad_inputs_and_limits_fail_cleanly_without_panic`, `unknown_triangle_flags_are_rejected` | OK |
+| A. Index validation for indexed input | `../../../../nav-bake/src/lib.rs:398` | `ground3d_inline_triangles_and_indexed_mesh_roundtrip` checks valid input and rejects an out-of-bounds index | OK |
+| A. Deduplicate cyclic winding representations and sort triangles and links in bounded work | `validate.rs:38`, `validate.rs:176`, `validate.rs:322` | `budget_invariance_worker_parity_cancel_permutation_and_efnav_roundtrip`, `canonical_hash_orders_unassigned_links_by_every_field` | OK |
+| A/G. Consistent tile origin and neighbor context | `grid.rs:155`, `grid.rs:197`, `spans.rs:210` | `g13_diagonal_corridor_seam_reciprocal_and_tiled_equals_untiled`, `negative_coordinates_tile_seam_connects_cleanly` | OK. A shared grid supplies neighbors across interior ownership boundaries. |
+| B. Rasterization yields within a single triangle | `raster.rs:78`, `raster.rs:123` | `huge_single_triangle_yields_step_by_step` | OK |
+| B. Fractional intersections round outwards. Signed cell boundaries and large products stay in range. | `raster.rs:224`, `raster.rs:338`, `math.rs:28` | `quantized_coordinate_corners_and_partial_bounds`, `slope_comparison_uses_wide_products_at_world_corners` | OK |
+| B. Bounded column merge preserves the layered solid intervals or rejects an overfull column | `grid.rs:206`, `grid.rs:339`, `types.rs:297` | `height_above_u16_max_preserves_both_storeys`, `cell_span_and_output_caps_reject_before_publication` | OK for the 64-span hard limit |
+| B. Normal-based slope and explicit two-sided faces | `validate.rs:322`, `math.rs:46`, `math.rs:66` | `g05_ramps_slope_from_real_normal`, `roles_two_sided_areas_links_and_tri_limit`, `slope_thresholds_match_reference_at_extremes_and_forty_five` | OK |
+| C. Keep separate storeys and check shared headroom | `spans.rs:210`, `spans.rs:435` | `g08_bridge_over_floor_distinct_layers`, `headroom_at_effective_limit_is_walkable`, `g04_low_ceiling_standing_vs_crouching` | OK on these fixtures |
+| C/D. Thin-wall crossing and unaligned ledge regression | `raster.rs:338`, `spans.rs:435`, `clearance.rs:230` | `thin_walls_on_and_off_tile_borders_block_in_both_windings`, `radius_respects_unaligned_drop_without_eroding_a_walkable_step` | OK on these fixtures |
+| C/D. Continuous slope versus stair rise, minimum tread depth, swept clearance | `spans.rs:109`, `spans.rs:435`, `spans.rs:492` | `g06_g07_g09_steps_curb_and_staircase`, `g12_heightfield_increasing_along_plus_z` | Missing a full swept-footprint check. Connection tests use per-column height intervals, overlap and tread probes. |
+| D. Conservative full-cell radius clearance | `clearance.rs:281`, `clearance.rs:434` | `radius_respects_unaligned_drop_without_eroding_a_walkable_step`, `g02_g03_narrow_doors` | Missing a proof on arbitrary geometry. Propagation retains one nearest offset per span. The fixtures exercise selected boundaries. |
+| E. Deterministic components, small platform retention and hollow closed solids | `clearance.rs:183`, `clearance.rs:387`, `mesh.rs:546` | `small_platforms_kept_by_default_and_filtered_when_requested`, `real_enclosed_room_is_kept_while_closed_box_is_filtered` | OK for the tested simple platforms and outward-wound boxes |
+| F. Convex polygons, area/tile boundaries, incremental rectangle growth | `mesh.rs:445`, `mesh.rs:571` | `roles_two_sided_areas_links_and_tri_limit`, `g13_diagonal_corridor_seam_reciprocal_and_tiled_equals_untiled` | OK. Rectangles are capped at 32 cells per side. Each nonflat candidate may still scan up to that fixed footprint. |
+| F and 8.6. Slope and stair detail within tolerance of actual support | `mesh_ops.rs:38`, `mesh_ops.rs:84` | `g12_heightfield_increasing_along_plus_z` tests increasing path height. The standing oracle samples finitely with tolerances. | Missing source-height verification across entire polygons. Shared corners average adjacent spans, which can smooth a discontinuous stair rise. |
+| G. Reciprocal seam intervals and validated topology | `mesh.rs:671`, `mesh_ops.rs:176`, `mesh_ops.rs:235` | `g13_diagonal_corridor_seam_reciprocal_and_tiled_equals_untiled`, `negative_coordinates_tile_seam_connects_cleanly` | OK for these fixtures |
+| 10 and 12. Shared job API, canonical output across budgets, workers and raw/normalized entry points | `mod.rs:57`, `mod.rs:72`, `mod.rs:164`, `hash.rs:64` | `budget_invariance_worker_parity_cancel_permutation_and_efnav_roundtrip` | OK for the native fixture. Native/wasm byte parity still needs an execution test. |
+| 12.4. Work/deadline accounting, bounded hashing, BVH and outgoing transition assembly | `mod.rs:164`, `mesh_spatial.rs:32`, `mesh_finalize.rs:62` | `cancellation_at_each_step_and_work_limit` checks the work counter and every public phase | OK for logical work units. Wall-clock latency is unmeasured. |
+| 12.4. No long allocation, copy or cleanup during a cooperative step | `mesh_finalize.rs:128`, `mesh_spatial.rs:73`, `mod.rs:158` | Top-down uses the same synchronous cancel/drop and final boxed-slice conversions in `../topdown/mod.rs:118` and `../topdown/mesh.rs:686`. | Missing strict bound for allocation growth, final buffer conversion and releasing many column allocations. |
+| 12.6. Cancelled work discards output. Completed bake can be validated and published. | `mod.rs:158`, `mesh_ops.rs:176`, `../jobs.rs:254` | `cancellation_at_each_step_and_work_limit`, `budget_invariance_worker_parity_cancel_permutation_and_efnav_roundtrip` | OK for the tested job schedules |
+| 13. Canonical hash includes profile, source, flags and links. Ground assets round-trip. | `hash.rs:85`, `hash.rs:133`, `hash.rs:146` | `canonical_hash_orders_unassigned_links_by_every_field`, `effective_profile_round_trips_at_minimum_height`, `budget_invariance_worker_parity_cancel_permutation_and_efnav_roundtrip` | OK |
+| 18.3. Doors, transformed inputs, and integration boundaries | `mesh_finalize.rs:148`, `validate.rs:322` | `authored_door_link_preserves_enabled_state`, `g10_g11_transformed_and_mirrored_geometry` | OK for authored state and world-space triangles. G14 adapters and G15 dynamic blockers belong to WP9 and WP12. |
+| 19. Resource limits before allocation and estimated peak memory | `grid.rs:188`, `spans.rs:103`, `clearance.rs:119`, `memory.rs:14` | `normalization_limit_is_checked_in_constructor`, `cell_span_and_output_caps_reject_before_publication` | Missing full accounting for allocator overhead, temporary reallocations and some queue growth. No counting-allocator comparison yet. |
+| 19. Scheduler p95/p99, longest operation, 256 m time and memory, differential results | `tools/nav-eval/src/bin/compare_ours.rs` | No release measurements from this review | Missing |
+
+The ground raster uses global storage buckets up to 64 × 64 cells. Logical tile sizes can be
+larger. The ground BVH partitions canonical region ranges, with one bounded leaf or child
+operation per work unit. This trades heuristic spatial partitioning for bounded construction.
+The production hash streams records in fixed batches. The public byte encoder remains a
+synchronous convenience. A span limit above 64 is rejected before rasterization so an
+overfull column cannot discard a storey or cause unbounded insertion work. Effective radius,
+skin and minimum height use compatible rounding so a valid minimum-height profile survives
+an asset round trip. No dependencies or registered script API were added in this review.
+
+The remaining work starts with strict memory/lifetime accounting and a geometric clearance
+and height review. The seeded random suite, release timing and rerecast comparison, expanded
+CLI coverage and golden asset, and generated 3D demo remain outstanding.
+
+### Build and test checks from this review
+
+All commands below exited successfully. The nav-bake Clippy run reported an existing
+`map_unwrap_or` warning in `crates/core/src/engine/scripting/host.rs:968`. Both wasm checks
+reported rustc's unstable `atomics` target-feature warning. The native example tests exercise
+the existing five scenes.
+
+```sh
+CARGO_NET_OFFLINE=true cargo fmt -p efeengine-navigation -p efe-nav-bake
+cargo test --offline -p efeengine-navigation -j 2 --quiet
+cargo test --offline -p efeengine-navigation --features scripts -j 2 --quiet
+cargo test --offline -p efe-nav-bake -j 2
+cargo test --offline -p navigation_demo -j 2
+cargo clippy --offline -p efeengine-navigation --all-targets -j 2
+cargo clippy --offline -p efe-nav-bake --all-targets -j 2
+cargo clippy --offline -p navigation_demo --all-targets -j 2
+cargo clippy --offline --manifest-path tools/nav-eval/Cargo.toml -p nav-eval --all-targets -j 2
+CARGO_ENCODED_RUSTFLAGS='-Ctarget-feature=-atomics,+bulk-memory' cargo check --offline -p efeengine-navigation -p navigation_demo --lib --target wasm32-unknown-unknown --target-dir target/web-st -j 2
+cargo check --offline -p efeengine-navigation -p navigation_demo --lib --target wasm32-unknown-unknown --target-dir target/web-mt -Z build-std=panic_abort,std -j 2
+git diff --check
+```
+
+| Done when | Result and evidence |
+|---|---|
+| Review table complete with every requirement passing | No. The open rows identify the geometric clearance, height fidelity, memory and latency work. |
+| Random scenes, signed coordinate corners, thin border walls, exact headroom, cancellation and limits for every phase | No. `ground3d_review` covers the signed corners, thin walls, exact headroom and cancellation at each test step. It covers input, cell, span and output caps. The seeded random matrix and per-phase allocation-limit probes remain open. |
+| All timing and differential numbers in the report from executed commands | No. The release runs and numerical comparison remain open. |
+| Native tests, Clippy and both wasm32 checks | Yes. The commands above passed. There were no new Clippy warnings in the WP6 packages. |
+
+Browser execution, cross-target asset byte equality and physics-controller replay were outside
+the checks completed here.

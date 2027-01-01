@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use efeengine_core::math::Vec2;
 
+use crate::bake::ground3d::types::{GroundInput, NormalizedGround3D};
 use crate::bake::types::{BakeError, BakeLimits, TopDownBakeConfig, TopDownSettingsQ};
-use crate::graph::region::{ActionKind, LinkDirection, LinkSpec};
+use crate::graph::region::{LinkDirection, LinkSpec};
 use crate::units::{NavExtent, NavMode, NavPoint, QPoint, Quantizer};
 
 /// Authored 2D polygon with an outer ring, optional holes, area ID and stable source ID.
@@ -98,10 +99,14 @@ pub struct TopDownInput {
 
 /// Mode-tagged bake source input accepted by [`BakeJob`](crate::BakeJob).
 ///
-/// Future work packages add `Ground3D` and `Platform2D` variants without altering the job contract.
+/// Future work packages add `Platform2D` without altering the job contract.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum BakeInput {
+    /// Raw 3D ground triangle input (normalized and hashed incrementally in early job stages).
+    Ground3D(GroundInput),
+    /// Pre-validated, immutable, canonically hashed 3D ground input ready to share with workers.
+    NormalizedGround3D(Arc<NormalizedGround3D>),
     /// Raw top-down 2D polygon input (normalized and hashed incrementally in early job stages).
     TopDown2D(TopDownInput),
     /// Pre-validated, immutable, canonically hashed top-down 2D input ready to share with workers.
@@ -251,40 +256,7 @@ impl NormalizedLink {
     }
 }
 
-/// Canonical action kind byte used in hashing and sorting.
-pub const fn action_kind_code(kind: ActionKind) -> u8 {
-    match kind {
-        ActionKind::Step => 0,
-        ActionKind::Jump => 1,
-        ActionKind::Drop => 2,
-        ActionKind::DropThrough => 3,
-        ActionKind::Ladder => 4,
-        ActionKind::Door => 5,
-        ActionKind::Lift => 6,
-        ActionKind::Teleport => 7,
-        ActionKind::Custom => 8,
-    }
-}
-
-/// Recover [`ActionKind`] from its canonical byte code.
-pub const fn action_kind_from_code(code: u8) -> ActionKind {
-    match code {
-        0 => ActionKind::Step,
-        1 => ActionKind::Jump,
-        2 => ActionKind::Drop,
-        3 => ActionKind::DropThrough,
-        4 => ActionKind::Ladder,
-        5 => ActionKind::Door,
-        6 => ActionKind::Lift,
-        7 => ActionKind::Teleport,
-        _ => ActionKind::Custom,
-    }
-}
-
-/// Normalize `-0.0` to `+0.0` so IEEE-754 signed zeros hash identically.
-pub fn normalize_f32_bits(v: f32) -> u32 {
-    if v == 0.0 { 0.0f32.to_bits() } else { v.to_bits() }
-}
+pub use crate::bake::types::{action_kind_code, action_kind_from_code, normalize_f32_bits};
 
 /// Immutable, validated, canonically ordered and hashed top-down 2D input snapshot.
 ///

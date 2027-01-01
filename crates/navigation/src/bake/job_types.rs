@@ -1,6 +1,7 @@
 //! Public request, backend, target, scheduler-config and status types for [`NavBuilds`](crate::NavBuilds)
 //! and [`BakeJob`].
 
+use crate::bake::ground3d::Ground3DJob;
 use crate::bake::input::BakeInput;
 use crate::bake::topdown::TopDownJob;
 use crate::bake::types::{
@@ -32,6 +33,8 @@ impl BakeJob {
     /// Construct a bake job for `input` using `config` and `limits`.
     pub fn new(input: BakeInput, config: BakeConfig, limits: BakeLimits) -> Result<Self, BakeError> {
         let kernel: Box<dyn BakeKernel> = match input {
+            BakeInput::Ground3D(raw) => Box::new(Ground3DJob::from_raw(raw, config, limits)?),
+            BakeInput::NormalizedGround3D(norm) => Box::new(Ground3DJob::from_normalized(norm, config.input_revision, limits)?),
             BakeInput::TopDown2D(raw) => Box::new(TopDownJob::from_raw(raw, config, limits)?),
             BakeInput::NormalizedTopDown(norm) => Box::new(TopDownJob::from_normalized(norm, config.input_revision, limits)?),
         };

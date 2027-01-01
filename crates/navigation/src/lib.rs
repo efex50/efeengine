@@ -51,10 +51,12 @@ pub use asset::{
 
 pub use bake::{
     ALGORITHM_REVISION, Aabb2Q, BakeBackend, BakeBudget, BakeConfig, BakeDiagnostic, BakeError, BakeInput, BakeJob, BakeKernel, BakeLimits,
-    BakeProgress, BakeRequest, BakeSchedulerConfig, BakeStage, BakeStats, BakeTarget, BakedMap, BuildStatus, INPUT_HASH_DOMAIN,
-    InputHasher, NavBuilds, NormalizedLink, NormalizedPolygon, NormalizedRing, NormalizedTopDown, NormalizedZone, Polygon2, RingKind,
-    SpatialBuildJob, TileCoord, TopDownBakeConfig, TopDownInput, TopDownInputError, TopDownJob, TopDownProfile, TopDownSettingsQ, Zone2,
-    hash_normalized_topdown,
+    BakeProgress, BakeRequest, BakeSchedulerConfig, BakeStage, BakeStats, BakeTarget, BakedMap, BuildStatus, DEFAULT_GROUND_CELL_HEIGHT,
+    DEFAULT_GROUND_CELL_SIZE, DEFAULT_GROUND_DETAIL_MAX_ERROR, DEFAULT_GROUND_MAX_SPANS_PER_COLUMN, DEFAULT_GROUND_TILE_CELLS, Ground3DJob,
+    GroundBakeSettings, GroundInput, GroundInputError, GroundSettingsQ, INPUT_HASH_DOMAIN, InputHasher, NavBuilds, NormalizedGround3D,
+    NormalizedLink, NormalizedLink3D, NormalizedPolygon, NormalizedRing, NormalizedTopDown, NormalizedTri, NormalizedZone, Polygon2,
+    RingKind, SourceFlags, SpatialBuildJob, SurfaceRole, TileCoord, TopDownBakeConfig, TopDownInput, TopDownInputError, TopDownJob,
+    TopDownProfile, TopDownSettingsQ, Triangle3, Zone2, encode_normalized_ground3d, hash_normalized_ground3d, hash_normalized_topdown,
 };
 pub use config::{
     AgentProfile, DEFAULT_CONCURRENT_SEARCHES, DEFAULT_FRAME_WORK, DEFAULT_MAX_CORRIDOR_TRANSITIONS, DEFAULT_MAX_PATH_POINTS,

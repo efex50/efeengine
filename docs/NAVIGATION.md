@@ -1,7 +1,7 @@
 # Navigation (`efeengine-navigation`)
 
 `efeengine-navigation` is an opt-in, headless navigation crate providing quantized integer
-geometry, authored navigation graphs and convex polygon meshes, top-down 2D outline generation,
+geometry, authored navigation graphs and convex polygon meshes, 3D ground and top-down 2D generation,
 cooperative/worker build jobs with transactional publication, bounded nearest-point queries,
 incremental weighted A* search, funnel smoothing, the runtime `Navigation` scheduler plugin,
 debug line extraction and an optional `nav` Büke scripting namespace.
@@ -71,11 +71,10 @@ enabling `efeengine-core/client`) and `draw3d` (`DebugLines3D` bridge, adding
 
 ## Not implemented yet
 
-This crate ships version 0.1 (WP0, WP1, WP3, WP4, WP11 and WP13) plus WP7 (top-down 2D generation)
-and WP8 (build jobs and transactional publication) of `docs/reports/2026-12-31-navigation.md`.
-The `.efnav` asset format (WP5), automatic 3D ground baking (WP6), physics/scene adapters (WP9),
-platformer baking (WP10), and ECS agent following / dynamic obstacles / runtime link toggling
-(WP12) are not implemented yet.
+Physics and scene adapters (WP9), platformer baking (WP10), and ECS agent following,
+dynamic obstacles and runtime link toggling (WP12) belong to later packages. The current WP6
+review tracks outstanding 3D bake validation and performance work.
+[WP6 review](reports/navigation-baker-evaluation.md#our-baker)
 
 ## Coordinate conventions
 
@@ -241,6 +240,58 @@ pool initialization or on single-threaded `wasm32`).
   domain-separated BLAKE3 digest (`"efeengine-navigation-input-v1"`) over `ALGORITHM_REVISION`,
   mode, quantizer (normalizing `-0.0` to `+0.0`), normalized settings, sorted geometry, zones and
   links.
+
+## 3D ground maps
+
+Give `BakeInput::Ground3D` world-space triangles and a standing profile. Winding determines
+whether a surface faces up. Use `Triangle3::two_sided` for input with unknown orientation and
+`SurfaceRole::Obstacle` for triangles that should block without supporting walking. The baker
+shares one XZ grid across tiles and retains stacked floors as separate vertical spans.
+
+```rust
+use efeengine_core::math::Vec3;
+use efeengine_navigation::{
+    BakeBudget, BakeConfig, BakeError, BakeInput, BakeJob, BakeLimits, BakeProgress, BakedMap,
+    GroundBakeSettings, GroundInput, Quantizer, Triangle3,
+};
+
+fn floor_job() -> Result<BakeJob, BakeError> {
+    let a = Vec3::new(0.0, 0.0, 0.0);
+    let b = Vec3::new(0.0, 0.0, 6.0);
+    let c = Vec3::new(6.0, 0.0, 6.0);
+    let d = Vec3::new(6.0, 0.0, 0.0);
+    let triangles = vec![Triangle3::new(a, b, c, 0, 1), Triangle3::new(a, c, d, 0, 2)];
+    let input = GroundInput::new(triangles, GroundBakeSettings::indoor_default());
+    let config = BakeConfig::top_down(0.35).with_quantizer(Quantizer::meters());
+    BakeJob::new(BakeInput::Ground3D(input), config, BakeLimits::default())
+}
+
+// Call once per update until this returns a mesh or an error.
+fn advance(job: &mut BakeJob) -> Result<Option<BakedMap>, BakeError> {
+    match job.step(BakeBudget::cooperative_default())? {
+        BakeProgress::Pending(_) => Ok(None),
+        BakeProgress::Complete(map) => Ok(Some(map)),
+    }
+}
+```
+
+Choose `cell_size` so the narrowest intended opening leaves several cells after applying radius
+and skin. Smaller cells retain more of the opening and cost more work and memory. Choose
+`cell_height` small relative to steps and clearance, because the baker rounds required headroom
+up and the allowed step down. Set `max_slope_radians` from the controller's slope limit and
+`min_step_width` from the required tread depth. Match the profile to the controller's radius,
+height and skin. Ordinary ground portals are reciprocal. A directed drop needs an authored link.
+
+`tile_cells = 0` lets polygons merge across storage buckets. Positive values cut polygons at
+logical tile boundaries. The optional bounds accept whole horizontal cells and prevent clipped
+vertical surfaces from becoming walking surfaces. The default span cap is 64 per column. A bake
+that exceeds the cap returns an error. The mesh uses convex rectangles or triangle pairs.
+`detail_max_error` controls rectangle merging against sampled cell heights.
+
+Voxel resolution can close borderline passages and omit thin walkable ledges. The result
+approximates curved edges and surface height. The bake targets static ground and explicit
+links. Arbitrary gravity, climbing, swimming and flight need separate movement logic or links.
+[Accuracy and limitations](reports/2026-12-31-navigation.md#86-accuracy-and-limitations)
 
 ## Top-down 2D generation (WP7)
 

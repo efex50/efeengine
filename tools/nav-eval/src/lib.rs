@@ -10,6 +10,8 @@ pub mod bad_input;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod bake_landmark;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
+pub mod bake_ours;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod bake_rerecast;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod checks;
