@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "buke"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efemod",
  "efevm",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "buke-rt"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "buke",
  "efevm",
@@ -1603,7 +1603,7 @@ dependencies = [
 
 [[package]]
 name = "efa"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "buke",
@@ -1616,11 +1616,11 @@ dependencies = [
 
 [[package]]
 name = "efe-guest"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "efe-native"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efe-native-abi",
  "efe-native-macros",
@@ -1629,11 +1629,11 @@ dependencies = [
 
 [[package]]
 name = "efe-native-abi"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "efe-native-host"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "efe-native-abi",
@@ -1646,7 +1646,7 @@ dependencies = [
 
 [[package]]
 name = "efe-native-macros"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1655,7 +1655,7 @@ dependencies = [
 
 [[package]]
 name = "efe-nav-bake"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-navigation",
@@ -1666,11 +1666,11 @@ dependencies = [
 
 [[package]]
 name = "efe-net-protocol"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "efe-wasm"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efevm",
  "efevm-jit",
@@ -1698,7 +1698,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-audio"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-platform",
@@ -1715,7 +1715,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-core"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "buke",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-editor"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-editor-link",
  "efeengine-project",
@@ -1770,7 +1770,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-editor-link"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "interprocess",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-gamewiki"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "buke",
  "efeengine-audio",
@@ -1807,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-macros"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1816,7 +1816,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-multiplayer"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "efe-net-protocol",
@@ -1836,7 +1836,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-navigation"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "efeengine-core",
@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-net-physics"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-multiplayer",
@@ -1863,14 +1863,14 @@ dependencies = [
 
 [[package]]
 name = "efeengine-particles"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
 ]
 
 [[package]]
 name = "efeengine-physics2d"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-physics3d",
@@ -1881,7 +1881,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-physics3d"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "libm",
@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-platform"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "flume",
  "getrandom 0.3.4",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-project"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "quick-xml",
  "toml",
@@ -1919,7 +1919,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-render3d"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-particles",
@@ -1937,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-shader-build"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "naga",
  "thiserror 2.0.21",
@@ -1946,7 +1946,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-shaders"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efemod",
@@ -1956,7 +1956,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-sprite-shaders"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-shaders",
@@ -1966,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-storage"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-platform",
@@ -1981,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-text2d"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-ui",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-ui"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "cosmic-text",
  "efeengine-core",
@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-video"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "bytemuck",
  "efeengine-audio",
@@ -2032,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-world-ui"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efeengine-core",
  "efeengine-ui",
@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "efemod"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -2054,7 +2054,7 @@ dependencies = [
 
 [[package]]
 name = "efepages"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "nohash-hasher",
  "page_size_macro",
@@ -2062,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "efescript"
-version = "0.2.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "buke",
@@ -2085,7 +2085,7 @@ dependencies = [
 
 [[package]]
 name = "efeui-core"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "smallvec",
  "thiserror 2.0.21",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "efevm"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "crc32fast",
  "efevm-aot-harness",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "efevm-aot"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "cc",
  "cranelift-codegen",
@@ -2115,7 +2115,7 @@ dependencies = [
 
 [[package]]
 name = "efevm-aot-harness"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efevm",
  "efevm-aot",
@@ -2125,7 +2125,7 @@ dependencies = [
 
 [[package]]
 name = "efevm-jit"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "cranelift-codegen",
@@ -4378,7 +4378,7 @@ dependencies = [
 
 [[package]]
 name = "page_size_macro"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "parking"
@@ -4728,7 +4728,7 @@ dependencies = [
 
 [[package]]
 name = "proc_macros"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "profiling"
@@ -5769,7 +5769,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "strtohx"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "strum"
@@ -7488,7 +7488,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",

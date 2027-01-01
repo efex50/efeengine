@@ -9,10 +9,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "calc"
+version = "1.1.0"
 
 [[package]]
 name = "cc"
@@ -33,6 +56,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
+name = "cpufeatures"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -43,8 +84,9 @@ dependencies = [
 
 [[package]]
 name = "efa"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
+ "calc",
  "efemod",
  "efevm",
  "toml",
@@ -59,17 +101,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "efe-native-abi"
+version = "0.9.0"
+
+[[package]]
 name = "efemod"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
+ "blake3",
  "crc32fast",
+ "efe-native-abi",
  "efevm",
  "sevenz-rust2",
 ]
 
 [[package]]
 name = "efevm"
-version = "0.1.0"
+version = "0.9.0"
+dependencies = [
+ "crc32fast",
+]
 
 [[package]]
 name = "equivalent"

@@ -17,7 +17,7 @@
 ## Layout
 ```text
 crates/efe-wasm/
-├── Cargo.toml             package efe-wasm 0.1.0 (edition 2024); dev-deps `wat`, `wasmi`, native `efevm-jit`
+├── Cargo.toml             package efe-wasm 0.9.0 (edition 2024); dev-deps `wat`, `wasmi`, native `efevm-jit`
 ├── README.md              usage snippet, supported wasm subset, test/fuzz commands
 ├── structure.md
 ├── src/

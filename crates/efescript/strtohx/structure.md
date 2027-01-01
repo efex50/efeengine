@@ -17,7 +17,7 @@ Small standalone command-line helper (not a library). It converts text arguments
 ## Layout
 ```text
 crates/efescript/strtohx/
-├── Cargo.toml    package strtohx 0.1.0, edition 2021, no dependencies
+├── Cargo.toml    package strtohx 0.9.0, edition 2021, no dependencies
 ├── src/main.rs   entire CLI tool (125 lines)
 └── structure.md  this file
 ```

@@ -17,7 +17,7 @@ Tiny proc-macro crate in `crates/efescript/proc_macros`. It exposes two function
 ## Layout
 ```text
 crates/efescript/proc_macros/
-├── Cargo.toml    package proc_macros 0.1.0, edition 2021, [lib] proc-macro = true, no deps
+├── Cargo.toml    package proc_macros 0.9.0, edition 2021, [lib] proc-macro = true, no deps
 ├── src/lib.rs    the two proc macros (`max_addr!`, `stack_page_count!`, 28 lines)
 └── structure.md  this file
 ```

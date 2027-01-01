@@ -19,7 +19,7 @@
 ## Layout
 ```text
 crates/efevm/
-├── Cargo.toml               # package `efevm` (edition 2024, v0.1.0), `crc32fast`, dev-dep `efevm-jit`
+├── Cargo.toml               # package `efevm` (edition 2024, v0.9.0), `crc32fast`, dev-dep `efevm-jit`
 ├── structure.md             # this file
 ├── SPEC.md                  # v1 spec: values, memory, instructions, calling convention, binary format, test list
 ├── API_INDEX.md             # the `.efapi` API index file format (JSON layout, hash, how modules use it)

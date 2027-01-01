@@ -1,6 +1,6 @@
 [package]
 name = "efeengine-platform"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "The engine's own std-like library: files, network, time, threads, environment and processes, native or web"

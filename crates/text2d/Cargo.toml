@@ -1,6 +1,6 @@
 [package]
 name = "efeengine-text2d"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "World-space 2D text rendered as textured quads via Quads2D for efeengine."

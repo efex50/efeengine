@@ -16,7 +16,7 @@ Stable C ABI v1 contract for efeengine native mods (package D1). It is `#![no_st
 ## Layout
 ```text
 crates/efe-native-abi/
-├── Cargo.toml             package efe-native-abi 0.1.0 (edition 2024); zero deps
+├── Cargo.toml             package efe-native-abi 0.9.0 (edition 2024); zero deps
 ├── structure.md
 ├── src/
 │   ├── lib.rs             ABI_VERSION (1), DESCRIPTOR_MAGIC, MAX_* caps (incl. MAX_DESCRIPTOR_JSON_BYTES), Status, EXPORT_*_V1, MODULE_FLAG_*, C header structs + layout asserts

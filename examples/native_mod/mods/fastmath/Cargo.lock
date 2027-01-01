@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "efe-native"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "efe-native-abi",
  "efe-native-macros",
@@ -12,11 +12,11 @@ dependencies = [
 
 [[package]]
 name = "efe-native-abi"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "efe-native-macros"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "proc-macro2",
  "quote",

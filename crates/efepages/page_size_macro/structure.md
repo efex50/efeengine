@@ -17,7 +17,7 @@
 ## Layout
 ```text
 crates/efepages/page_size_macro/
-├── Cargo.toml     # package `page_size_macro` (0.1.0, edition 2021), [lib] proc-macro = true, no deps
+├── Cargo.toml     # package `page_size_macro` (0.9.0, edition 2021), [lib] proc-macro = true, no deps
 └── src/lib.rs     # the single exported macro `page_size`
 ```
 

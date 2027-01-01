@@ -17,7 +17,7 @@
 ## Layout
 ```text
 crates/efa
-├── Cargo.toml           package efa 0.1.0, edition 2021; optional feature `wasm`
+├── Cargo.toml           package efa 0.9.0, edition 2021; optional feature `wasm`
 ├── src/
 │   ├── lib.rs           `pub mod asm, link, mod_folder`; `VERSION` (the engine's disk cache key includes it)
 │   ├── asm/             the assembler (moved from efescript with limits and `read_bytes`)

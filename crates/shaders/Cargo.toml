@@ -1,6 +1,6 @@
 [package]
 name = "efeengine-shaders"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "Shared shader contracts, registry, WGSL ABI validation, mod bridge and GPU error-scope helpers for efeengine."

@@ -1,6 +1,6 @@
 [package]
 name = "efevm-aot"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "Build-time AOT compiler for efevm modules, for build scripts (roadmap J4.3)"

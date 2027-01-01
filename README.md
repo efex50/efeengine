@@ -110,7 +110,7 @@ The core crate is named `efeengine-core` rather than `core` because a crate call
 - Multiplayer: `net_game` runs over TCP, UDP and WebSocket. Its tests pass locally with `cargo test -p efeengine-multiplayer --features websocket` (the WebSocket tests need the feature).
 - Not checked: Safari, Android, iOS, and AOT on Windows and macOS. Native mods, navigation and network physics were run on Linux and (where they exist there) in Chromium and Firefox only. The in-game editor is work in progress. CI runs on GitHub for `main`.
 
-The roadmap with the state of each item is in [ROADMAP.md](ROADMAP.md).
+Version 0.9.0. What is in it: [CHANGELOG.md](CHANGELOG.md). The roadmap with the state of each item is in [ROADMAP.md](ROADMAP.md).
 
 ## Branches
 

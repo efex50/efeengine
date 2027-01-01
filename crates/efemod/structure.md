@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | Path | `crates/efemod` |
-| Kind | library (`efemod`, `edition = "2024"`, `version = "0.1.0"`, `#![forbid(unsafe_code)]`) |
+| Kind | library (`efemod`, `edition = "2024"`, `version = "0.9.0"`, `#![forbid(unsafe_code)]`) |
 | Depends on (workspace) | `efevm`, `efe-native-abi` |
 | Key external deps | `sevenz-rust2` 0.25 (`default-features = false`, decoder only), `crc32fast` 1.5.5, `blake3` 1.8.7 (`default-features = false`, `std`), `lzma-rust2` 0.25 (`default-features = false`, `std`, optional: `encoder` enabled by `write`) |
 | Used by | `efeengine-core` (decoder without `write`, re-exported as `efeengine_core::efemod`; `dev-dependencies` enable `write`), `efa` (reader only, no `write`), `efescript` (`write` feature: `pack`, `inspect`, `api-export`), `examples/coin_dash_mods` (`dev-dependencies` with `write`), and `examples/coin_dash_wasm` (non-wasm target `dependencies` with `write`) |

@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "efe-native-abi"
-version = "0.1.0"
+version = "0.9.0"
 
 [[package]]
 name = "efecs"
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-core"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-macros"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-navigation"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "efeengine-core",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "efeengine-platform"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "flume",
  "getrandom",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "efemod"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "efevm"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "crc32fast",
 ]

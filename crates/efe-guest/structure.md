@@ -17,7 +17,7 @@
 ## Layout
 ```text
 crates/efe-guest/
-├── Cargo.toml             package efe-guest 0.1.0 (edition 2024); `allocator` and `panic-handler` features
+├── Cargo.toml             package efe-guest 0.9.0 (edition 2024); `allocator` and `panic-handler` features
 ├── include/
 │   └── efe_guest.h        header-only C/C++ runtime (`EFE_PROVIDE`, `EFE_PROVIDE_EVENT*`, `EFE_SCRATCH`, `EFE_TRAP`, optional `efe_alloc`/`efe_free`)
 └── src/

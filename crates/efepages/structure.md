@@ -17,7 +17,7 @@
 ## Layout
 ```text
 crates/efepages/
-├── Cargo.toml               # package `efepages` (0.1.0, edition 2021), deps: nohash-hasher, page_size_macro
+├── Cargo.toml               # package `efepages` (0.9.0, edition 2021), deps: nohash-hasher, page_size_macro
 ├── LICENSE
 ├── page_size_macro/         # package `page_size_macro`, proc-macro crate
 │   ├── Cargo.toml

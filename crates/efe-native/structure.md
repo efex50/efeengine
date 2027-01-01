@@ -16,7 +16,7 @@ Author SDK for efeengine native mods (ABI v1, package D1). Provides the Rust SDK
 ## Layout
 ```text
 crates/efe-native/
-├── Cargo.toml             package efe-native 0.1.0 (edition 2024)
+├── Cargo.toml             package efe-native 0.9.0 (edition 2024)
 ├── structure.md
 ├── include/
 │   └── efe_native.h       header-only C/C++ SDK (ABI v1 structs + layout asserts, EFE_NATIVE_FIELD, validated encoder, reader/writer, FNV-1a, handle table with poison)

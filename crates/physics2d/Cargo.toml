@@ -1,6 +1,6 @@
 [package]
 name = "efeengine-physics2d"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "Opt-in 2D physics plugin for efeengine built on Rapier (headless, native and wasm32)."

@@ -1,6 +1,6 @@
 [package]
 name = "efeengine-editor"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "Standalone iced editor for efeengine games. Talks to a running game over the editor-link protocol (docs/EDITOR.md). Native only."

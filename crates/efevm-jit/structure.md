@@ -41,7 +41,7 @@ pub const MAX_JIT_REGISTERS: u32 = 4096;  // a function with more registers is i
 ## Layout
 ```text
 crates/efevm-jit/
-├── Cargo.toml                  # package `efevm-jit` (edition 2024, v0.1.0), Cranelift 0.137.2 on non-wasm32, dev-deps `efescript` & `efa`
+├── Cargo.toml                  # package `efevm-jit` (edition 2024, v0.9.0), Cranelift 0.137.2 on non-wasm32, dev-deps `efescript` & `efa`
 ├── README.md                   # usage snippet, security note, design/benchmark pointers
 ├── structure.md                # this file
 ├── src/

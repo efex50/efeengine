@@ -15,7 +15,7 @@ Procedural macros for `efe-native` (package D1): `#[derive(NativeStruct)]`, `#[e
 ## Layout
 ```text
 crates/efe-native-macros/
-├── Cargo.toml             package efe-native-macros 0.1.0 (edition 2024)
+├── Cargo.toml             package efe-native-macros 0.9.0 (edition 2024)
 ├── structure.md
 └── src/
     ├── lib.rs             entry points for NativeStruct derive, #[export], and module!

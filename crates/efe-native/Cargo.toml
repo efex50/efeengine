@@ -1,6 +1,6 @@
 [package]
 name = "efe-native"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "Rust and C/C++ author SDK for efeengine native mods (ABI v1)"

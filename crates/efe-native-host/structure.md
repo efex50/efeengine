@@ -16,7 +16,7 @@ Opt-in in-process loader for explicitly approved format 3 native mods (ABI v1, p
 ## Layout
 ```text
 crates/efe-native-host/
-├── Cargo.toml             package efe-native-host 0.1.0 (edition 2024); native-only deps
+├── Cargo.toml             package efe-native-host 0.9.0 (edition 2024); native-only deps
 ├── structure.md
 ├── src/
 │   ├── lib.rs             crate docs (libloading justification, uncaught in-process faults), re-exports; empty on wasm32

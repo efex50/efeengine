@@ -1,6 +1,6 @@
 [package]
 name = "efe-native-abi"
-version = "0.1.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 description = "Stable C ABI v1 constants, wire encoding, and declarative descriptor schema for native mods"

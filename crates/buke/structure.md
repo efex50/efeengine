@@ -19,7 +19,7 @@
 ## Layout
 ```text
 crates/buke/
-├── Cargo.toml               # package `buke` (edition 2024, v0.1.0), `efevm` dependency
+├── Cargo.toml               # package `buke` (edition 2024, v0.9.0), `efevm` dependency
 ├── structure.md             # this file
 ├── src/
 │   ├── lib.rs               # entry points: `compile`, `check_source`, `check_session`, `analyze`, `check_input`; module list and re-exports
