@@ -429,7 +429,7 @@ mod tests {
         // Native and wasm32 must produce this exact "<input_hash>:<mesh_hash>".
         assert_eq!(
             h1,
-            "0dbcc92ac9cdcbe6a31c6815f7343c8b240fd9133fb5bb3aba51375b0c51f2fe:d0c376b971096a44f19a1303a29bd5296df7d4957217c6fbf8d3937ff0405a3f"
+            "0dbcc92ac9cdcbe6a31c6815f7343c8b240fd9133fb5bb3aba51375b0c51f2fe:5e26a88b2ba70869e0d3d572ddfa31901f7282a54dbc6b4004fbb13ad36d4f9f"
         );
     }
 

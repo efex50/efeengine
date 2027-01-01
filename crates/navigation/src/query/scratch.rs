@@ -52,6 +52,7 @@ pub(crate) struct FunnelPortal {
     pub to_region: u32,
     pub from_area: u8,
     pub to_area: u8,
+    pub to_step: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +60,7 @@ pub(crate) struct RawPathPoint {
     pub pos: QPoint,
     pub area: u8,
     pub action: Option<u32>,
+    pub corridor_idx: u32,
 }
 
 #[derive(Clone, Copy, Debug)]

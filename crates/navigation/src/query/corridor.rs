@@ -15,12 +15,14 @@ pub(crate) fn build_midpoint_fallback(
     portals: &[FunnelPortal],
     start: QPoint,
     start_area: u8,
+    start_step: u32,
     end: QPoint,
     end_area: u8,
+    end_step: u32,
     out: &mut Vec<RawPathPoint>,
 ) -> Result<(), NavError> {
     out.clear();
-    push_dedup(out, RawPathPoint { pos: start, area: start_area, action: None })?;
+    push_dedup(out, RawPathPoint { pos: start, area: start_area, action: None, corridor_idx: start_step })?;
     for p in portals {
         let mid_q2 = QPoint::midpoint_doubled(p.right, p.left);
         let mut mid = mid_q2.to_qpoint_rounded();
@@ -30,9 +32,9 @@ pub(crate) fn build_midpoint_fallback(
                 mid.y = y;
             }
         }
-        push_dedup(out, RawPathPoint { pos: mid, area: p.to_area, action: None })?;
+        push_dedup(out, RawPathPoint { pos: mid, area: p.to_area, action: None, corridor_idx: p.to_step })?;
     }
-    push_dedup(out, RawPathPoint { pos: end, area: end_area, action: None })?;
+    push_dedup(out, RawPathPoint { pos: end, area: end_area, action: None, corridor_idx: end_step })?;
     Ok(())
 }
 
@@ -158,7 +160,7 @@ pub(crate) fn expand_segment_boundaries(
                 }
                 mid
             };
-            push_dedup(out, RawPathPoint { pos: pt, area: p.to_area, action: None })?;
+            push_dedup(out, RawPathPoint { pos: pt, area: p.to_area, action: None, corridor_idx: p.to_step })?;
         }
         *p_cursor += 1;
     }
@@ -235,21 +237,21 @@ mod tests {
         b.connect(r0, r1, TransitionSpec::shared_edge()).unwrap();
         let mesh = b.build().unwrap();
         let p = mesh.portals()[0];
-        let portals = [FunnelPortal { right: p.right, left: p.left, from_region: 0, to_region: 1, from_area: 0, to_area: 0 }];
+        let portals = [FunnelPortal { right: p.right, left: p.left, from_region: 0, to_region: 1, from_area: 0, to_area: 0, to_step: 1 }];
         let q = mesh.quantizer();
         let start = q.quantize_point(NavMode::TopDown2D, NavPoint::Two(Vec2::new(1.0, 2.0))).unwrap();
         let outside = q.quantize_point(NavMode::TopDown2D, NavPoint::Two(Vec2::new(4.0, 10.0))).unwrap();
         let end = q.quantize_point(NavMode::TopDown2D, NavPoint::Two(Vec2::new(7.0, 2.0))).unwrap();
 
         let bad = [
-            RawPathPoint { pos: start, area: 0, action: None },
-            RawPathPoint { pos: outside, area: 0, action: None },
-            RawPathPoint { pos: end, area: 0, action: None },
+            RawPathPoint { pos: start, area: 0, action: None, corridor_idx: 0 },
+            RawPathPoint { pos: outside, area: 0, action: None, corridor_idx: 1 },
+            RawPathPoint { pos: end, area: 0, action: None, corridor_idx: 1 },
         ];
         assert!(!validate_run_points(&mesh, &portals, 0, 1, &bad));
 
         let mut fallback = Vec::with_capacity(8);
-        build_midpoint_fallback(&mesh, &portals, start, 0, end, 0, &mut fallback).unwrap();
+        build_midpoint_fallback(&mesh, &portals, start, 0, 0, end, 0, 1, &mut fallback).unwrap();
         assert!(validate_run_points(&mesh, &portals, 0, 1, &fallback));
         assert_eq!(fallback.len(), 3);
     }

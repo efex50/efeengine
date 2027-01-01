@@ -155,6 +155,13 @@ impl MapTable {
         self.names.get(name).copied()
     }
 
+    pub(crate) fn set_overlay(&mut self, id: MapId, overlay: Option<Arc<crate::graph::overlay::NavOverlay>>) {
+        if let Some(entry) = self.get_mut(id) {
+            let mesh = entry.snapshot.mesh_arc();
+            entry.snapshot = NavSnapshot::with_overlay(mesh, overlay);
+        }
+    }
+
     pub(crate) fn replace_immediate(&mut self, id: MapId, mut mesh: NavMesh) -> Result<u64, NavError> {
         let entry = self.get_mut(id).ok_or(NavError::InvalidHandle)?;
         let next_rev = entry.revision.checked_add(1).ok_or(NavError::Limit)?;
@@ -179,23 +186,33 @@ impl MapTable {
         }
     }
 
-    pub(crate) fn apply_publish_batch(&mut self, batch: PublishBatch) {
+    pub(crate) fn apply_publish_batch(&mut self, batch: PublishBatch, replaced: &mut Vec<MapId>) {
         for op in batch.ops {
             if op.receipt.as_ref().is_some_and(efeengine_platform::Completer::is_abandoned) {
                 continue;
             }
-            let outcome = self.apply_publish_op(op.target, op.mesh, op.source_revision);
+            let outcome = self.apply_publish_op(op.target, op.mesh, op.source_revision, replaced);
             if let Some(receipt) = op.receipt {
                 receipt.complete(Ok(outcome));
             }
         }
     }
 
-    fn apply_publish_op(&mut self, target: PublishTarget, mesh: NavMesh, source_revision: u64) -> PublishOutcome {
+    fn apply_publish_op(
+        &mut self,
+        target: PublishTarget,
+        mesh: NavMesh,
+        source_revision: u64,
+        replaced: &mut Vec<MapId>,
+    ) -> PublishOutcome {
         match target {
             PublishTarget::UpsertByName { name, scene_id } => {
                 if let Some(existing) = self.names.get(&name).copied() {
-                    return self.replace_checked(existing, mesh, scene_id, source_revision);
+                    let out = self.replace_checked(existing, mesh, scene_id, source_revision);
+                    if matches!(out, PublishOutcome::Published { .. }) {
+                        replaced.push(existing);
+                    }
+                    return out;
                 }
                 let Ok(id) = self.insert_inner(Some(&name), mesh, scene_id) else {
                     return PublishOutcome::Discarded { reason: PublishDiscardReason::Limit };
@@ -205,7 +222,13 @@ impl MapTable {
                 }
                 PublishOutcome::Published { map: id, revision: 1 }
             }
-            PublishTarget::ReplaceMap { map, expected_scene_id } => self.replace_checked(map, mesh, expected_scene_id, source_revision),
+            PublishTarget::ReplaceMap { map, expected_scene_id } => {
+                let out = self.replace_checked(map, mesh, expected_scene_id, source_revision);
+                if matches!(out, PublishOutcome::Published { .. }) {
+                    replaced.push(map);
+                }
+                out
+            }
         }
     }
 

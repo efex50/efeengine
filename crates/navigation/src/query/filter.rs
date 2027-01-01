@@ -1,6 +1,7 @@
 //! Query filters controlling allowed areas, capability requirements and area traversal multipliers.
 
 use crate::error::NavError;
+use crate::graph::overlay::NavOverlay;
 use crate::graph::region::{Transition, TransitionKind};
 use crate::units::MAX_AREAS;
 
@@ -89,6 +90,28 @@ impl NavFilter {
             }
         }
         min_w
+    }
+
+    /// Returns `true` when `transition` and its destination region are allowed under both this
+    /// filter and an optional dynamic `overlay` (blocked destination regions may never be entered).
+    #[inline]
+    pub fn allows_transition_with_overlay(&self, transition: &Transition, to_area: u8, overlay: Option<&NavOverlay>) -> bool {
+        if let Some(ov) = overlay {
+            if ov.is_region_blocked(transition.to) || !ov.is_transition_enabled(transition) {
+                return false;
+            }
+            if !self.allows_area(transition.area) || !self.allows_area(to_area) {
+                return false;
+            }
+            if (self.capabilities & transition.required_capabilities) != transition.required_capabilities {
+                return false;
+            }
+            if matches!(transition.kind, TransitionKind::Link) && transition.traversal_cost > self.max_link_cost {
+                return false;
+            }
+            return true;
+        }
+        self.allows_transition(transition, to_area)
     }
 
     /// Area cost multiplier for `area`, assuming `allows_area(area)` was already verified.

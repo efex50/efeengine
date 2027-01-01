@@ -137,6 +137,13 @@ impl DropGenJob {
                         if speed > 1.0e-5 {
                             for dir in [-1.0f64, 1.0f64] {
                                 let edge_x = if dir > 0.0 { src.b.0 } else { src.a.0 };
+                                // An interval may also end below a ceiling or at a border of two areas.
+                                // The ground goes on there, so there is no edge to walk off.
+                                let (seg_a, seg_b) = src.source_seg;
+                                let ground_left = if dir > 0.0 { seg_a.0.max(seg_b.0) - edge_x } else { edge_x - seg_a.0.min(seg_b.0) };
+                                if ground_left > self.sweep.grid_slack() {
+                                    continue;
+                                }
                                 // Test both a gentle walk-off speed and full walk speed.
                                 for frac in [0.5f64, 1.0f64] {
                                     let vx = (dir * speed * frac) as f32;

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::config::AgentProfile;
+use crate::graph::overlay::NavOverlay;
 use crate::graph::region::{ActionRecord, PortalEdge, Region, Transition};
 use crate::graph::spatial::SpatialIndex;
 use crate::ids::MapId;
@@ -143,18 +144,37 @@ impl NavMesh {
     }
 }
 
-/// Cheaply cloneable immutable handle to a [`NavMesh`] used by incremental searches.
+/// Cheaply cloneable immutable handle to a [`NavMesh`] and optional [`NavOverlay`] used by
+/// incremental searches so every search sees one unchanging state for its entire lifetime.
 #[derive(Clone, Debug)]
-pub struct NavSnapshot(Arc<NavMesh>);
+pub struct NavSnapshot {
+    mesh: Arc<NavMesh>,
+    overlay: Option<Arc<NavOverlay>>,
+}
 
 impl NavSnapshot {
-    /// Wrap a shared [`NavMesh`] in a snapshot handle.
+    /// Wrap a shared [`NavMesh`] in a snapshot handle with no dynamic overlay.
     pub fn new(mesh: Arc<NavMesh>) -> Self {
-        Self(mesh)
+        Self { mesh, overlay: None }
+    }
+
+    /// Wrap a shared [`NavMesh`] together with an optional immutable [`NavOverlay`].
+    pub fn with_overlay(mesh: Arc<NavMesh>, overlay: Option<Arc<NavOverlay>>) -> Self {
+        Self { mesh, overlay }
     }
 
     /// Borrow the underlying immutable [`NavMesh`].
     pub fn mesh(&self) -> &NavMesh {
-        &self.0
+        &self.mesh
+    }
+
+    /// Clone the underlying `Arc<NavMesh>` handle without cloning the mesh data.
+    pub fn mesh_arc(&self) -> Arc<NavMesh> {
+        Arc::clone(&self.mesh)
+    }
+
+    /// Borrow the immutable dynamic overlay captured with this snapshot, if any.
+    pub fn overlay(&self) -> Option<&NavOverlay> {
+        self.overlay.as_deref()
     }
 }

@@ -4,6 +4,7 @@ use crate::config::{DEFAULT_MAX_STATES, RequestPriority, WorkBudget};
 use crate::error::NavError;
 use crate::geometry::distance::{dist_ceil_doubled, dist_floor_doubled, dist_sq_qpoint};
 use crate::graph::mesh::{NavMesh, NavSnapshot};
+use crate::graph::overlay::{NavOverlay, effective_area_cost_q8, effective_transition_cost};
 use crate::ids::{FilterId, MapId, RegionId, RegionRef};
 use crate::query::filter::NavFilter;
 use crate::query::funnel::FunnelState;
@@ -107,6 +108,7 @@ pub struct NavSearch {
     start_region: u32,
     start_q: QPoint,
     goal_region: Option<u32>,
+    goal_is_blocked: bool,
     goal_q: QPoint,
     goal_q2: Q2Point,
     min_w: u64,
@@ -166,6 +168,7 @@ impl NavSearch {
             start_region: 0,
             start_q: QPoint::default(),
             goal_region: None,
+            goal_is_blocked: false,
             goal_q,
             goal_q2: goal_q.to_doubled(),
             min_w: 0,
@@ -186,12 +189,13 @@ impl NavSearch {
     /// Execute up to `work.remaining()` deterministic work units.
     pub fn advance(&mut self, work: &mut WorkBudget) -> Result<SearchProgress, NavError> {
         let mesh = self.snapshot.mesh();
+        let overlay = self.snapshot.overlay();
         let mode = mesh.mode();
 
         loop {
             match self.phase {
                 SearchPhase::ProjectStart(mut nearest) => {
-                    let done = nearest.step(mesh, &self.filter, &mut self.scratch.bvh_stack, work)?;
+                    let done = nearest.step(mesh, overlay, true, &self.filter, &mut self.scratch.bvh_stack, work)?;
                     if !done {
                         self.phase = SearchPhase::ProjectStart(nearest);
                         return Ok(SearchProgress::Pending);
@@ -211,18 +215,29 @@ impl NavSearch {
                     self.phase = SearchPhase::ProjectGoal(proj_goal);
                 }
                 SearchPhase::ProjectGoal(mut nearest) => {
-                    let done = nearest.step(mesh, &self.filter, &mut self.scratch.bvh_stack, work)?;
+                    let done = nearest.step(mesh, overlay, true, &self.filter, &mut self.scratch.bvh_stack, work)?;
                     if !done {
                         self.phase = SearchPhase::ProjectGoal(nearest);
                         return Ok(SearchProgress::Pending);
                     }
                     if let Some((rid, pt, _)) = nearest.best() {
-                        self.goal_region = Some(rid);
-                        self.goal_q = pt;
-                        self.goal_q2 = pt.to_doubled();
-                        self.reached_pt_q = pt;
+                        if overlay.is_some_and(|ov| ov.is_region_blocked(rid)) {
+                            // Treat a goal inside a blocked region identically to an unreachable goal.
+                            self.goal_region = None;
+                            self.goal_is_blocked = true;
+                            self.goal_q = pt;
+                            self.goal_q2 = pt.to_doubled();
+                            self.use_zero_heuristic = true;
+                        } else {
+                            self.goal_region = Some(rid);
+                            self.goal_is_blocked = false;
+                            self.goal_q = pt;
+                            self.goal_q2 = pt.to_doubled();
+                            self.reached_pt_q = pt;
+                        }
                     } else if self.query.allow_partial {
                         self.goal_region = None;
+                        self.goal_is_blocked = false;
                         self.use_zero_heuristic = true;
                     } else {
                         return Err(NavError::GoalOutside);
@@ -248,7 +263,7 @@ impl NavSearch {
                         cursor += 1;
                         let t = &mesh.transitions()[tid as usize];
                         let to_area = mesh.regions()[t.to as usize].area;
-                        if !self.filter.allows_transition(t, to_area) {
+                        if !self.filter.allows_transition_with_overlay(t, to_area, overlay) {
                             continue;
                         }
                         let d_floor = dist_floor_doubled(mode, t.exit_point, t.arrival_point)?;
@@ -289,6 +304,7 @@ impl NavSearch {
                     )?;
                     record_partial_candidate(
                         mesh,
+                        overlay,
                         &self.filter,
                         self.query.allow_partial,
                         self.goal_q,
@@ -308,8 +324,11 @@ impl NavSearch {
                             }
                             let Some((popped_slot, _)) = self.scratch.heap.pop(&mut self.scratch.heap_pos) else {
                                 // Heap exhausted without popping goal.
-                                let reason =
-                                    if self.goal_region.is_none() { PartialReason::GoalOutside } else { PartialReason::Unreachable };
+                                let reason = if self.goal_region.is_none() && !self.goal_is_blocked {
+                                    PartialReason::GoalOutside
+                                } else {
+                                    PartialReason::Unreachable
+                                };
                                 return self.enter_partial_or_err(reason, NavError::NoPath);
                             };
                             let node = self.scratch.nodes[popped_slot as usize];
@@ -337,7 +356,11 @@ impl NavSearch {
                             return Ok(SearchProgress::Pending);
                         }
                         goal_edge_done = true;
-                        let step_cost = edge_cost(mode, node.entry, self.goal_q2, self.filter.area_cost(region.area))?;
+                        let eff_w = effective_area_cost_q8(
+                            self.filter.area_cost(region.area),
+                            overlay.map_or(256, |ov| ov.region_cost_q8(node.region)),
+                        )?;
+                        let step_cost = edge_cost(mode, node.entry, self.goal_q2, eff_w)?;
                         let new_g = node.g_cost.checked_add(step_cost).ok_or(NavError::Limit)?;
                         let hit_limit = relax_state(
                             &mut self.scratch,
@@ -365,12 +388,16 @@ impl NavSearch {
                         let t = &outgoing[edge_cursor];
                         edge_cursor += 1;
                         let to_r = &mesh.regions()[t.to as usize];
-                        if !self.filter.allows_transition(t, to_r.area) {
+                        if !self.filter.allows_transition_with_overlay(t, to_r.area, overlay) {
                             continue;
                         }
-                        let inside_cost = edge_cost(mode, node.entry, t.exit_point, self.filter.area_cost(region.area))?;
-                        let new_g =
-                            node.g_cost.checked_add(inside_cost).and_then(|v| v.checked_add(t.traversal_cost)).ok_or(NavError::Limit)?;
+                        let eff_w = effective_area_cost_q8(
+                            self.filter.area_cost(region.area),
+                            overlay.map_or(256, |ov| ov.region_cost_q8(node.region)),
+                        )?;
+                        let inside_cost = edge_cost(mode, node.entry, t.exit_point, eff_w)?;
+                        let t_cost = effective_transition_cost(t.traversal_cost, overlay.map_or(256, |ov| ov.transition_cost_q8(t.id)))?;
+                        let new_g = node.g_cost.checked_add(inside_cost).and_then(|v| v.checked_add(t_cost)).ok_or(NavError::Limit)?;
                         let h = if self.use_zero_heuristic || self.goal_region.is_none() {
                             0
                         } else {
@@ -398,6 +425,7 @@ impl NavSearch {
                         {
                             record_partial_candidate(
                                 mesh,
+                                overlay,
                                 &self.filter,
                                 self.query.allow_partial,
                                 self.goal_q,
@@ -522,9 +550,12 @@ impl NavSearch {
         let copy = (|| -> Result<(), NavError> {
             for &rp in &self.scratch.raw_points {
                 out.push_point_checked(PathPoint { position: q.dequantize_point(mode, rp.pos), area: rp.area, action: rp.action }, false)?;
+                out.push_point_corridor_idx_checked(rp.corridor_idx, false)?;
             }
-            for &rr in &self.scratch.corridor_refs {
+            for (idx, &rr) in self.scratch.corridor_refs.iter().enumerate() {
                 out.push_corridor_checked(rr, false)?;
+                let tid = self.scratch.corridor_steps.get(idx).map_or(START_TID, |cs| cs.incoming_tid);
+                out.push_corridor_tid_checked(tid, false)?;
             }
             for &pa in &self.scratch.pending_actions {
                 out.push_action_checked(pa.to_path_action(mode, q), false)?;
@@ -661,6 +692,7 @@ fn relax_state(
 
 fn record_partial_candidate(
     mesh: &NavMesh,
+    overlay: Option<&NavOverlay>,
     filter: &NavFilter,
     allow_partial: bool,
     goal_q: QPoint,
@@ -672,12 +704,16 @@ fn record_partial_candidate(
         return Ok(());
     }
     let node = scratch.nodes[slot as usize];
+    if overlay.is_some_and(|ov| ov.is_region_blocked(node.region)) {
+        return Ok(());
+    }
     let Some(endpoint) = project_region_unbounded(mesh, node.region, goal_q) else {
         return Ok(());
     };
     let d2 = dist_sq_qpoint(mesh.mode(), endpoint, goal_q);
     let region_area = mesh.regions()[node.region as usize].area;
-    let tail_cost = edge_cost(mesh.mode(), node.entry, endpoint.to_doubled(), filter.area_cost(region_area))?;
+    let eff_w = effective_area_cost_q8(filter.area_cost(region_area), overlay.map_or(256, |ov| ov.region_cost_q8(node.region)))?;
+    let tail_cost = edge_cost(mesh.mode(), node.entry, endpoint.to_doubled(), eff_w)?;
     let total_cost = node.g_cost.checked_add(tail_cost).ok_or(NavError::Limit)?;
     let candidate_key = (d2, total_cost, node.region, node.incoming_tid);
     let better = match *best_partial {

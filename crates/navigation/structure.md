@@ -36,7 +36,8 @@ src/
 │   ├── mod.rs
 │   ├── region.rs       # `RegionKind`, `Region`, `ActionKind`, `LinkDirection`, `TransitionKind`, `PortalEdge`, `ActionRecord`, `Transition`, `TransitionSpec`, `LinkSpec`
 │   ├── spatial.rs      # Flat deterministic BVH (`SpatialIndex`, `BvhNode`, `LEAF_SIZE`, `from_raw`)
-│   ├── mesh.rs         # Immutable `NavMesh` and cloneable `NavSnapshot`
+│   ├── mesh.rs         # Immutable `NavMesh` and cloneable `NavSnapshot` (with optional `Arc<NavOverlay>`)
+│   ├── overlay.rs      # Immutable `NavOverlay` bitsets, Q8 cost multipliers and admissibility-safe cost helpers
 │   ├── validate.rs     # `validate_mesh` structural, convexity, winding, reciprocal portal and BVH (`validate_spatial`) checks
 │   └── builder.rs      # `NavGraphBuilder` (waypoints, polygons, surfaces, portals, `connect_shared_edges`, `add_link`, canonical build)
 ├── asset/
@@ -105,8 +106,18 @@ src/
 │   ├── stats.rs        # `RequestKind`, `RequestStatus`, `PathValidity`, `NavStats`
 │   ├── changes.rs      # `MapSourceKey`, `PublishDiscardReason`, `PublishOutcome`, `PublishTarget`, `PublishOp`, `PublishBatch`
 │   ├── maps.rs         # Generational `MapTable` (staged replace/publish batch/remove/scene unload, source revision checks) and `FilterTable`
+│   ├── overlay_geom.rs # `ObstacleShape`, `ObstacleEffect`, `Obstacle`, validation, exact/conservative integer tests and flat `LinkIndex` BVH
+│   ├── link_index.rs   # BVH over links and waypoint edges; the flight of a jump as a chain of segments
+│   ├── overlay.rs      # Generational `ObstacleId` table, per-map refcounts, cost entries, persistent `link_id` switches and CoW `NavOverlay` rebuilds
 │   ├── requests.rs     # Lazy `ScratchPool`, `PathPool`, generational `RequestTable`, bounded owner tracking
 │   └── scheduler.rs    # `Navigation` resource, priority + urgent-reservation + owner-fair + aging fixed-tick scheduler
+├── agents/
+│   ├── mod.rs          # Re-exports, system names and complete follower state transition table
+│   ├── components.rs   # `NavAgent`, `NavPosition`, `NavGoal`, `NavFollower`, `NavSteering`, `NextAction`, `FollowerState`
+│   ├── events.rs       # `NavActionResult`, `NavActionStarted`, `NavActionFinished`, `NavArrived`, `NavPathFailed`, `NavAgentError`
+│   ├── slot.rs         # Per-entity `AgentSlot` and `ActiveAction` runtime state
+│   ├── geometry.rs     # Pure cursor-advance, overshoot dot-product, takeoff-interval and steering math
+│   └── follow.rs       # `NavAgents` resource (`finish_action`, `fail_action`, `report_stuck`) and `nav_agent_requests` / `nav_follow` systems
 ├── debug/
 │   ├── mod.rs          # `Navigation::debug_draw`, `debug_draw_request`
 │   ├── types.rs        # `NavDebugLayers`, `NavDebugOptions`, `NavDebugStats`, `NavDebugSink`, colours
@@ -119,8 +130,11 @@ src/
 │   ├── wire.rs         # Fixed-layout `NavPoint2`, `NavPoint3`, `NavAction2`, `NavAction3` LE encoding
 │   ├── maps.rs         # Mod-owned waypoint/polygon/surface/link authoring host functions
 │   ├── queries.rs      # Lookup, `nearest2/3`, `path2/3`, `status`, `reason`, `count`, `action_count`, `cost`, `point2/3`, `action2/3`, `valid`, `cancel`, `release`
+│   ├── obstacles.rs    # `add_disc2`/`box2`/`cylinder3`/`box3`, `move_*`, `remove_obstacle` and `set_link_enabled` host functions
+│   ├── agents.rs       # `agent_state`, `agent_steering2`/`3` (`NavSteering2`/`3`), `finish_action` and `fail_action` host functions
+│   ├── events.rs       # Host-only `nav.action_started`, `nav.action_finished`, `nav.arrived`, `nav.path_failed` events
 │   └── pump.rs         # Deterministic `(module_id, generation, local_seq)` pump, unload/reload cleanup, immutable read snapshot publishing
-└── plugin.rs           # `NavigationPlugin` registering `Navigation`, `NavBuilds`, scene capture, publish/search/build systems and optional script systems
+└── plugin.rs           # `NavigationPlugin` (`with_agents`, `with_scripts`) registering `Navigation`, `NavBuilds`, optional `NavAgents`, scene/publish/agent/search/build/script systems
 ```
 
 Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph` →
@@ -156,6 +170,10 @@ tests/
 ├── scripting.rs          # (`scripts`) All 3 modes, mod map/polygon/link authoring, cancel, wire-vec coexistence, docs/NAVIGATION.md Büke example
 ├── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
 ├── jobs.rs               # WP8: `BakeJob` step budgets (measured), cancel at every step, mock 3D kernel, worker vs cooperative parity, draining worker slot retention, stale revision discarding, queue limit, hash tests
+├── agents.rs             # WP12: follower states, action serials, timeouts, 5000-tick random run, 1000 agents, zero-alloc following
+├── agents_recovery.rs    # WP12: goals that never rest, full queue, agent under an obstacle, search during an action, dead ends, jump blocking
+├── agents_platformer.rs  # WP12: a real character follows its agent through 20 seeded levels
+├── obstacles.rs          # WP12: shapes, counters, costs, snapshots of running searches, link switches
 ├── publication.rs        # WP8: atomic batch publication between ticks, replace while searching, stale source revision discard, scene unload cancels queued publish, end-to-end plugin flow
 └── topdown.rs            # WP7: T01-T10 fixtures, degenerate inputs, nesting/overflow/limits, empty-after-erosion diagnostic, order/winding/rotation invariance, random & diagonal polygon oracle property tests
 ```

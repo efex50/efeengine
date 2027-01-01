@@ -406,7 +406,7 @@ fn capture_platformer_rotated_one_way_and_steps_replay() {
 /// Level `seed`: a floor, three to six platforms (boxes, slopes, one-way), perhaps a wall and a ceiling.
 fn random_level(seed: usize) -> Level {
     let mut rng = Rng(0x00C0_FFEE_2027_0101 ^ (seed as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    let mut lvl = Level::new(1.0, seed % 2 == 0);
+    let mut lvl = Level::new(1.0, seed.is_multiple_of(2));
     // Base floor
     lvl.add_box(1, -6.0, 6.0, 0.0, 0.8, false);
     let plat_count = rng.usize(3, 6);
@@ -436,9 +436,50 @@ fn random_level(seed: usize) -> Level {
         let cx = rng.f32(-4.0, 2.0);
         let cy = rng.f32(1.8, 4.5);
         lvl.add_segment(next_id, Vec2::new(cx, cy), Vec2::new(cx + rng.f32(1.2, 3.0), cy), false, false);
+        next_id += 1;
+    }
+    // Occasional ramp that stands on the floor
+    if rng.next_u64().is_multiple_of(2) {
+        let (x, w) = (rng.f32(-4.5, 1.5), rng.f32(1.5, 3.0));
+        let (toe, top) = (rng.f32(-0.05, 0.08), rng.f32(0.2, 0.8) * w);
+        let (left, right) = if rng.next_u64().is_multiple_of(2) { (toe, top) } else { (top, toe) };
+        lvl.add_segment(next_id, Vec2::new(x, left), Vec2::new(x + w, right), true, false);
     }
     lvl.sync();
     lvl
+}
+
+#[test]
+fn a_ramp_is_entered_from_the_floor_and_from_a_platform_above() {
+    // Shifted by parts of a grid cell, so that every rounding of the ramp's ends is met.
+    for shift in 0..24 {
+        let dx = shift as f32 * 0.00037;
+        for flip in [1.0f32, -1.0] {
+            let mut lvl = Level::new(1.0, false);
+            lvl.add_box(1, -6.0, 6.0, 0.0, 0.8, false);
+            let (toe, top) = (Vec2::new((1.0 + dx) * flip, 0.06), Vec2::new((3.5 + dx) * flip, 0.76));
+            let (left, right) = if flip > 0.0 { (toe, top) } else { (top, toe) };
+            lvl.add_segment(2, left, right, true, false);
+            let (x0, x1) = (-2.0 * flip, (0.9 + dx) * flip);
+            lvl.add_box(3, x0.min(x1), x0.max(x1), 2.0, 0.3, false);
+            lvl.sync();
+            let map = bake(lvl.input.clone(), lvl.cfg);
+            let linked = |from: u64, to: u64, kind: ActionKind| {
+                map.mesh.transitions().iter().any(|t| {
+                    t.kind == TransitionKind::Link
+                        && map.mesh.actions()[t.portal_or_action as usize].kind == kind
+                        && map.mesh.regions()[t.from as usize].support == from
+                        && map.mesh.regions()[t.to as usize].support == to
+                })
+            };
+            assert!(linked(1, 2, ActionKind::Step), "shift {shift} flip {flip}: no step from the floor onto the ramp");
+            assert!(linked(2, 1, ActionKind::Step), "shift {shift} flip {flip}: no step from the ramp to the floor");
+            assert!(linked(3, 2, ActionKind::Drop), "shift {shift} flip {flip}: no drop from the platform onto the ramp");
+            let mut failures = Vec::new();
+            assert!(replay_links(&lvl, &map, "ramp", &mut failures) > 0);
+            assert!(failures.is_empty(), "shift {shift} flip {flip}: {failures:#?}");
+        }
+    }
 }
 
 #[test]
@@ -573,4 +614,41 @@ fn seed_49_grazing_one_way_corner_replays_cleanly() {
     let map = bake(lvl.input.clone(), lvl.cfg);
     let replayed = replay_all(&lvl, &map, "seed_49_regression");
     assert!(replayed > 0, "expected replayed links on seed 49");
+}
+
+#[test]
+fn a_step_onto_a_rising_slope_counts_the_rise_inside_the_step_width() {
+    for (slope, rise) in [(0.0f32, 0.19f32), (0.37, 0.15), (0.37, 0.19), (0.8, 0.1), (0.8, 0.17)] {
+        let mut lvl = Level::new(1.0, false);
+        lvl.add_box(1, -6.0, 6.0, 0.0, 0.8, false);
+        lvl.add_segment(2, Vec2::new(1.0, rise), Vec2::new(3.0, rise + 2.0 * slope), true, false);
+        lvl.sync();
+        let (mut pos, mut vy) = (Vec2::new(0.4, lvl.ctrl.radius + lvl.ctrl.offset + lvl.ctrl.half_height), 0.0);
+        for _ in 0..40 {
+            character_tick(&lvl, &mut pos, 4.0, &mut vy, &QueryFilter2D::new()).unwrap();
+        }
+        let climbed = pos.x > 1.2;
+        let map = bake(lvl.input.clone(), lvl.cfg);
+        let linked = map.mesh.transitions().iter().any(|t| {
+            t.kind == TransitionKind::Link
+                && map.mesh.actions()[t.portal_or_action as usize].kind == ActionKind::Step
+                && map.mesh.regions()[t.from as usize].support == 1
+                && map.mesh.regions()[t.to as usize].support == 2
+        });
+        assert_eq!(linked, climbed, "slope {slope} rise {rise}");
+    }
+}
+
+#[test]
+fn nothing_drops_from_where_a_ceiling_ends_the_way_up_a_ramp() {
+    let mut lvl = Level::new(1.0, false);
+    lvl.add_box(1, -6.0, 8.0, 0.0, 0.8, false);
+    lvl.add_segment(2, Vec2::new(0.0, 0.1), Vec2::new(3.0, 1.6), true, false);
+    // Leaves no room for the head on the last part of the ramp.
+    lvl.add_box(3, 1.5, 5.0, 2.7, 0.3, false);
+    lvl.sync();
+    let map = bake(lvl.input.clone(), lvl.cfg);
+    let mut failures = Vec::new();
+    assert!(replay_links(&lvl, &map, "ceiling", &mut failures) > 0);
+    assert!(failures.is_empty(), "{failures:#?}");
 }

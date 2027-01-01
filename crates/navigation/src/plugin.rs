@@ -13,8 +13,12 @@ use crate::runtime::scheduler::Navigation;
 pub const SCENE_SYSTEM: &str = "nav_scene_events";
 /// Registered name of the `FixedUpdate` staged map publication system (`order::EARLY + 10`).
 pub const PUBLISH_SYSTEM: &str = "nav_publish";
+/// Registered name of the `FixedUpdate` agent request submission system (`order::EARLY + 20`).
+pub const AGENT_REQUESTS_SYSTEM: &str = "nav_agent_requests";
 /// Registered name of the `FixedUpdate` deterministic search scheduler system (`order::EARLY + 30`).
 pub const SEARCH_SYSTEM: &str = "nav_search";
+/// Registered name of the `FixedUpdate` agent path-following and action event system (`order::EARLY + 40`).
+pub const FOLLOW_SYSTEM: &str = "nav_follow";
 /// Registered name of the `Update` background/cooperative build-job system (`order::LATE`).
 pub const BUILD_JOBS_SYSTEM: &str = "nav_build_jobs";
 /// Registered name of the `PreUpdate` script command pump system (`order::INPUT + 30`).
@@ -34,6 +38,8 @@ pub struct NavigationPlugin {
     pub config: NavConfig,
     /// Configuration for the asynchronous / cooperative [`NavBuilds`] scheduler.
     pub build_config: BakeSchedulerConfig,
+    /// Whether to install [`NavAgents`](crate::NavAgents) and the fixed-tick agent systems.
+    pub agents: bool,
     /// Whether to register the `nav` Büke scripting namespace (requires feature `scripts`).
     #[cfg(feature = "scripts")]
     pub scripts: bool,
@@ -51,6 +57,7 @@ impl NavigationPlugin {
         Self {
             config: NavConfig::default(),
             build_config: BakeSchedulerConfig::default(),
+            agents: false,
             #[cfg(feature = "scripts")]
             scripts: false,
         }
@@ -61,9 +68,16 @@ impl NavigationPlugin {
         Self {
             config,
             build_config: BakeSchedulerConfig::default(),
+            agents: false,
             #[cfg(feature = "scripts")]
             scripts: false,
         }
+    }
+
+    /// Enable the [`NavAgents`](crate::NavAgents) resource and `nav_agent_requests` / `nav_follow` systems.
+    pub fn with_agents(mut self) -> Self {
+        self.agents = true;
+        self
     }
 
     /// Override the [`BakeSchedulerConfig`] used for [`NavBuilds`].
@@ -88,6 +102,9 @@ impl Plugin for NavigationPlugin {
     fn build(&self, engine: &mut Engine) {
         engine.insert_resource(Navigation::new(self.config));
         engine.insert_resource(NavBuilds::new(self.build_config));
+        if self.agents {
+            engine.insert_resource(crate::agents::NavAgents::new());
+        }
 
         #[cfg(feature = "scripts")]
         let script_bridge = if self.scripts { crate::scripting::register(engine) } else { None };
@@ -138,6 +155,10 @@ impl Plugin for NavigationPlugin {
             .order(order::EARLY + 10)
             .name(PUBLISH_SYSTEM);
 
+        if self.agents {
+            engine.add_system(Stage::FixedUpdate, crate::agents::run_agent_requests).order(order::EARLY + 20).name(AGENT_REQUESTS_SYSTEM);
+        }
+
         engine
             .add_system(Stage::FixedUpdate, |cx| {
                 if let Some(nav) = cx.resources.get_mut::<Navigation>() {
@@ -146,6 +167,10 @@ impl Plugin for NavigationPlugin {
             })
             .order(order::EARLY + 30)
             .name(SEARCH_SYSTEM);
+
+        if self.agents {
+            engine.add_system(Stage::FixedUpdate, crate::agents::run_follow).order(order::EARLY + 40).name(FOLLOW_SYSTEM);
+        }
 
         engine
             .add_system(Stage::Update, |cx| {

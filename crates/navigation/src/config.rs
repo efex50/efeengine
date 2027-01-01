@@ -25,6 +25,8 @@ pub const DEFAULT_MAX_STATES: u32 = 8192;
 pub const DEFAULT_MAX_PATH_POINTS: usize = 2048;
 /// Default maximum corridor transitions per path.
 pub const DEFAULT_MAX_CORRIDOR_TRANSITIONS: usize = 4096;
+/// Default maximum live dynamic obstacles per runtime.
+pub const DEFAULT_MAX_OBSTACLES: usize = 1024;
 
 /// Physical characteristics associated with a navigation map.
 ///
@@ -135,6 +137,8 @@ pub struct NavConfig {
     pub max_corridor_transitions: usize,
     /// Optional lifetime in fixed ticks for completed/terminal results before automatic expiry.
     pub result_ttl_ticks: Option<u64>,
+    /// Maximum live dynamic obstacles retained across all loaded maps (`0` disables dynamic obstacles).
+    pub max_obstacles: usize,
 }
 
 impl Default for NavConfig {
@@ -151,6 +155,7 @@ impl Default for NavConfig {
             max_path_points: DEFAULT_MAX_PATH_POINTS,
             max_corridor_transitions: DEFAULT_MAX_CORRIDOR_TRANSITIONS,
             result_ttl_ticks: None,
+            max_obstacles: DEFAULT_MAX_OBSTACLES,
         }
     }
 }
