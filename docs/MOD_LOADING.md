@@ -411,14 +411,23 @@ a `SystemPlan` once when the module is validated and instantiated (or reloaded).
 
 - **Role lookup:** `script_system` reads `Option<efemod::Role>` once per scripting phase and copies
   it into the immutable `FrameView` shared across serial and parallel lanes. No `Role` resource
-  means every system runs (`Server`, `Client`, and `Hybrid`).
+  means every system runs (`Server`, `Client`, and `Hybrid`). Untagged conventional `frame` and
+  untagged `@script` entries default to `Hybrid` and therefore run on `Server`, `Client`, and no
+  role.
 - **Dispatch order per module:** pending role-neutral `init`, budget reset (one shared budget per
   module), task cancellation and eligible task resumes, untagged conventional `frame(dt)` (if present
   and `"frame"` is not explicitly declared), explicit frame systems in declaration order, then
   eligible attached `Script` entries. An explicitly declared `"frame"` runs only at its declared
   position.
+- **Scheduling versus authorization:** side declarations control automatic scheduling only. They do
+  not block calling a mod's provided functions from a dependent mod running on a side where the
+  provider's own systems are disabled, and they do not isolate bytecode inside the same module.
 - **Disabled systems:** never enter the VM, consume no budget, and do not update `Script.state`.
-  Exhausting the shared module budget skips the rest of that module's work for the frame.
+  Exhausting the shared module budget skips the rest of that module's work for the frame without
+  affecting other mods in the same lane or other lanes.
+- **Acceptance suite:** [`docs/reports/2027-01-01-mod-sides-acceptance.md`](reports/2027-01-01-mod-sides-acceptance.md)
+  maps every requirement of the matrix, additional tests, security edge cases, and the browser page
+  (`examples/native_mod/tests/web/run_mod_sides.mjs`).
 - **Büke tasks and role switches:** tasks inherit their creator's module generation, system id, and
   side (`init` and untagged entries are `Hybrid`). Tasks of an inactive side or old generation are
   cancelled before they can resume (including sleeping tasks). On a role transition, `Script.state`

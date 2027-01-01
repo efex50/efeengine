@@ -96,6 +96,8 @@ jobs:
           cargo check -p efeengine-core --no-default-features --features server
           cargo clippy -p efeengine-core --all-targets --no-default-features --features server,efa,buke -- -D warnings
           cargo test -p efeengine-core --no-default-features --features server,efa,buke
+          # The C and Rust guests of the mod sides suite need the wasm translator.
+          cargo test -p efeengine-core --no-default-features --features server,efa,buke,wasm-mods --test mod_sides
 
   wasm:
     name: Wasm check

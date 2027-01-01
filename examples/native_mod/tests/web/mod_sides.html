@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mod_sides browser acceptance test</title>
+</head>
+<body>
+  <main>
+    <h1>mod_sides (prepacked format-2 .efmod)</h1>
+    <pre id="out">loading…</pre>
+  </main>
+  <script type="module">
+    import init, { run_mod_sides } from "./pkg/native_mod.js";
+
+    const out = document.getElementById("out");
+    try {
+      await init();
+      const resp = await fetch("./mod_sides.efmod");
+      if (!resp.ok) {
+        throw new Error(`failed to fetch mod_sides.efmod: HTTP ${resp.status}`);
+      }
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      const json = run_mod_sides(bytes);
+      out.dataset.result = json;
+      out.textContent = json;
+      out.dataset.status = "pass";
+    } catch (err) {
+      const msg = String(err);
+      out.textContent = msg;
+      out.dataset.status = "fail";
+      console.error(msg);
+    }
+  </script>
+</body>
+</html>

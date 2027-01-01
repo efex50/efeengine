@@ -433,3 +433,34 @@ fn never_panics_on_mutated_format2_manifests() {
     }
     assert!(ok > 0, "some mutations should remain valid");
 }
+
+#[test]
+fn format1_only_reader_rejects_format2_package() {
+    /// Strict format-1-only manifest gate matching the pre-A1 reader contract.
+    fn old_format1_only_accepts(manifest_json: &str) -> Result<(), String> {
+        let root = efevm::api::json::parse(manifest_json).map_err(|e| format!("invalid JSON: {e}"))?;
+        let Some(v) = root.get("format_version").and_then(Value::as_u64) else {
+            return Err("missing integer format_version".into());
+        };
+        if v != 1 {
+            return Err(format!("format_version {v} is not supported (format 1 only)"));
+        }
+        Ok(())
+    }
+
+    let module_bytes = mixed_module().encode();
+    let cases = [
+        vec![decl("score_tick", SystemKind::Frame, Side::Server), decl("update_hud", SystemKind::Frame, Side::Client)],
+        vec![decl("update_clock", SystemKind::Frame, Side::Hybrid)],
+    ];
+    for systems in cases {
+        let mut m = Manifest::new("arena", Version::new(1, 0, 0));
+        m.systems = systems;
+        let bytes = Package::write(&m, &module_bytes, &BTreeMap::new()).unwrap();
+        let files = container::read(&bytes, &ReadLimits::default()).unwrap();
+        let raw_manifest = files.iter().find(|e| e.name == "manifest.json").expect("manifest.json entry");
+        let text = std::str::from_utf8(&raw_manifest.data).unwrap();
+        let err = old_format1_only_accepts(text).expect_err("format-1-only reader must reject format-2 package");
+        assert!(err.contains("format_version 2"), "{err}");
+    }
+}

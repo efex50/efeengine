@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The server build of the engine must not depend on SDL or the GPU stack (docs/MULTIPLAYER.md M0.3).
+# The server build of the engine must not depend on SDL, the GPU stack or audio (docs/MULTIPLAYER.md M0.3).
 # Each server package is resolved and built on its own: in a workspace build, feature unification
 # with the client examples would turn `client` on and hide a leak.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-forbidden='^(sdl3|sdl3-sys|sdl3-src|wgpu|wgpu-[a-z-]+|naga|raw-window-handle|pollster) '
+forbidden='^(sdl3|sdl3-sys|sdl3-src|wgpu|wgpu-[a-z-]+|naga|raw-window-handle|pollster|efeengine-audio|opus|lewton|cpal|rodio|symphonia|alsa) '
 
 # $1: package, the rest: the feature selection
 check() {
@@ -19,6 +19,8 @@ check() {
         exit 1
     fi
 }
+
+check efeengine-core --no-default-features --features server,efa,buke
 
 check server_demo
 cargo build -p server_demo
