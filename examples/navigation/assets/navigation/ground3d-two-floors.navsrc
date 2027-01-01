@@ -1,0 +1,55 @@
+// Two floors joined by stairs, for `efe-nav-bake` (3D source format: docs/NAVIGATION.md).
+// Units are metres, +Y is up. Every quad is one flat surface with the corners in the order
+// (x0,z0) (x0,z1) (x1,z1) (x1,z0), which makes both of its triangles face up.
+// 9 treads of 0.25 m rise and 0.375 m depth climb from the ground floor (east) to the upper floor.
+// After an edit, from the repository root:
+// cargo run -p efe-nav-bake -- bake examples/navigation/assets/navigation/ground3d-two-floors.navsrc --output examples/navigation/assets/navigation/ground3d-two-floors.efnav
+(
+    format_version: 1,
+    mode: Ground3D,
+    quantizer: (quanta_per_unit: 1024),
+    ground: Some((
+        radius: 0.35,
+        height: 1.8,
+        max_step: 0.35,
+        cell_size: 0.125,
+        cell_height: 0.03125,
+    )),
+    vertices: [
+        // 0..3: ground floor, y = 0
+        (0.0, 0.0, 0.0), (0.0, 0.0, 4.0), (8.0, 0.0, 4.0), (8.0, 0.0, 0.0),
+        // 4..7: upper floor, y = 2.5, over the west end of the ground floor
+        (0.0, 2.5, 0.0), (0.0, 2.5, 4.0), (3.0, 2.5, 4.0), (3.0, 2.5, 0.0),
+        // 8..11: tread 1
+        (6.0, 0.25, 0.0), (6.0, 0.25, 1.5), (6.375, 0.25, 1.5), (6.375, 0.25, 0.0),
+        // 12..15: tread 2
+        (5.625, 0.5, 0.0), (5.625, 0.5, 1.5), (6.0, 0.5, 1.5), (6.0, 0.5, 0.0),
+        // 16..19: tread 3
+        (5.25, 0.75, 0.0), (5.25, 0.75, 1.5), (5.625, 0.75, 1.5), (5.625, 0.75, 0.0),
+        // 20..23: tread 4
+        (4.875, 1.0, 0.0), (4.875, 1.0, 1.5), (5.25, 1.0, 1.5), (5.25, 1.0, 0.0),
+        // 24..27: tread 5
+        (4.5, 1.25, 0.0), (4.5, 1.25, 1.5), (4.875, 1.25, 1.5), (4.875, 1.25, 0.0),
+        // 28..31: tread 6
+        (4.125, 1.5, 0.0), (4.125, 1.5, 1.5), (4.5, 1.5, 1.5), (4.5, 1.5, 0.0),
+        // 32..35: tread 7
+        (3.75, 1.75, 0.0), (3.75, 1.75, 1.5), (4.125, 1.75, 1.5), (4.125, 1.75, 0.0),
+        // 36..39: tread 8
+        (3.375, 2.0, 0.0), (3.375, 2.0, 1.5), (3.75, 2.0, 1.5), (3.75, 2.0, 0.0),
+        // 40..43: tread 9
+        (3.0, 2.25, 0.0), (3.0, 2.25, 1.5), (3.375, 2.25, 1.5), (3.375, 2.25, 0.0),
+    ],
+    indices: [
+        (0, 1, 2), (0, 2, 3),
+        (4, 5, 6), (4, 6, 7),
+        (8, 9, 10), (8, 10, 11),
+        (12, 13, 14), (12, 14, 15),
+        (16, 17, 18), (16, 18, 19),
+        (20, 21, 22), (20, 22, 23),
+        (24, 25, 26), (24, 26, 27),
+        (28, 29, 30), (28, 30, 31),
+        (32, 33, 34), (32, 34, 35),
+        (36, 37, 38), (36, 38, 39),
+        (40, 41, 42), (40, 42, 43),
+    ],
+)
