@@ -25,6 +25,7 @@
 mod character;
 mod character_cast;
 mod character_move;
+mod collider_build;
 mod components;
 mod convert;
 #[cfg(feature = "debug-draw")]
