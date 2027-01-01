@@ -23,8 +23,10 @@
 //! point, so the capsule is free there at both feet heights. The free space of every column is one
 //! interval, so it is free at every height in between: the step up or down is swept clear.
 //!
-//! The loss: a cell can be removed although the nearest obstacle point is up to
-//! `R + 2 * sqrt(2) * cs` away (the diagonals of both cells), never more.
+//! The loss: a cell can be removed although the nearest wall or ledge is up to
+//! `R + 2 * sqrt(2) * cs` away (the diagonals of both cells), never more. Under a ceiling the free
+//! height also has to hold the rounding of `C` and what floor and ceiling rise inside their cells, so
+//! below a nearly flat ceiling just above the agent's height the loss reaches further.
 
 use crate::bake::ground3d::memory::check_scratch;
 use crate::bake::ground3d::spans::{NO_SPAN, WalkGrid, WalkSpan};

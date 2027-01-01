@@ -120,6 +120,14 @@ mod wasm_exports {
         }
     }
 
+    /// Bake the reference scene of our baker: 1 when input hash and asset bytes equal the native
+    /// ones, 0 when they differ, 2 on an error.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn eval_ground3d_reference() -> u32 {
+        use efeengine_navigation::bake::ground3d::reference::{REFERENCE_HASHES, reference_hashes};
+        reference_hashes().map_or(2, |hashes| u32::from(hashes == REFERENCE_HASHES))
+    }
+
     #[unsafe(no_mangle)]
     pub extern "C" fn eval_last_polys() -> u32 {
         LAST_POLYS.load(Ordering::Relaxed)

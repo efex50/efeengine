@@ -11,6 +11,8 @@ mod mesh_finalize;
 mod mesh_ops;
 mod mesh_spatial;
 pub mod raster;
+#[doc(hidden)]
+pub mod reference;
 pub mod spans;
 pub mod storage;
 pub mod types;

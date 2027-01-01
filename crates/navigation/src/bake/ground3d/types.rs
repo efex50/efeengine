@@ -119,9 +119,11 @@ impl Triangle3 {
 ///   neighboring cells is swept clear too.
 /// - Lift: on stairs the capsule rests at most `max_step + cell_size` above the polygon (on slopes
 ///   additionally what the slope makes a capsule rise).
-/// - Ledges: there is no ledge closer than `radius + skin`. The other way round, ground closer than
-///   `radius + skin + 2 * sqrt(2) * cell_size` to an obstacle or ledge may be missing
-///   (see [`BakedMap::max_clearance_loss`](crate::BakedMap)).
+/// - Ledges: there is no ledge closer than `radius + skin`; a crack of at most one `radius` is not a
+///   ledge. The other way round, ground closer than `radius + skin + 2 * sqrt(2) * cell_size` to a
+///   wall or ledge may be missing (see [`BakedMap::max_clearance_loss`](crate::BakedMap)).
+/// - Ceilings: a place is kept when the free height is at least `height + skin + cell_height` plus
+///   what floor and ceiling rise inside their cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundBakeSettings {
     /// Physical agent dimensions, step limits, slope limit and collision skin.

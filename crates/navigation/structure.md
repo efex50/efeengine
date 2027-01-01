@@ -60,6 +60,7 @@ src/
 │   │   ├── math.rs     # Widened integer predicates and deterministic slope thresholds
 │   │   ├── memory.rs   # Scratch-cap admission
 │   │   ├── storage.rs  # `ChunkVec` (64 KiB chunks, never copies, released one a step) and `release_vec_step`
+│   │   ├── reference.rs # Fixed scene and its input and asset hashes, for comparing platforms (hidden from the docs)
 │   │   ├── validate.rs # Per-record validation and resumable stable merge sorting
 │   │   ├── hash.rs     # Canonical byte encoding and bounded hashing
 │   │   ├── grid.rs     # Sparse storage tiles of solid spans (linked lists in a node pool per tile), border matter
@@ -162,6 +163,7 @@ tests/
 ├── fixtures/ground3d/   # Shared triangle fixtures, bake helpers and standing-clearance checks
 ├── ground3d.rs         # Indoor fixtures, layers, link roles, budgets and asset round trip
 ├── ground3d_memory.rs  # Counting allocator: scratch estimate, every limit, largest allocation and largest free
+├── ground3d_hostile.rs # Hand-calculated scenes: spiral stairs, cracks, thin walls, extreme profiles, coordinate limits, bounds, roles
 ├── ground3d_clearance.rs # Stairs, beams over a riser, ramp seams, sloped ceilings, solids and extreme radii
 ├── ground3d_review.rs  # Coordinates, border walls, headroom, ledges, limits and cancellation
 ├── ground3d_random.rs  # 72 seeded random scenes judged by `fixtures/ground3d/{scenes,judge,judge_geom}.rs`, with planted-fault checks of the judge

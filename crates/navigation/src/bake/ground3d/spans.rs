@@ -602,7 +602,9 @@ fn can_step_between(a: WalkSpan, b: WalkSpan, dir: usize, settings: GroundSettin
     if a_lo.max(b_lo) >= a_hi.min(b_hi) {
         return false;
     }
-    if dy == 0 && (!touches_cell_edge(a, dir, side) || !touches_cell_edge(b, OPPOSITE_DIR[dir], side)) {
+    // A crack up to one radius wide is walked over: the round end of the capsule sinks in by at most
+    // 0.14 radius. A wider one is a gap, at equal heights and next to a step.
+    if edge_gap(a, dir, side) + edge_gap(b, OPPOSITE_DIR[dir], side) > settings.radius_q {
         return false;
     }
 
@@ -644,13 +646,19 @@ fn has_open_edge(span: WalkSpan, side: u32) -> bool {
     (0..4).any(|dir| span.neighbors[dir] == NO_SPAN && !touches_cell_edge(span, dir, side))
 }
 
-pub(super) fn touches_cell_edge(span: WalkSpan, dir: usize, side: u32) -> bool {
+/// Distance from the top surface to the cell edge on side `dir`.
+fn edge_gap(span: WalkSpan, dir: usize, side: u32) -> i64 {
+    let side = i64::from(side);
     match dir {
-        0 => span.top_x0 == 0,
-        1 => u32::from(span.top_x1) == side,
-        2 => span.top_z0 == 0,
-        _ => u32::from(span.top_z1) == side,
+        0 => i64::from(span.top_x0),
+        1 => side - i64::from(span.top_x1),
+        2 => i64::from(span.top_z0),
+        _ => side - i64::from(span.top_z1),
     }
+}
+
+pub(super) fn touches_cell_edge(span: WalkSpan, dir: usize, side: u32) -> bool {
+    edge_gap(span, dir, side) == 0
 }
 
 /// Walk one tread neighbor per unit to determine whether a lower approach has enough landing depth.

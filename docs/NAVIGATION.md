@@ -302,7 +302,11 @@ Every point of a ground polygon has a walkable surface within one cell sideways 
 can stand and move there. On stairs it rests at most `max_step + cell_size` above the polygon. No
 ledge is closer than `radius + skin`. In exchange, ground within
 `radius + skin + 2 * sqrt(2) * cell_size` of an obstacle may be missing; `max_clearance_loss`
-reports the part beyond `radius + skin`. A closed solid with outward faces keeps no floor inside.
+reports the part beyond `radius + skin`. Headroom needs up to one `cell_height` more than
+`height + skin`, plus what floor and ceiling rise inside their cells. Below a nearly flat ceiling
+just above the agent's height the lost area can therefore be wider. A crack of at most one `radius`
+is walked over; a wider gap counts as a ledge. Gaps inside one cell are not seen, so keep
+`cell_size` at or below the radius. A closed solid with outward faces keeps no floor inside.
 
 Voxel resolution can close borderline passages and omit thin walkable ledges. The result
 approximates curved edges and surface height. The bake targets static ground and explicit
