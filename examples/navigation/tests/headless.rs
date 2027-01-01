@@ -206,6 +206,7 @@ fn ecs_platformer_agent_reports_actions_and_door_and_obstacle_toggles_work() {
             clearance: 0.0,
             effect: efeengine_navigation::ObstacleEffect::Block,
             owner: 1,
+            carve: false,
         };
         demo.obstacle = Some(nav.add_obstacle(demo.map, obs).unwrap());
         engine.resources_mut().insert(demo);
@@ -268,5 +269,73 @@ fn ecs_platformer_agent_reaches_every_preset_goal() {
             }
         }
         assert!(reached, "preset {} never finished:\n{}", expected % count, trace.join("\n"));
+    }
+}
+
+#[test]
+fn colliders2d_carves_dropped_crate_and_reroutes_around_it() {
+    use efeengine_navigation::{CarveStatus, NavCarving, NavPoint, RequestStatus};
+
+    let mut engine = headless_engine(DemoScene::TopDown2DColliders, 64);
+    engine.run_frames(20, 1.0 / 60.0);
+    let map = engine.resources().get::<DemoState>().unwrap().active_map();
+    let rev_before = engine.resources().get::<Navigation>().unwrap().map_revision(map).unwrap();
+
+    // Drop the carve crate on colliders2d (same obstacle as pressing O).
+    {
+        let mut state = engine.resources_mut().remove::<DemoState>().unwrap();
+        let nav = engine.resources_mut().get_mut::<Navigation>().unwrap();
+        let obs = efeengine_navigation::Obstacle {
+            shape: efeengine_navigation::ObstacleShape::Box2 {
+                center: navigation_demo::agent_demo::COLLIDERS_OBSTACLE_CENTER,
+                half: navigation_demo::agent_demo::COLLIDERS_OBSTACLE_HALF,
+                angle: 0.0,
+            },
+            clearance: 0.0,
+            effect: efeengine_navigation::ObstacleEffect::Block,
+            owner: 1,
+            carve: true,
+        };
+        state.demo_obstacle = Some(nav.add_obstacle(map, obs).unwrap());
+        engine.resources_mut().insert(state);
+    }
+
+    let mut saw_settling_or_baking = false;
+    let mut carved_rev = rev_before;
+    let mut last_st = CarveStatus::Idle;
+    for _ in 0..600 {
+        engine.run_frames(1, 1.0 / 60.0);
+        let st = engine.resources().get::<NavCarving>().unwrap().status(map);
+        if matches!(st, CarveStatus::Settling | CarveStatus::Baking) {
+            saw_settling_or_baking = true;
+        }
+        last_st = st.clone();
+        carved_rev = engine.resources().get::<Navigation>().unwrap().map_revision(map).unwrap();
+        if carved_rev > rev_before && st == CarveStatus::Idle {
+            break;
+        }
+    }
+    assert!(saw_settling_or_baking, "HUD carve status should transition through settling/baking");
+    assert!(carved_rev > rev_before, "expected colliders2d carve bake to publish (last_status={last_st:?})");
+
+    // Wait for automatic replan after carve publish and verify the path goes around the crate.
+    for _ in 0..180 {
+        engine.run_frames(1, 1.0 / 60.0);
+        if engine.resources().get::<DemoState>().unwrap().last_status == RequestStatus::Complete {
+            break;
+        }
+    }
+    let state = engine.resources().get::<DemoState>().unwrap();
+    assert_eq!(state.last_status, RequestStatus::Complete);
+    let req = state.active_request.expect("active request");
+    let nav = engine.resources().get::<Navigation>().unwrap();
+    let path = nav.path(req).expect("rerouted path");
+    let c = navigation_demo::agent_demo::COLLIDERS_OBSTACLE_CENTER;
+    let h = navigation_demo::agent_demo::COLLIDERS_OBSTACLE_HALF;
+    for pt in path.points() {
+        if let NavPoint::Two(p) = pt.position {
+            let inside = (p.x - c.x).abs() < h.x - 1.0e-3 && (p.y - c.y).abs() < h.y - 1.0e-3;
+            assert!(!inside, "rerouted path entered carved crate at {p:?}");
+        }
     }
 }

@@ -49,12 +49,12 @@ src/
 │   └── stream.rs       # `AssetLoadRequest`, `AssetLoadJob` (`BakeKernel`) and `NavBuilds::request_asset`
 ├── bake/
 │   ├── mod.rs          # Re-exports for WP6, WP7 and WP8
-│   ├── types.rs        # `ALGORITHM_REVISION`, `BakeStage`, `BakeDiagnostic`, `BakeBudget`, `BakeStats`, `BakedMap`, `BakeProgress`, `BakeLimits`, `BakeConfig`, `TopDownBakeConfig`, `TopDownSettingsQ`, `RingKind`, `TopDownInputError`, `BakeError`, `BakeKernel`
+│   ├── types.rs        # `ALGORITHM_REVISION`, `BakeStage`, `BakeDiagnostic`, `BakeBudget`, `BakeStats` (incl. `dropped_links`), `BakedMap`, `BakeProgress`, `BakeLimits`, `BakeConfig`, `TopDownBakeConfig`, `TopDownSettingsQ`, `RingKind`, `TopDownInputError`, `BakeError`, `BakeKernel`
 │   ├── input.rs        # `Polygon2`, `Zone2`, `TopDownProfile`, `TopDownInput`, `BakeInput`, `Aabb2Q`, `NormalizedRing`, `NormalizedPolygon`, `NormalizedZone`, `NormalizedLink`, `NormalizedTopDown`
 │   ├── tiles.rs        # Floor-division tile math (`div_floor_i32`, `div_floor_i64`, `TileCoord`) and iterative `SpatialBuildJob`
 │   ├── canonical.rs    # Domain-separated BLAKE3 chunked `InputHasher` and `encode_normalized_topdown` / `hash_normalized_topdown`
 │   ├── job_types.rs    # `BakeBackend`, `BakeJob`, `BakeTarget`, `BakeRequest`, `BakeSchedulerConfig`, `BuildStatus`
-│   ├── jobs.rs         # `NavBuilds` worker pool / cooperative fallback scheduler, cancellation, draining worker slot retention, stale revision discarding
+│   ├── jobs.rs         # `NavBuilds` worker pool / cooperative fallback scheduler, low-priority ordering (`request_bake_with_meta`), cancellation, draining worker slot retention, stale revision discarding
 │   ├── ground3d/
 │   │   ├── mod.rs      # Ground3DJob, phase accounting and the stepwise release of the input at the end
 │   │   ├── types.rs    # Triangle3, GroundInput, settings and normalized snapshots
@@ -99,6 +99,11 @@ src/
 │       ├── drops.rs    # Walk-off drops (both directions, rolling over the corner) and directed one-way `DropThrough`
 │       ├── ladders.rs  # Ladder clearance/cost validation and author link snapping / physics replay
 │       └── assemble.rs # Steppable `NavMesh` assembly, `shortcut_links`, `SpatialBuildJob` and validation
+├── carve/              # Background whole-map re-baking for resting blocking obstacles (WP12 part 2)
+│   ├── mod.rs          # Re-exports `CARVE_SYSTEM`, `CarveConfig`, `CarveStatus`, `NavCarving`, `run_carve_tick`
+│   ├── shape.rs        # Conservative outward-quantized disc/box2/box3/cylinder3 conversion (`SurfaceRole::Obstacle`, non-walkable tops)
+│   ├── source.rs       # Immutable normalized `Arc` retention, `CarveBakeKernel` (rejects empty carved mesh), carved `BakeJob` builder
+│   └── manager.rs      # `NavCarving` resource, settling/superseding/anti-starvation lifecycle, `nav_carve` (`FixedUpdate`, `order::EARLY + 15`)
 ├── adapters/          # Optional synchronized collider and static model extraction (WP9)
 │   ├── error.rs       # Adapter errors and skip reasons
 │   ├── filter.rs      # Source selection, area, group and required-source policy
@@ -151,17 +156,18 @@ src/
 │   ├── wire.rs         # Fixed-layout `NavPoint2`, `NavPoint3`, `NavAction2`, `NavAction3` LE encoding
 │   ├── maps.rs         # Mod-owned waypoint/polygon/surface/link authoring host functions
 │   ├── queries.rs      # Lookup, `nearest2/3`, `path2/3`, `status`, `reason`, `count`, `action_count`, `cost`, `point2/3`, `action2/3`, `valid`, `cancel`, `release`
-│   ├── obstacles.rs    # `add_disc2`/`box2`/`cylinder3`/`box3`, `move_*`, `remove_obstacle` and `set_link_enabled` host functions
+│   ├── obstacles.rs    # `add_disc2`/`box2`/`cylinder3`/`box3`, `move_*`, `set_obstacle_carve`, `carve_status`, `remove_obstacle` and `set_link_enabled` host functions
 │   ├── agents.rs       # `agent_state`, `agent_steering2`/`3` (`NavSteering2`/`3`), `finish_action` and `fail_action` host functions
 │   ├── events.rs       # Host-only `nav.action_started`, `nav.action_finished`, `nav.arrived`, `nav.path_failed` events
 │   └── pump.rs         # Deterministic `(module_id, generation, local_seq)` pump, unload/reload cleanup, immutable read snapshot publishing
-└── plugin.rs           # `NavigationPlugin` (`with_agents`, `with_scripts`) registering `Navigation`, `NavBuilds`, optional `NavAgents`, scene/publish/agent/search/build/script systems
+└── plugin.rs           # `NavigationPlugin` (`with_agents`, `with_carving`, `with_scripts`) registering `Navigation`, `NavBuilds`, optional `NavAgents`/`NavCarving`, scene/publish/carve/agent/search/build/script systems
 ```
 
 Imports flow strictly downward: `error` / `ids` → `units` → `config` → `geometry` → `graph` →
 `query` → `runtime` (`stats` → `changes` → `maps` / `requests` → `scheduler`) → `bake` (`types` →
 `input` → `tiles` / `canonical` → `topdown` (`rings` → `validate` → `clearance` → `subdivide` →
-`mesh_check` → `mesh` → `mod`) → `job_types` → `jobs` → `mod`) → `asset` (`format` → `encode` /
+`mesh_check` → `mesh` → `mod`) → `job_types` → `jobs` → `mod`) → `carve` (`shape` → `source` →
+`manager` → `mod`) → `asset` (`format` → `encode` /
 `decode` / `validate` → `stream` → `mod`) → `debug` / `scripting` (`state` →
 `wire` → `maps` / `queries` → `pump` → `mod`) → `plugin` → `lib`.
 
@@ -203,6 +209,8 @@ tests/
 ├── agents.rs             # WP12: follower states, action serials, timeouts, 5000-tick random run, 1000 agents, zero-alloc following
 ├── agents_recovery.rs    # WP12: goals that never rest, full queue, agent under an obstacle, search during an action, dead ends, jump blocking
 ├── agents_platformer.rs  # WP12: a real character follows its agent through 20 seeded levels
+├── carve.rs              # WP12 part 2: all 3 modes, geometric clearance, no-gap tick check, move/remove, superseding, anti-starvation, failures, link switches, unsnapped links, worker/coop parity, agents
+├── carve_random.rs       # WP12 part 2: 100 TopDown2D, 100 Platform2D and 30 Ground3D seeded 200-tick runs + fresh-bake hash equality
 ├── obstacles.rs          # WP12: shapes, counters, costs, snapshots of running searches, link switches
 ├── publication.rs        # WP8: atomic batch publication between ticks, replace while searching, stale source revision discard, scene unload cancels queued publish, end-to-end plugin flow
 └── topdown.rs            # WP7: T01-T10 fixtures, degenerate inputs, nesting/overflow/limits, empty-after-erosion diagnostic, order/winding/rotation invariance, random & diagonal polygon oracle property tests

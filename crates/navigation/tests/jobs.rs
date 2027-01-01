@@ -102,6 +102,7 @@ impl BakeKernel for Mock3DKernel {
             diagnostic_count: 0,
             scratch_bytes_estimate: 0,
             empty_result: false,
+            dropped_links: 0,
         }
     }
 

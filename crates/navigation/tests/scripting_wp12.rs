@@ -421,3 +421,95 @@ func frame(dt: float):
     assert_eq!(e.resources().get::<Navigation>().unwrap().obstacle_count(), 1);
     assert!(!blocked(&e), "the removed obstacle still closes the door");
 }
+
+#[test]
+fn set_obstacle_carve_carve_status_and_mod_denied_on_game_map() {
+    use efeengine_navigation::{
+        BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, BakeSchedulerConfig, CarveConfig, NavCarving, Polygon2,
+        TopDownBakeConfig, TopDownInput,
+    };
+
+    let mut e = Engine::with_config(EngineConfig::headless()).expect("engine");
+    let build_cfg = BakeSchedulerConfig { use_workers: false, cooperative_budget: BakeBudget::work(100_000), ..Default::default() };
+    e.add_plugin(
+        NavigationPlugin::with_config(NavConfig::default())
+            .with_build_config(build_cfg)
+            .with_carving(CarveConfig { settle_ticks: 1, max_obstacles_per_map: 16 })
+            .with_scripts(),
+    )
+    .expect("nav plugin");
+    e.set_mod_policy(PresetPolicy::restricted().game("nav").budget(50_000_000));
+
+    let input = TopDownInput { walkable: vec![Polygon2::rect(0.0, 0.0, 10.0, 10.0, 0, 1)], ..Default::default() };
+    let cfg = BakeConfig::top_down(0.35).with_top_down(TopDownBakeConfig::new(0.35).with_cell_sizes(0.25, 4.0));
+    let mut job = BakeJob::new(BakeInput::TopDown2D(input.clone()), cfg, BakeLimits::default()).unwrap();
+    let mesh = loop {
+        if let BakeProgress::Complete(b) = job.step(BakeBudget::unlimited()).unwrap() {
+            break b.mesh;
+        }
+    };
+    let map = e.resources_mut().get_mut::<Navigation>().unwrap().insert_map("carve_m", mesh).unwrap();
+    {
+        let mut carving = e.resources_mut().remove::<NavCarving>().unwrap();
+        carving
+            .register_source(&e.resources().get::<Navigation>().unwrap(), map, BakeInput::TopDown2D(input), cfg, BakeLimits::default())
+            .unwrap();
+        e.resources_mut().insert(carving);
+    }
+
+    // Trusted script creates a blocking obstacle, enables carve, and observes carve_status.
+    let trusted_src = r#"
+import nav
+var tick := 0
+var obs := 0
+var cost_obs := 0
+var saw_set := 0
+var saw_cost_err := 0
+
+func frame(dt: float):
+    tick += 1
+    var m := nav.map("carve_m")
+    if tick == 1:
+        obs = nav.add_box2(m, Vec2(5.0, 5.0), Vec2(0.5, 0.5), 0.0, 0.0, 0)
+        cost_obs = nav.add_box2(m, Vec2(2.0, 2.0), Vec2(0.5, 0.5), 0.0, 0.0, 512)
+        saw_set = nav.set_obstacle_carve(obs, true)
+        saw_cost_err = nav.set_obstacle_carve(cost_obs, true)
+        print("SET:" + str(saw_set) + ":COST:" + str(saw_cost_err))
+    if tick == 2 or tick == 12:
+        print("CS:" + str(tick) + ":" + str(nav.carve_status(m)))
+"#;
+    let trusted_files = MemSource::new().with("main.buke", trusted_src);
+    e.load_input(LoadInput::Buke { name: "trusted_carve", files: &trusted_files, root: "main.buke" }).expect("load trusted");
+
+    // Untrusted mod cannot toggle carve on a game map (denied) and gets ERR_INVALID_HANDLE for foreign obstacle.
+    let mod_src = r#"
+import nav
+var tick := 0
+
+func frame(dt: float):
+    tick += 1
+    if tick == 1:
+        var gm := nav.map("carve_m")
+        var denied_add := nav.add_disc2(gm, Vec2(3.0, 3.0), 0.4, 0.0, 0)
+        # Try toggling carve on a forged handle and reading carve_status on the game map.
+        var bad := nav.set_obstacle_carve(99999, true)
+        var own_m := nav.create_graph(1, 0.35)
+        var _p := nav.add_quad2(own_m, Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 4.0), Vec2(0.0, 4.0), 0)
+        nav.build_map(own_m)
+        var own_obs := nav.add_disc2(own_m, Vec2(2.0, 2.0), 0.3, 0.0, 0)
+        var own_ok := nav.set_obstacle_carve(own_obs, true)
+        print("MOD:" + str(denied_add) + ":" + str(bad) + ":" + str(own_ok) + ":" + str(nav.carve_status(gm)))
+"#;
+    let mod_files = buke_mod("untrusted_carve", mod_src);
+    e.load_input(LoadInput::Folder { label: "untrusted_carve", files: &mod_files, assets: &[] }).expect("load mod");
+
+    e.run_frames(20, DT);
+    assert!(errors(&e).is_empty(), "unexpected script errors: {:?}", errors(&e));
+    let set_lines = infos(&e, "SET:");
+    assert!(set_lines.iter().any(|l| l.contains("SET:0:COST:-5")), "got {set_lines:?}");
+    let cs_lines = infos(&e, "CS:12:");
+    assert!(cs_lines.iter().any(|l| l.contains("CS:12:0")), "expected CARVE_IDLE after settle/bake, got {cs_lines:?}");
+    let mod_lines = infos(&e, "MOD:");
+    assert!(mod_lines.iter().any(|l| l.contains(&format!("MOD:{ERR_DENIED}:{ERR_INVALID_HANDLE}:0:"))), "got {mod_lines:?}");
+    assert!(e.resources().get::<Navigation>().unwrap().map_revision(map).unwrap() >= 2, "trusted script carve did not publish");
+}

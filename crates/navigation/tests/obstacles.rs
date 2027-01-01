@@ -157,12 +157,14 @@ fn validation_rejects_bad_shapes_effects_dimensions_and_limits() {
         clearance: 0.0,
         effect: ObstacleEffect::Block,
         owner: 1,
+        carve: false,
     };
     let d2 = Obstacle {
         shape: ObstacleShape::Disc2 { center: Vec2::ZERO, radius: 1.0 },
         clearance: 0.0,
         effect: ObstacleEffect::Block,
         owner: 1,
+        carve: false,
     };
     assert_eq!(nav.add_obstacle(m2, d3), Err(efeengine_navigation::NavError::WrongDimension));
     assert_eq!(nav.add_obstacle(m3, d2), Err(efeengine_navigation::NavError::WrongDimension));
@@ -174,42 +176,49 @@ fn validation_rejects_bad_shapes_effects_dimensions_and_limits() {
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
         Obstacle {
             shape: ObstacleShape::Disc2 { center: Vec2::ZERO, radius: -0.1 },
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
         Obstacle {
             shape: ObstacleShape::Box2 { center: Vec2::ZERO, half: Vec2::new(1.0, -1.0), angle: 0.0 },
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
         Obstacle {
             shape: ObstacleShape::Box2 { center: Vec2::ZERO, half: Vec2::ONE, angle: f32::INFINITY },
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
         Obstacle {
             shape: ObstacleShape::Disc2 { center: Vec2::ZERO, radius: 1.0 },
             clearance: -0.01,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
         Obstacle {
             shape: ObstacleShape::Disc2 { center: Vec2::ZERO, radius: 1.0 },
             clearance: f32::NAN,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
         Obstacle {
             shape: ObstacleShape::Disc2 { center: Vec2::ZERO, radius: 1.0 },
             clearance: 0.0,
             effect: ObstacleEffect::CostQ8(255),
             owner: 0,
+            carve: false,
         },
     ] {
         assert_eq!(nav.add_obstacle(m2, bad), Err(efeengine_navigation::NavError::InvalidArgument));
@@ -220,12 +229,14 @@ fn validation_rejects_bad_shapes_effects_dimensions_and_limits() {
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
         Obstacle {
             shape: ObstacleShape::Box3 { center: Vec3::ZERO, half: Vec3::ONE, rotation: Quat::from_xyzw(0.0, 0.0, 0.0, 0.0) },
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
     ] {
         assert_eq!(nav.add_obstacle(m3, bad3), Err(efeengine_navigation::NavError::InvalidArgument));
@@ -240,6 +251,7 @@ fn validation_rejects_bad_shapes_effects_dimensions_and_limits() {
                 clearance: 0.0,
                 effect: ObstacleEffect::CostQ8(AREA_COST_ONE_Q8),
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -273,6 +285,7 @@ fn all_four_shapes_edge_touch_overlap_move_and_3d_vertical_interval() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -296,6 +309,7 @@ fn all_four_shapes_edge_touch_overlap_move_and_3d_vertical_interval() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -307,6 +321,7 @@ fn all_four_shapes_edge_touch_overlap_move_and_3d_vertical_interval() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -328,6 +343,7 @@ fn all_four_shapes_edge_touch_overlap_move_and_3d_vertical_interval() {
                 clearance: 0.0,
                 effect: ObstacleEffect::CostQ8(512),
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -339,6 +355,7 @@ fn all_four_shapes_edge_touch_overlap_move_and_3d_vertical_interval() {
                 clearance: 0.0,
                 effect: ObstacleEffect::CostQ8(768),
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -360,6 +377,7 @@ fn all_four_shapes_edge_touch_overlap_move_and_3d_vertical_interval() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 2,
+                carve: false,
             },
         )
         .unwrap();
@@ -381,6 +399,7 @@ fn all_four_shapes_edge_touch_overlap_move_and_3d_vertical_interval() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 2,
+                carve: false,
             },
         )
         .unwrap();
@@ -458,6 +477,7 @@ fn link_crossing_map_replace_map_remove_and_scene_unload() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -515,6 +535,7 @@ fn link_crossing_map_replace_map_remove_and_scene_unload() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -551,6 +572,7 @@ fn inflight_search_sees_start_snapshot_and_path_validity_reports_blocked() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -577,6 +599,7 @@ fn inflight_search_sees_start_snapshot_and_path_validity_reports_blocked() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -598,6 +621,7 @@ fn inflight_search_sees_start_snapshot_and_path_validity_reports_blocked() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -629,6 +653,7 @@ fn blocked_start_goal_nearest_and_funnel_does_not_cut_blocked_region() {
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 1,
+            carve: false,
         },
     )
     .unwrap();
@@ -810,7 +835,13 @@ fn random_200_graphs_with_obstacles_match_plain_dijkstra() {
             let effect = if rng.bool(1, 2) { ObstacleEffect::Block } else { ObstacleEffect::CostQ8(256 + (rng.usize(4) as u16) * 128) };
             let _ = nav.add_obstacle(
                 map,
-                Obstacle { shape: ObstacleShape::Disc2 { center: coords[target], radius: 0.4 }, clearance: 0.0, effect, owner: 1 },
+                Obstacle {
+                    shape: ObstacleShape::Disc2 { center: coords[target], radius: 0.4 },
+                    clearance: 0.0,
+                    effect,
+                    owner: 1,
+                    carve: false,
+                },
             );
         }
         if next_link_id > 1 {
@@ -871,6 +902,7 @@ fn unused_links_and_waypoint_edges_checked() {
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 0,
+            carve: false,
         },
     )
     .unwrap();
@@ -947,6 +979,7 @@ fn link_switch_validity_ahead_vs_behind_and_queue_remove_map_and_box2_edge() {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )
         .unwrap();
@@ -992,6 +1025,7 @@ fn funnel_skipped_middle_region_blocked_reports_blocked_in_validate_path() {
             clearance: 0.0,
             effect: ObstacleEffect::Block,
             owner: 1,
+            carve: false,
         },
     )
     .unwrap();

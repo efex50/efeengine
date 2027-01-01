@@ -2,13 +2,17 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::error::NavError;
 use crate::graph::mesh::{NavMesh, NavSnapshot};
-use crate::ids::{FIRST_GENERATION, FilterId, MapId};
+use crate::ids::{FIRST_GENERATION, FilterId, MapId, ObstacleId};
 use crate::query::filter::NavFilter;
-use crate::runtime::changes::{PublishBatch, PublishDiscardReason, PublishOutcome, PublishTarget};
+use crate::runtime::changes::{CarvePublishMeta, PublishBatch, PublishDiscardReason, PublishOutcome, PublishTarget};
+use crate::runtime::overlay_geom::ObstacleShape;
 use crate::units::NavMode;
+
+pub(crate) type CarveMapUpdate = (MapId, Option<Arc<[(ObstacleId, ObstacleShape, f32)]>>);
 
 pub(crate) struct MapEntry {
     pub(crate) name: Option<String>,
@@ -16,6 +20,8 @@ pub(crate) struct MapEntry {
     pub(crate) mode: NavMode,
     pub(crate) revision: u64,
     pub(crate) source_revision: u64,
+    pub(crate) game_replace_gen: u64,
+    pub(crate) last_replace_was_carve: bool,
     pub(crate) snapshot: NavSnapshot,
 }
 
@@ -123,8 +129,16 @@ impl MapTable {
         if let Some(ref n) = owned_name {
             self.names.insert(n.clone(), id);
         }
-        self.slots[id.slot() as usize].entry =
-            Some(MapEntry { name: owned_name, scene_id, mode, revision: 1, source_revision: 0, snapshot });
+        self.slots[id.slot() as usize].entry = Some(MapEntry {
+            name: owned_name,
+            scene_id,
+            mode,
+            revision: 1,
+            source_revision: 0,
+            game_replace_gen: 0,
+            last_replace_was_carve: false,
+            snapshot,
+        });
         self.live_count += 1;
         Ok(id)
     }
@@ -170,6 +184,8 @@ impl MapTable {
         mesh.revision = next_rev;
         entry.mode = mode;
         entry.revision = next_rev;
+        entry.game_replace_gen = entry.game_replace_gen.saturating_add(1);
+        entry.last_replace_was_carve = false;
         entry.snapshot = NavSnapshot::new(Arc::new(mesh));
         Ok(next_rev)
     }
@@ -186,12 +202,12 @@ impl MapTable {
         }
     }
 
-    pub(crate) fn apply_publish_batch(&mut self, batch: PublishBatch, replaced: &mut Vec<MapId>) {
+    pub(crate) fn apply_publish_batch(&mut self, batch: PublishBatch, replaced: &mut Vec<CarveMapUpdate>) {
         for op in batch.ops {
             if op.receipt.as_ref().is_some_and(efeengine_platform::Completer::is_abandoned) {
                 continue;
             }
-            let outcome = self.apply_publish_op(op.target, op.mesh, op.source_revision, replaced);
+            let outcome = self.apply_publish_op(op.target, op.mesh, op.source_revision, op.carve_meta.as_ref(), replaced);
             if let Some(receipt) = op.receipt {
                 receipt.complete(Ok(outcome));
             }
@@ -203,14 +219,15 @@ impl MapTable {
         target: PublishTarget,
         mesh: NavMesh,
         source_revision: u64,
-        replaced: &mut Vec<MapId>,
+        carve_meta: Option<&CarvePublishMeta>,
+        replaced: &mut Vec<CarveMapUpdate>,
     ) -> PublishOutcome {
         match target {
             PublishTarget::UpsertByName { name, scene_id } => {
                 if let Some(existing) = self.names.get(&name).copied() {
-                    let out = self.replace_checked(existing, mesh, scene_id, source_revision);
+                    let out = self.replace_checked(existing, mesh, scene_id, source_revision, carve_meta);
                     if matches!(out, PublishOutcome::Published { .. }) {
-                        replaced.push(existing);
+                        replaced.push((existing, carve_meta.map(|m| Arc::clone(&m.carved))));
                     }
                     return out;
                 }
@@ -223,22 +240,42 @@ impl MapTable {
                 PublishOutcome::Published { map: id, revision: 1 }
             }
             PublishTarget::ReplaceMap { map, expected_scene_id } => {
-                let out = self.replace_checked(map, mesh, expected_scene_id, source_revision);
+                let out = self.replace_checked(map, mesh, expected_scene_id, source_revision, carve_meta);
                 if matches!(out, PublishOutcome::Published { .. }) {
-                    replaced.push(map);
+                    replaced.push((map, carve_meta.map(|m| Arc::clone(&m.carved))));
                 }
                 out
             }
         }
     }
 
-    fn replace_checked(&mut self, map: MapId, mut mesh: NavMesh, expected_scene_id: Option<u32>, source_revision: u64) -> PublishOutcome {
+    fn replace_checked(
+        &mut self,
+        map: MapId,
+        mut mesh: NavMesh,
+        expected_scene_id: Option<u32>,
+        source_revision: u64,
+        carve_meta: Option<&CarvePublishMeta>,
+    ) -> PublishOutcome {
+        if let Some(meta) = carve_meta
+            && meta.aborted.load(Ordering::Acquire)
+        {
+            return PublishOutcome::Discarded { reason: PublishDiscardReason::StaleRevision };
+        }
         let Some(entry) = self.get_mut(map) else {
             return PublishOutcome::Discarded { reason: PublishDiscardReason::MapMissing };
         };
         if entry.scene_id != expected_scene_id {
             return PublishOutcome::Discarded { reason: PublishDiscardReason::SceneMismatch };
         }
+        if let Some(meta) = carve_meta
+            && meta.expected_game_replace_gen != entry.game_replace_gen
+        {
+            return PublishOutcome::Discarded { reason: PublishDiscardReason::StaleRevision };
+        }
+        // The revisions of carved maps count on their own: the game must be able to publish the next
+        // revision of its source, however many holes were cut since the last one.
+        let source_revision = if carve_meta.is_some() { 0 } else { source_revision };
         if source_revision > 0 && source_revision < entry.source_revision {
             return PublishOutcome::Discarded { reason: PublishDiscardReason::StaleRevision };
         }
@@ -252,6 +289,12 @@ impl MapTable {
         entry.revision = next_rev;
         if source_revision > entry.source_revision {
             entry.source_revision = source_revision;
+        }
+        if carve_meta.is_some() {
+            entry.last_replace_was_carve = true;
+        } else {
+            entry.game_replace_gen = entry.game_replace_gen.saturating_add(1);
+            entry.last_replace_was_carve = false;
         }
         entry.snapshot = NavSnapshot::new(Arc::new(mesh));
         PublishOutcome::Published { map, revision: next_rev }

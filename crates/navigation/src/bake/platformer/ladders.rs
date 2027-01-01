@@ -33,6 +33,7 @@ pub struct LadderLinkJob {
     phase: Phase,
     cursor: usize,
     accepted: Vec<GeneratedLink>,
+    dropped_links: u32,
     work_done: u64,
     estimated_total: u64,
 }
@@ -52,9 +53,14 @@ impl LadderLinkJob {
             phase: Phase::Ladders,
             cursor: 0,
             accepted: Vec::new(),
+            dropped_links: 0,
             work_done: 0,
             estimated_total: est,
         }
+    }
+
+    pub const fn dropped_links(&self) -> u32 {
+        self.dropped_links
     }
 
     pub const fn work_done(&self) -> u64 {
@@ -111,9 +117,11 @@ impl LadderLinkJob {
         let snap_y = self.sweep.height.max(0.5);
 
         let Some((bot_iv, bot_x)) = find_interval_near(&self.index, bx, by, hw, snap_y) else {
+            self.dropped_links = self.dropped_links.saturating_add(1);
             return;
         };
         let Some((top_iv, top_x)) = find_interval_near(&self.index, tx, ty, hw, snap_y) else {
+            self.dropped_links = self.dropped_links.saturating_add(1);
             return;
         };
         if bot_iv.id == top_iv.id {
@@ -218,9 +226,11 @@ impl LadderLinkJob {
         let ty = f64::from(l.to.y) * self.inv_qpu;
 
         let Some((from_iv, from_x)) = find_interval_extent(&self.index, fx, fy, h_ext, up_ext, down_ext) else {
+            self.dropped_links = self.dropped_links.saturating_add(1);
             return;
         };
         let Some((to_iv, to_x)) = find_interval_extent(&self.index, tx, ty, h_ext, up_ext, down_ext) else {
+            self.dropped_links = self.dropped_links.saturating_add(1);
             return;
         };
 

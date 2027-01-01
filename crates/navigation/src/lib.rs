@@ -13,13 +13,14 @@
 //! - Dynamic obstacle overlays (`Obstacle`, `ObstacleShape`, `ObstacleEffect`), link switches
 //!   and `PathValidity::Blocked`, plus ECS agent following, actions and events (`NavAgents`,
 //!   `NavAgent`, `NavSteering`, `NavigationPlugin::with_agents`) (WP12 part 1).
+//! - Background whole-map re-baking for resting blocking obstacles (`NavCarving`, `CarveConfig`,
+//!   `CarveStatus`, `Obstacle::with_carve`, `NavigationPlugin::with_carving`) (WP12 part 2).
 //! - Optional `nav` Büke scripting namespace behind Cargo feature `scripts` (WP11/WP12).
 //! - Headless debug extraction (`debug`), plus opt-in `DebugDraw2D` (`draw2d`) and
 //!   `DebugLines3D` (`draw3d`) renderer bridges (WP13).
 //!
 //! All predicates, distances, costs, tie-breaking keys and scheduling decisions are deterministic
-//! across native targets and `wasm32`. Background tile rebuilding after obstacle changes and
-//! crowd local avoidance live in subsequent work packages.
+//! across native targets and `wasm32`. Crowd local avoidance lives in a subsequent work package.
 
 // Host access only through `efeengine_platform` (docs/PLATFORM.md, "Boundary").
 #![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]
@@ -31,6 +32,7 @@ pub mod adapters;
 pub mod agents;
 pub mod asset;
 pub mod bake;
+pub mod carve;
 pub mod config;
 pub mod debug;
 pub mod error;
@@ -77,6 +79,7 @@ pub use bake::{
     TopDownProfile, TopDownSettingsQ, Triangle3, Zone2, encode_normalized_ground3d, encode_normalized_platformer, hash_normalized_ground3d,
     hash_normalized_platformer, hash_normalized_topdown,
 };
+pub use carve::{CARVE_SYSTEM, CarveConfig, CarveStatus, NavCarving, run_carve_tick};
 pub use config::{
     AgentProfile, DEFAULT_CONCURRENT_SEARCHES, DEFAULT_FRAME_WORK, DEFAULT_MAX_CORRIDOR_TRANSITIONS, DEFAULT_MAX_OBSTACLES,
     DEFAULT_MAX_PATH_POINTS, DEFAULT_MAX_REQUESTS, DEFAULT_MAX_REQUESTS_PER_OWNER, DEFAULT_MAX_STATES, DEFAULT_REQUEST_QUANTUM,

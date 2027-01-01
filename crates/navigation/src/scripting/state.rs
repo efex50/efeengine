@@ -112,6 +112,15 @@ pub const VALID_CURSOR_OUT_OF_RANGE: i32 = 3;
 /// `nav.valid`: map revision matches, but a region or link ahead of `cursor` is blocked or disabled.
 pub const VALID_BLOCKED: i32 = 4;
 
+/// `nav.carve_status`: no source is registered, or the live map matches all settled carve obstacles.
+pub const CARVE_IDLE: i32 = 0;
+/// `nav.carve_status`: carve obstacles or stale carved holes are waiting for `settle_ticks`.
+pub const CARVE_SETTLING: i32 = 1;
+/// `nav.carve_status`: a background carve bake is queued, running or awaiting publication.
+pub const CARVE_BAKING: i32 = 2;
+/// `nav.carve_status`: the latest carve attempt failed until the obstacle set changes.
+pub const CARVE_FAILED: i32 = 3;
+
 // ---------------------------------------------------------------------------
 // Per-module limits (section 15.7 + mod map authoring limits).
 // ---------------------------------------------------------------------------
@@ -324,6 +333,7 @@ pub(crate) struct ReadSnapshot {
     pub(crate) agents: BTreeMap<u64, AgentReadSnap>,
     pub(crate) requests: BTreeMap<(u32, u32, u32), Arc<PublishedRequest>>,
     pub(crate) mod_map_revisions: BTreeMap<(u32, u32, u32), (NavMode, u64, i32)>,
+    pub(crate) carve_statuses: BTreeMap<MapId, i32>,
 }
 
 /// Queued deterministic command drained by `pump` in `(module_id, generation, local_seq)` order.
@@ -436,6 +446,11 @@ pub(crate) enum NavCmd {
         hgen: u32,
         shape: crate::runtime::overlay_geom::ObstacleShape,
     },
+    SetObstacleCarve {
+        slot: u32,
+        hgen: u32,
+        carve: bool,
+    },
     SetLinkEnabled {
         target: MapTarget,
         link_id: u64,
@@ -489,6 +504,8 @@ pub(crate) struct ObstacleSlot {
     pub(crate) retired: bool,
     pub(crate) alive: bool,
     pub(crate) mode: NavMode,
+    pub(crate) is_game_map: bool,
+    pub(crate) effect: crate::runtime::overlay_geom::ObstacleEffect,
     pub(crate) runtime_id: Option<ObstacleId>,
 }
 

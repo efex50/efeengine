@@ -11,7 +11,7 @@ use crate::bake::job_types::{BakeBackend, BakeJob, BakeRequest, BakeSchedulerCon
 use crate::bake::types::{BakeBudget, BakeError, BakeProgress, BakeStage, BakeStats, BakedMap};
 use crate::ids::BakeId;
 use crate::ids::FIRST_GENERATION;
-use crate::runtime::changes::{MapSourceKey, PublishOp, PublishOutcome};
+use crate::runtime::changes::{CarvePublishMeta, MapSourceKey, PublishOp, PublishOutcome};
 use crate::runtime::scheduler::Navigation;
 
 enum JobRuntime {
@@ -24,6 +24,8 @@ enum JobRuntime {
 
 struct JobEntry {
     submit_seq: u64,
+    low_priority: bool,
+    carve_meta: Option<CarvePublishMeta>,
     target: BakeTarget,
     source_key: Option<MapSourceKey>,
     input_revision: u64,
@@ -123,6 +125,17 @@ impl NavBuilds {
     /// Submit a bake job. Automatically supersedes older queued/running jobs for the same
     /// `source_key` when `input_revision` advances.
     pub fn request_bake(&mut self, req: BakeRequest) -> Result<BakeId, BakeError> {
+        self.request_bake_with_meta(req, false, None)
+    }
+
+    /// Internal submission helper used by [`NavCarving`](crate::NavCarving) for low-priority
+    /// background carving jobs with atomic overlay-swap metadata.
+    pub(crate) fn request_bake_with_meta(
+        &mut self,
+        req: BakeRequest,
+        low_priority: bool,
+        carve_meta: Option<CarvePublishMeta>,
+    ) -> Result<BakeId, BakeError> {
         let queued = self.queued_count();
         if queued >= self.config.max_queued_jobs {
             return Err(BakeError::QueueFull);
@@ -144,6 +157,8 @@ impl NavBuilds {
         self.next_seq = self.next_seq.saturating_add(1);
         self.slots[id.slot() as usize].entry = Some(JobEntry {
             submit_seq: seq,
+            low_priority,
+            carve_meta,
             target: req.target,
             source_key,
             input_revision: req.input_revision,
@@ -261,12 +276,15 @@ impl NavBuilds {
 
         let mut active_workers = self.draining_workers.len();
         let mut active_coop = 0usize;
-        let mut order: Vec<(u64, usize)> =
-            self.slots.iter().enumerate().filter_map(|(idx, s)| s.entry.as_ref().map(|e| (e.submit_seq, idx))).collect();
+        let mut order: Vec<(bool, u64, usize)> =
+            self.slots.iter().enumerate().filter_map(|(idx, s)| s.entry.as_ref().map(|e| (e.low_priority, e.submit_seq, idx))).collect();
         order.sort_unstable();
 
-        for &(_, idx) in &order {
+        for &(_, _, idx) in &order {
             let Some(entry) = self.slots[idx].entry.as_mut() else { continue };
+            if entry.carve_meta.as_ref().is_some_and(|m| m.aborted.load(Ordering::Acquire)) && !entry.cancelled_or_superseded {
+                Self::mark_aborted(entry, false);
+            }
             let latest_rev = entry.source_key.as_ref().and_then(|k| self.source_revisions.get(k).copied()).unwrap_or(0);
             if entry.input_revision > 0 && entry.input_revision < latest_rev && !entry.cancelled_or_superseded {
                 Self::mark_aborted(entry, true);
@@ -306,8 +324,8 @@ impl NavBuilds {
         self.step_cooperative(&order, nav);
     }
 
-    fn admit_queued(&mut self, order: &[(u64, usize)], mut active_total: usize) {
-        for &(_, idx) in order {
+    fn admit_queued(&mut self, order: &[(bool, u64, usize)], mut active_total: usize) {
+        for &(_, _, idx) in order {
             if active_total >= self.config.max_concurrent_jobs {
                 break;
             }
@@ -363,10 +381,10 @@ impl NavBuilds {
         }
     }
 
-    fn step_cooperative(&mut self, order: &[(u64, usize)], nav: &mut Navigation) {
+    fn step_cooperative(&mut self, order: &[(bool, u64, usize)], nav: &mut Navigation) {
         let coop_indices: Vec<usize> = order
             .iter()
-            .filter_map(|&(_, idx)| {
+            .filter_map(|&(_, _, idx)| {
                 let entry = self.slots[idx].entry.as_mut()?;
                 let rt = entry.runtime.get_mut().unwrap_or_else(|e| e.into_inner());
                 matches!(rt, JobRuntime::Cooperative(_)).then_some(idx)
@@ -438,7 +456,7 @@ impl NavBuilds {
                 let max_clearance_loss = baked.max_clearance_loss;
                 if let Some(pub_target) = entry.target.clone().into_publish_target() {
                     let (op, receipt) = PublishOp::with_receipt(pub_target, baked.mesh, entry.input_revision);
-                    nav.queue_publish(op);
+                    nav.queue_publish(op.with_carve_meta(entry.carve_meta.clone()));
                     entry.status = BuildStatus::ReadyToPublish { stats, input_hash, max_clearance_loss };
                     *entry.runtime.get_mut().unwrap_or_else(|e| e.into_inner()) = JobRuntime::Publishing(receipt);
                 } else {

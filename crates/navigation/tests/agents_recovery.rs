@@ -64,7 +64,7 @@ impl Game {
     fn block(&mut self, center: Vec2, half: Vec2) -> efeengine_navigation::ObstacleId {
         let map = self.map;
         let shape = ObstacleShape::Box2 { center, half, angle: 0.0 };
-        self.nav().add_obstacle(map, Obstacle { shape, clearance: 0.0, effect: ObstacleEffect::Block, owner: 1 }).unwrap()
+        self.nav().add_obstacle(map, Obstacle { shape, clearance: 0.0, effect: ObstacleEffect::Block, owner: 1, carve: false }).unwrap()
     }
 
     fn state(&self, e: Entity) -> FollowerState {

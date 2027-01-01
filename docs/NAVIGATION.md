@@ -956,12 +956,14 @@ tells navigation when manual actions finish (`NavAgents::finish_action` / `fail_
 
 ### Dynamic obstacles and link switches
 
-> **Important:** A blocking obstacle closes the **whole region** it touches (and any link or
-> waypoint edge whose takeoff, landing or straight connecting segment touches the grown shape).
-> In a side view the body of the agent counts from the feet to the head, and for a jump the whole
-> curve of the flight, so a box that hangs in the way closes the jump.
-> On a large open floor made from one big polygon, a single small box will close the entire floor.
-> Use smaller regions or rebuild the map when precise cutouts are needed.
+> **Important:** Immediately on publish, a blocking obstacle closes the **whole region** it
+> touches (and any link or waypoint edge whose takeoff, landing or straight connecting segment
+> touches the grown shape). In a side view the body of the agent counts from the feet to the head,
+> and for a jump the whole curve of the flight, so a box that hangs in the way closes the jump.
+> On a large open floor made from one big polygon, a single small box will close the entire floor
+> right away. For resting blocking obstacles, opt in to [Precise holes around resting
+> obstacles](#precise-holes-around-resting-obstacles) so a low-priority background bake carves an
+> exact hole and restores the rest of the floor.
 
 - Shapes: `ObstacleShape::Disc2`, `Box2` (for `TopDown2D` / `Platform2D`) and `Cylinder3`, `Box3`
   (for `Ground3D`, comparing vertical intervals using `mesh.profile().height`).
@@ -1052,6 +1054,7 @@ fn setup(engine: &mut Engine) -> Result<(), Box<dyn std::error::Error>> {
                 clearance: 0.0,
                 effect: ObstacleEffect::Block,
                 owner: 1,
+                carve: false,
             },
         )?;
         nav.set_link_enabled(map, 10, true)?;
@@ -1112,12 +1115,143 @@ func frame(dt: float):
         current_anim = "idle"
 ```
 
+### Precise holes around resting obstacles
+
+Enable `NavigationPlugin::with_carving(CarveConfig::default())` to install the optional
+`NavCarving` resource and `nav_carve` system (`FixedUpdate`, `order::EARLY + 15`). Without
+`with_carving`, nothing is allocated and no carving system runs.
+
+**Cost:** each carve re-bakes the **whole map** from its immutable registered source plus all
+settled carve obstacles as a low-priority job of `NavBuilds` (no per-tile stitching). Normal
+`NavBuilds` requests are admitted ahead of carve jobs.
+
+**When not to use it:** do not mark moving characters, patrolling enemies, doors, or frequently
+churning physics bodies with `Obstacle::with_carve(true)`. Carving is only allowed for
+`ObstacleEffect::Block`; `ObstacleEffect::CostQ8` with `carve: true` returns
+`NavError::InvalidArgument`.
+
+**Life cycle (fixed-tick order):**
+
+1. `nav_publish` (`FixedUpdate`, `order::EARLY + 10`) applies staged obstacle updates and atomically
+   publishes finished maps. When a carved bake publishes, exactly the obstacles baked inside it stop
+   closing regions in the overlay in the same step; uncarved or not-yet-baked obstacles keep closing
+   regions of the new map.
+2. `nav_carve` (`FixedUpdate`, `order::EARLY + 15`) visits maps and obstacles in deterministic
+   `(MapId, ObstacleId)` order:
+   - Obstacles marked `carve: true` that remain bit-for-bit unchanged for `settle_ticks` (default
+     `30`) become ready.
+   - When the ready set differs from the live mesh, `nav_carve` submits one low-priority bake with
+     all ready obstacles (up to `max_obstacles_per_map`, default `256`).
+   - If the desired set changes while a carve bake is already running, that job is cancelled once;
+     its replacement finishes uninterruptibly so constant churn cannot starve map updates.
+   - If a carved obstacle moves, it immediately acts through the overlay at its new position while
+     the old hole stays until the next settled bake. If removed, the old hole stays until the next
+     settled bake. Both reset settling timers.
+   - If the game calls `Navigation::replace_map` directly, the registered source is stale and
+     automatically dropped: status resets to `CarveStatus::Idle`, all obstacles revert to the
+     overlay, and the game must call `register_source` again with the new source.
+   - Removing a map or unloading its scene drops its source and cancels any in-flight carve bake.
+   - A failed bake (limit, error, or a carved mesh with zero walkable regions) records
+     `CarveStatus::Failed(reason)`; obstacles keep acting through the overlay and `nav_carve` does
+     not retry until the desired obstacle set changes.
+   - Source links (and platformer ladders) whose endpoints fall inside a carved obstacle are dropped
+     for that carved bake rather than failing the whole map; inspect the count with
+     `NavCarving::dropped_links(map)`. Existing `link_id` switches set via `set_link_enabled`
+     survive the carve replacement.
+3. `nav_agent_requests` / `nav_search` / `nav_follow` (`order::EARLY + 20..=40`) run next. Agents
+   keep `FollowerState::Acting` (and their action serial) across a carve publish, and keep
+   `FollowerState::Moving` while refreshing their path when the remaining path stays clear of every
+   live blocking obstacle.
+4. `nav_build_jobs` (`Update`, `order::LATE`) steps cooperative jobs (identical output hash to the
+   worker thread backend).
+
+`NavCarving::register_source(&mut self, nav: &Navigation, map, input, config, limits)` takes
+`nav` so it can validate mode, profile and quantizer synchronously against the live map; pass
+already-normalized `BakeInput::Normalized*` values to reuse their `Arc` without copying geometry.
+
+Each carved shape is quantized conservatively outward and never cuts closer than the overlay
+footprint (agent radius is applied once by the baker): `TopDown2D` emits a blocked polygon (disc:
+circumscribing regular polygon with 16–64 corners; box: 4 corners), `Platform2D` emits a solid
+polygon whose top edge never becomes walkable, and `Ground3D` emits closed non-walkable triangles
+(`SurfaceRole::Obstacle`), skipping obstacles outside the map bounds (default bounds expand upward
+by agent clearance so floating crates block headroom).
+
+```rust
+// Mirror of `docs_example_carve_setup_runs` in `crates/navigation/tests/carve.rs`.
+use efeengine_core::math::Vec2;
+use efeengine_core::prelude::*;
+use efeengine_navigation::{
+    BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, BakeSchedulerConfig,
+    CarveConfig, NavCarving, Navigation, NavigationPlugin, Obstacle, ObstacleEffect,
+    ObstacleShape, Polygon2, TopDownBakeConfig, TopDownInput,
+};
+
+fn setup_carving(engine: &mut Engine) -> Result<(), Box<dyn std::error::Error>> {
+    let build_cfg = BakeSchedulerConfig {
+        use_workers: false,
+        cooperative_budget: BakeBudget::work(10_000),
+        ..Default::default()
+    };
+    engine.add_plugin(
+        NavigationPlugin::new()
+            .with_build_config(build_cfg)
+            .with_carving(CarveConfig { settle_ticks: 2, max_obstacles_per_map: 64 }),
+    )?;
+
+    let input = TopDownInput {
+        walkable: vec![Polygon2::rect(0.0, 0.0, 12.0, 12.0, 0, 1)],
+        ..Default::default()
+    };
+    let cfg = BakeConfig::top_down(0.35)
+        .with_top_down(TopDownBakeConfig::new(0.35).with_cell_sizes(0.25, 16.0));
+    let mut job = BakeJob::new(BakeInput::TopDown2D(input.clone()), cfg, BakeLimits::default())?;
+    let mesh = loop {
+        if let BakeProgress::Complete(baked) = job.step(BakeBudget::unlimited())? {
+            break baked.mesh;
+        }
+    };
+    let map = engine
+        .resources_mut()
+        .get_mut::<Navigation>()
+        .expect("nav")
+        .insert_map("arena", mesh)?;
+    let mut carving = engine.resources_mut().remove::<NavCarving>().expect("carving");
+    carving.register_source(
+        &engine.resources().get::<Navigation>().expect("nav"),
+        map,
+        BakeInput::TopDown2D(input),
+        cfg,
+        BakeLimits::default(),
+    )?;
+    engine.resources_mut().insert(carving);
+    engine.resources_mut().get_mut::<Navigation>().expect("nav").add_obstacle(
+        map,
+        Obstacle {
+            shape: ObstacleShape::Box2 {
+                center: Vec2::new(6.0, 6.0),
+                half: Vec2::splat(0.6),
+                angle: 0.0,
+            },
+            clearance: 0.1,
+            effect: ObstacleEffect::Block,
+            owner: 1,
+            carve: false,
+        }
+        .with_carve(true),
+    )?;
+    Ok(())
+}
+```
+
 ### Script API additions (`nav`)
 
 - Obstacles & links: `add_disc2`, `add_box2`, `add_cylinder3`, `add_box3`, `move_disc2`,
-  `move_box2`, `move_cylinder3`, `move_box3`, `remove_obstacle`, `set_link_enabled`. Untrusted mods
-  may mutate only their own maps and obstacles (limit: `64` live obstacles per mod); unloading a
-  module removes its obstacles.
+  `move_box2`, `move_cylinder3`, `move_box3`, `set_obstacle_carve`, `carve_status`
+  (`0` = Idle, `1` = Settling, `2` = Baking, `3` = Failed), `remove_obstacle`, `set_link_enabled`.
+  Untrusted mods may mutate only their own maps and obstacles (limit: `64` live obstacles per mod);
+  setting `carve` on a game map by an untrusted mod is denied with `ERR_DENIED`. Map source
+  registration stays Rust-only because script-built maps do not keep `BakeInput` source data.
+  Unloading a module removes its obstacles.
 - Agents: `agent_state`, `agent_steering2` (`NavSteering2`), `agent_steering3` (`NavSteering3`),
   `finish_action`, `fail_action` (trusted scripts only).
 - Host-only events: `nav.action_started` (`NavActionStartedEvent`), `nav.action_finished`

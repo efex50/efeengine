@@ -147,7 +147,7 @@ impl Navigation {
         let rev = self.maps.replace_immediate(map, mesh)?;
         if let Some(entry) = self.maps.get(map) {
             let mesh_arc = entry.snapshot.mesh_arc();
-            let overlay = self.overlays.rebuild_for_replaced_map(map, &mesh_arc);
+            let overlay = self.overlays.rebuild_for_replaced_map(map, &mesh_arc, None);
             if overlay.is_some() {
                 self.maps.set_overlay(map, overlay);
             }
@@ -225,7 +225,7 @@ impl Navigation {
         if !self.maps.has_pending() && !self.overlays.has_pending() {
             return;
         }
-        let mut replaced_maps: Vec<MapId> = Vec::new();
+        let mut replaced_maps: Vec<crate::runtime::maps::CarveMapUpdate> = Vec::new();
         if self.maps.has_pending() {
             let ops = self.maps.take_pending();
             for op in ops {
@@ -235,7 +235,7 @@ impl Navigation {
                             && entry.scene_id == expected_scene_id
                             && self.maps.replace_immediate(map, mesh).is_ok()
                         {
-                            replaced_maps.push(map);
+                            replaced_maps.push((map, None));
                         }
                     }
                     PendingMapOp::Publish(batch) => self.maps.apply_publish_batch(batch, &mut replaced_maps),
@@ -255,13 +255,15 @@ impl Navigation {
                 }
             }
         }
-        // Deduplicate replaced maps and re-apply existing published obstacles & switches onto the new mesh.
-        replaced_maps.sort_unstable();
-        replaced_maps.dedup();
-        for map in replaced_maps {
-            if let Some(mesh_arc) = self.maps.get(map).map(|e| e.snapshot.mesh_arc()) {
-                let overlay = self.overlays.rebuild_for_replaced_map(map, &mesh_arc);
-                if overlay.is_some() {
+        // Keep the latest winning replace per map in deterministic MapId order.
+        if !replaced_maps.is_empty() {
+            let mut latest = std::collections::BTreeMap::new();
+            for (map, carved) in replaced_maps {
+                latest.insert(map, carved);
+            }
+            for (map, carved) in latest {
+                if let Some(mesh_arc) = self.maps.get(map).map(|e| e.snapshot.mesh_arc()) {
+                    let overlay = self.overlays.rebuild_for_replaced_map(map, &mesh_arc, carved.as_deref());
                     self.maps.set_overlay(map, overlay);
                 }
             }
@@ -279,6 +281,50 @@ impl Navigation {
     pub fn add_obstacle(&mut self, map: MapId, obstacle: Obstacle) -> Result<ObstacleId, NavError> {
         let entry = self.maps.get(map).ok_or(NavError::InvalidHandle)?;
         self.overlays.add_obstacle(map, entry.snapshot.mesh(), obstacle, self.config.max_obstacles)
+    }
+
+    /// Stage a carve-flag update for an existing dynamic obstacle (takes effect on the next
+    /// [`publish_pending`](Self::publish_pending)).
+    ///
+    /// Returns [`NavError::InvalidArgument`] when enabling carving on a non-blocking obstacle.
+    pub fn set_obstacle_carve(&mut self, id: ObstacleId, carve: bool) -> Result<(), NavError> {
+        self.overlays.set_obstacle_carve(id, carve)
+    }
+
+    /// Return the non-carve replacement generation of `map`.
+    pub(crate) fn map_game_replace_gen(&self, map: MapId) -> Result<u64, NavError> {
+        Ok(self.maps.get(map).ok_or(NavError::InvalidHandle)?.game_replace_gen)
+    }
+
+    /// Return the optional owning scene ID of `map`.
+    pub(crate) fn map_scene_id(&self, map: MapId) -> Result<Option<u32>, NavError> {
+        Ok(self.maps.get(map).ok_or(NavError::InvalidHandle)?.scene_id)
+    }
+
+    /// Iterate published obstacles on `map` in deterministic [`ObstacleId`] order.
+    pub(crate) fn published_obstacles(&self, map: MapId) -> impl Iterator<Item = (ObstacleId, Obstacle)> + '_ {
+        self.overlays.published_obstacles(map)
+    }
+
+    /// Returns `true` when `id` is currently suppressed in the overlay because it is baked into the live mesh.
+    pub(crate) fn is_baked_carved(&self, map: MapId, id: ObstacleId) -> bool {
+        self.overlays.is_baked_carved(map, id)
+    }
+
+    /// The holes of the live mesh of `map`, see [`OverlayState::baked_holes`].
+    pub(crate) fn baked_holes(&self, map: MapId) -> impl Iterator<Item = (ObstacleId, ObstacleShape, f32)> + '_ {
+        self.overlays.baked_holes(map)
+    }
+
+    /// Returns `true` when `path` (from `cursor` onward) is still safe after a background carve replace.
+    pub(crate) fn path_clear_after_carve_replace(&self, path: &NavPath, cursor: usize) -> bool {
+        let Some(entry) = self.maps.get(path.map) else {
+            return false;
+        };
+        if !entry.last_replace_was_carve {
+            return false;
+        }
+        self.overlays.path_clear_of_obstacles(path.map, entry.snapshot.mesh(), path, cursor)
     }
 
     /// Stage a shape update for an existing dynamic obstacle (takes effect on the next [`publish_pending`](Self::publish_pending)).

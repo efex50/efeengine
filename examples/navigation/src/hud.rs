@@ -45,6 +45,16 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
         .join(" ");
 
     let ds = state.debug_stats;
+    let carve_line = if state.scene == crate::DemoScene::TopDown2DColliders {
+        match &state.colliders_carve_status {
+            efeengine_navigation::CarveStatus::Idle => " · Carve: idle".to_owned(),
+            efeengine_navigation::CarveStatus::Settling => " · Carve: settling".to_owned(),
+            efeengine_navigation::CarveStatus::Baking => " · Carve: baking".to_owned(),
+            efeengine_navigation::CarveStatus::Failed(reason) => format!(" · Carve: failed ({reason})"),
+        }
+    } else {
+        String::new()
+    };
     let title = if state.scene == crate::DemoScene::TopDown2DRoom {
         if state.topdown_use_baked {
             if let Some(err) = &state.topdown_baked_error {
@@ -85,7 +95,7 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
         text(layer_line).key("layers").font_size(11.0),
         text("1-9/Tab mode · LMB/Arrows goal · RMB or Shift+WASD start").class("muted").key("help1").font_size(11.0),
         text(format!(
-            "Door(E): {} · Box(O): {}",
+            "Door(E): {} · Box(O): {}{carve_line}",
             if state.topdown_door_open { "open" } else { "closed" },
             if state.demo_obstacle.is_some() { "on" } else { "off" }
         ))

@@ -8,8 +8,9 @@ use efeengine_core::scripting::{WIRE_VEC2, WIRE_VEC3, read_wire_vec2, read_wire_
 use crate::runtime::overlay_geom::{Obstacle, ObstacleEffect, ObstacleShape};
 
 use super::state::{
-    ERR_DENIED, ERR_INVALID_ARG, ERR_INVALID_HANDLE, ERR_LIMIT, ERR_OK, ERR_WRONG_DIMENSION, Inner, KIND_OBSTACLE, MAX_HANDLE_SLOTS,
-    MAX_MOD_OBSTACLES, MAX_TRUSTED_OBSTACLES, MapTarget, NS, NavCmd, NavScripts, ObstacleSlot, Who, encode_handle, run, script_owner_key,
+    CARVE_IDLE, ERR_DENIED, ERR_INVALID_ARG, ERR_INVALID_HANDLE, ERR_LIMIT, ERR_OK, ERR_UNAVAILABLE, ERR_WRONG_DIMENSION, Inner,
+    KIND_OBSTACLE, MAX_HANDLE_SLOTS, MAX_MOD_OBSTACLES, MAX_TRUSTED_OBSTACLES, MapTarget, NS, NavCmd, NavScripts, ObstacleSlot, Who,
+    encode_handle, run, script_owner_key,
 };
 
 fn parse_effect(cost_q8: i32) -> Result<ObstacleEffect, i32> {
@@ -52,7 +53,7 @@ fn add_obstacle_common(
         Ok(e) => e,
         Err(code) => return i64::from(g.deny(w, func, code)),
     };
-    let obstacle = Obstacle { shape, clearance, effect, owner: script_owner_key(w.id, w.generation) };
+    let obstacle = Obstacle { shape, clearance, effect, owner: script_owner_key(w.id, w.generation), carve: false };
     if let Err(err) = obstacle.validate(mode) {
         return i64::from(g.deny(w, func, super::state::nav_error_to_code(err)));
     }
@@ -79,6 +80,8 @@ fn add_obstacle_common(
             slot.generation = next_gen;
             slot.alive = true;
             slot.mode = mode;
+            slot.is_game_map = matches!(target, MapTarget::Game(_));
+            slot.effect = effect;
             slot.runtime_id = None;
             (i as u32, next_gen)
         } else {
@@ -86,7 +89,15 @@ fn add_obstacle_common(
                 return i64::from(g.deny(w, func, ERR_LIMIT));
             }
             let i = st.obstacles.len() as u32;
-            st.obstacles.push(ObstacleSlot { generation: 1, retired: false, alive: true, mode, runtime_id: None });
+            st.obstacles.push(ObstacleSlot {
+                generation: 1,
+                retired: false,
+                alive: true,
+                mode,
+                is_game_map: matches!(target, MapTarget::Game(_)),
+                effect,
+                runtime_id: None,
+            });
             (i, 1)
         };
         let Some(h) = encode_handle(KIND_OBSTACLE, st.lease, idx, hgen) else {
@@ -125,6 +136,37 @@ fn move_obstacle_common(g: &mut Inner, w: &Who, func: &'static str, raw_obs: i64
         return code;
     }
     if let Err(code) = g.push_cmd(w, NavCmd::MoveObstacle { slot: h.slot, hgen: h.generation, shape }) {
+        return code;
+    }
+    ERR_OK
+}
+
+fn set_obstacle_carve_common(g: &mut Inner, w: &Who, raw_obs: i64, on: bool) -> i32 {
+    let Some(h) = g.validate_owner_handle(w, raw_obs, KIND_OBSTACLE) else {
+        return g.deny(w, "set_obstacle_carve", ERR_INVALID_HANDLE);
+    };
+    let (is_game_map, effect) = {
+        let Some(st) = g.mods.get(&w.id) else {
+            return g.deny(w, "set_obstacle_carve", ERR_INVALID_HANDLE);
+        };
+        let Some(slot) = st.obstacles.get(h.slot as usize) else {
+            return g.deny(w, "set_obstacle_carve", ERR_INVALID_HANDLE);
+        };
+        if !slot.alive || slot.retired || slot.generation != h.generation {
+            return g.deny(w, "set_obstacle_carve", ERR_INVALID_HANDLE);
+        }
+        (slot.is_game_map, slot.effect)
+    };
+    if is_game_map && !w.trusted {
+        return g.deny(w, "set_obstacle_carve", ERR_DENIED);
+    }
+    if on && !matches!(effect, ObstacleEffect::Block) {
+        return g.deny(w, "set_obstacle_carve", ERR_INVALID_ARG);
+    }
+    if let Err(code) = g.reserve_cmd(w, "set_obstacle_carve") {
+        return code;
+    }
+    if let Err(code) = g.push_cmd(w, NavCmd::SetObstacleCarve { slot: h.slot, hgen: h.generation, carve: on }) {
         return code;
     }
     ERR_OK
@@ -396,6 +438,62 @@ pub(crate) fn register(engine: &mut Engine, scripts: &NavScripts) -> Result<(), 
 
     let sc = scripts.clone();
     reg!(
+        HostFn::new(NS, "set_obstacle_carve")
+            .doc(
+                "Enable or disable background carving for an owned blocking obstacle. Untrusted mods are denied on game maps. Returns 0 or negative ERR_*."
+            )
+            .param("obstacle", T::I64)
+            .param("on", T::Bool)
+            .result("status", T::I32),
+        move |c, a, r| {
+            let (obs, on) = (a.i64(0)?, a.bool(1)?);
+            let out = run(c, &sc.shared, |g, w| set_obstacle_carve_common(g, w, obs, on))?;
+            r.set_i32(0, out)?;
+            Ok(HostOk::Continue)
+        }
+    );
+
+    let sc = scripts.clone();
+    reg!(
+        HostFn::new(NS, "carve_status")
+            .doc("Return background carving status for `map` (0=Idle, 1=Settling, 2=Baking, 3=Failed) or negative ERR_*.")
+            .param("map", T::I64)
+            .result("status", T::I32),
+        move |c, a, r| {
+            let raw_map = a.i64(0)?;
+            let out = run(c, &sc.shared, |g, w| {
+                if let Err(code) = g.reserve_read(w, "carve_status") {
+                    return code;
+                }
+                let Some((target, _)) = g.validate_map_handle(w, raw_map) else {
+                    return g.deny(w, "carve_status", ERR_INVALID_HANDLE);
+                };
+                let snap = sc.snap_read();
+                if !snap.active {
+                    return g.deny(w, "carve_status", ERR_UNAVAILABLE);
+                }
+                match target {
+                    MapTarget::Game(id) => snap.carve_statuses.get(&id).copied().unwrap_or(CARVE_IDLE),
+                    MapTarget::ModOwned { module_id, slot, hgen } => {
+                        let Some(rid) = g
+                            .mods
+                            .get(&module_id)
+                            .and_then(|st| st.mod_maps.get(slot as usize))
+                            .and_then(|ms| (!ms.dropped && ms.generation == hgen).then_some(ms.runtime_id).flatten())
+                        else {
+                            return CARVE_IDLE;
+                        };
+                        snap.carve_statuses.get(&rid).copied().unwrap_or(CARVE_IDLE)
+                    }
+                }
+            })?;
+            r.set_i32(0, out)?;
+            Ok(HostOk::Continue)
+        }
+    );
+
+    let sc = scripts.clone();
+    reg!(
         HostFn::new(NS, "remove_obstacle")
             .doc("Remove an owned dynamic obstacle and invalidate its handle. Returns 0 or negative ERR_*.")
             .param("obstacle", T::I64)
@@ -440,4 +538,31 @@ pub(crate) fn register(engine: &mut Engine, scripts: &NavScripts) -> Result<(), 
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::NavMode;
+
+    #[test]
+    fn set_obstacle_carve_denies_untrusted_mod_on_game_map() {
+        let mut inner = Inner::new();
+        let who = Who { id: 7, generation: 1, name: "untrusted_mod".into(), trusted: false };
+        let handle = {
+            let st = inner.ensure_mod(&who).unwrap();
+            st.obstacles.push(ObstacleSlot {
+                generation: 1,
+                retired: false,
+                alive: true,
+                mode: NavMode::TopDown2D,
+                is_game_map: true,
+                effect: ObstacleEffect::Block,
+                runtime_id: None,
+            });
+            st.live_obstacles = 1;
+            encode_handle(KIND_OBSTACLE, st.lease, 0, 1).unwrap()
+        };
+        assert_eq!(set_obstacle_carve_common(&mut inner, &who, handle, true), ERR_DENIED);
+    }
 }

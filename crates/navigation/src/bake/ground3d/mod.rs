@@ -75,6 +75,7 @@ enum State {
 pub struct Ground3DJob {
     input_revision: u64,
     limits: BakeLimits,
+    drop_unsnapped_links: bool,
     state: State,
     input_hash: Option<[u8; 32]>,
     diagnostics: Vec<BakeDiagnostic>,
@@ -90,6 +91,7 @@ impl Ground3DJob {
         Ok(Self {
             input_revision: config.input_revision,
             limits,
+            drop_unsnapped_links: false,
             state: State::Normalize(Box::new(norm_job)),
             input_hash: None,
             diagnostics: Vec::new(),
@@ -120,11 +122,17 @@ impl Ground3DJob {
         Ok(Self {
             input_revision,
             limits,
+            drop_unsnapped_links: false,
             state: State::Rasterize { normalized, input_hash, raster: Box::new(raster) },
             input_hash: Some(input_hash),
             diagnostics: Vec::new(),
             stats,
         })
+    }
+
+    pub(crate) fn with_drop_unsnapped_links(mut self, drop: bool) -> Self {
+        self.drop_unsnapped_links = drop;
+        self
     }
 
     fn update_progress(&mut self, stage: BakeStage, stage_done: u64, stage_total: u64, scratch_bytes: u64) {
@@ -404,7 +412,8 @@ impl BakeKernel for Ground3DJob {
                                 );
                             }
                             let assembler =
-                                GroundMeshAssembleJob::new(Arc::clone(&normalized), walk, region_ids, self.phase_limits(&normalized)?)?;
+                                GroundMeshAssembleJob::new(Arc::clone(&normalized), walk, region_ids, self.phase_limits(&normalized)?)?
+                                    .with_drop_unsnapped_links(self.drop_unsnapped_links);
                             let scratch = normalized.memory_bytes_estimate() + assembler.memory_bytes_estimate();
                             self.update_progress(BakeStage::Assemble, 0, assembler.estimated_total(), scratch);
                             self.state = State::Assemble { normalized, input_hash, assembler: Box::new(assembler) };
@@ -432,6 +441,14 @@ impl BakeKernel for Ground3DJob {
                             }
                         }
                         Ok(Some(mesh)) => {
+                            let dropped = assembler.dropped_links();
+                            if dropped > 0 {
+                                self.stats.dropped_links = self.stats.dropped_links.saturating_add(dropped);
+                                self.push_diag(
+                                    BakeStage::Assemble,
+                                    format!("dropped {dropped} authored link(s) whose endpoint could not snap"),
+                                );
+                            }
                             let empty = mesh.region_count() == 0;
                             if empty {
                                 self.push_diag(BakeStage::Done, "no walkable ground regions remained after filtering and erosion");

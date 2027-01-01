@@ -20,9 +20,9 @@ use crate::runtime::stats::RequestStatus;
 use crate::units::{NavExtent, NavMode, Quantizer};
 
 use super::state::{
-    ERR_INVALID_ARG, ERR_INVALID_HANDLE, ERR_LIMIT, ERR_NOT_READY, GameMapInfo, MAX_MOD_RETAINED_BYTES, MapTarget, NavCmd, NavScripts,
-    PublishedPayload, PublishedRequest, QueuedCmd, STATUS_FAILED, STATUS_PENDING, nav_error_to_code, path_retained_bytes,
-    status_and_reason,
+    CARVE_BAKING, CARVE_FAILED, CARVE_IDLE, CARVE_SETTLING, ERR_INVALID_ARG, ERR_INVALID_HANDLE, ERR_LIMIT, ERR_NOT_READY, GameMapInfo,
+    MAX_MOD_RETAINED_BYTES, MapTarget, NavCmd, NavScripts, PublishedPayload, PublishedRequest, QueuedCmd, STATUS_FAILED, STATUS_PENDING,
+    nav_error_to_code, path_retained_bytes, status_and_reason,
 };
 
 /// Drains queued script commands in deterministic `(module_id, generation, local_seq)` order,
@@ -359,6 +359,18 @@ fn apply_cmd(
             }
             None
         }
+        NavCmd::SetObstacleCarve { slot, hgen, carve } => {
+            let oid = scripts
+                .lock()
+                .mods
+                .get(&m)
+                .and_then(|st| st.obstacles.get(slot as usize))
+                .and_then(|os| if os.generation == hgen { os.runtime_id } else { None });
+            if let Some(id) = oid {
+                let _ = nav.set_obstacle_carve(id, carve);
+            }
+            None
+        }
         NavCmd::SetLinkEnabled { target, link_id, enabled } => {
             if let Ok((map_id, _)) = resolve_target(scripts, target) {
                 let _ = nav.set_link_enabled(map_id, link_id, enabled);
@@ -535,6 +547,22 @@ pub(crate) fn begin_script_stage(scripts: &NavScripts, cx: &mut Ctx<'_>) {
         }
     }
 
+    let carve_statuses_src: Option<BTreeMap<MapId, i32>> = cx.resources.get::<crate::carve::NavCarving>().map(|c| {
+        let mut m = BTreeMap::new();
+        if let Some(nav) = cx.resources.get::<Navigation>() {
+            for (_name, id, _mode, _rev) in nav.iter_named_maps() {
+                let code = match c.status(id) {
+                    crate::carve::CarveStatus::Settling => CARVE_SETTLING,
+                    crate::carve::CarveStatus::Baking => CARVE_BAKING,
+                    crate::carve::CarveStatus::Failed(_) => CARVE_FAILED,
+                    crate::carve::CarveStatus::Idle => CARVE_IDLE,
+                };
+                m.insert(id, code);
+            }
+        }
+        m
+    });
+
     let Some(nav) = cx.resources.get_mut::<Navigation>() else {
         let mut snap = scripts.snap_write();
         snap.active = false;
@@ -545,9 +573,11 @@ pub(crate) fn begin_script_stage(scripts: &NavScripts, cx: &mut Ctx<'_>) {
     let mut game_maps = BTreeMap::new();
     let mut live_revisions = BTreeMap::new();
     let mut live_snapshots = BTreeMap::new();
+    let mut carve_statuses = carve_statuses_src.unwrap_or_default();
     for (name, id, mode, rev) in nav.iter_named_maps() {
         game_maps.insert(name.to_string(), GameMapInfo { id, mode });
         live_revisions.insert(id, rev);
+        carve_statuses.entry(id).or_insert(CARVE_IDLE);
         if let Ok(s) = nav.snapshot(id) {
             live_snapshots.insert(id, s);
         }
@@ -578,6 +608,7 @@ pub(crate) fn begin_script_stage(scripts: &NavScripts, cx: &mut Ctx<'_>) {
                 && let Ok(rev) = nav.map_revision(id)
             {
                 live_revisions.insert(id, rev);
+                carve_statuses.entry(id).or_insert(CARVE_IDLE);
                 if let Ok(s) = nav.snapshot(id) {
                     live_snapshots.insert(id, s);
                 }
@@ -646,6 +677,7 @@ pub(crate) fn begin_script_stage(scripts: &NavScripts, cx: &mut Ctx<'_>) {
     snap.mod_map_revisions = mod_map_revisions;
     snap.requests = requests;
     snap.agents = agent_snaps;
+    snap.carve_statuses = carve_statuses;
 }
 
 /// Marks the read snapshot inactive after `Stage::Update` scripts finish.
