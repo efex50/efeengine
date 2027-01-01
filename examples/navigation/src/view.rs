@@ -78,6 +78,7 @@ fn camera_2d_params(scene: DemoScene) -> (Vec2, f32) {
         DemoScene::TopDown2DRoom => (vec2(-6.4, 0.0), 21.0),
         DemoScene::Platform2DArena => (vec2(1.5, 0.5), 28.0),
         DemoScene::TopDown2DColliders => (Vec2::ZERO, 24.0),
+        DemoScene::Platform2DGenerated => (vec2(0.0, -2.3), 36.0),
         _ => (vec2(0.0, 0.0), 24.0),
     }
 }
@@ -157,10 +158,24 @@ pub fn install(engine: &mut Engine) {
     spawn_sprite_2d(world, DemoScene::Platform2DArena, vec2(5.5, -0.22), vec2(9.0, 0.44), [0.25, 0.19, 0.10, 1.0], 0);
     spawn_sprite_2d(world, DemoScene::Platform2DArena, vec2(-0.5, 3.75), vec2(9.0, 0.5), [0.16, 0.22, 0.30, 1.0], 0);
     spawn_sprite_2d(world, DemoScene::Platform2DArena, vec2(14.5, -1.3), vec2(5.0, 0.6), [0.16, 0.22, 0.30, 1.0], 0);
+    for blk in crate::platformer_gen::demo_blocks() {
+        world.spawn((
+            SceneVis(DemoScene::Platform2DGenerated),
+            Sprite { color: blk.color, layer: if blk.one_way { 1 } else { 0 }, ..Sprite::default().with_size(blk.size) },
+            Transform { position: blk.center, rotation: blk.rotation, ..Transform::default() },
+            Visibility { visible: 0 },
+        ));
+    }
+    // Ladder visual rail on generated platformer.
+    spawn_sprite_2d(world, DemoScene::Platform2DGenerated, vec2(-5.4, -2.45), vec2(0.32, 3.1), [0.22, 0.52, 0.60, 0.85], 2);
 
     engine.insert_resource(Cameras { cam_3d, cam_2d });
 
+    if let Ok(sim) = crate::platformer_gen::build() {
+        engine.insert_resource(LivePlatformerAgent::new(sim));
+    }
     engine.add_system(Stage::Update, handle_input).order(order::INPUT + 50).name("nav_demo_input");
+    engine.add_system(Stage::FixedUpdate, step_platformer_agent).name("nav_demo_platformer_agent");
     engine.add_system(Stage::PostUpdate, sync_view_and_debug_draw).name("nav_demo_debug_draw");
 }
 
@@ -181,6 +196,7 @@ fn handle_input(cx: &mut Ctx<'_>) {
         (KeyCode::Key4, DemoScene::TopDown2DRoom),
         (KeyCode::Key5, DemoScene::Platform2DArena),
         (KeyCode::Key6, DemoScene::TopDown2DColliders),
+        (KeyCode::Key7, DemoScene::Platform2DGenerated),
     ] {
         if cx.input.just_pressed(key) {
             new_scene = Some(scene);
@@ -354,6 +370,11 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
         st
     } else {
         let mut st = Default::default();
+        let agent_marker = if scene == DemoScene::Platform2DGenerated {
+            cx.resources.get::<LivePlatformerAgent>().map(|ag| (ag.playback.pos, (ag.sim.ctrl.radius + ag.sim.ctrl.half_height) * 0.85))
+        } else {
+            None
+        };
         if let Some(nav) = cx.resources.remove::<Navigation>() {
             if let Some(dd) = cx.resources.get_mut::<DebugDraw2D>() {
                 dd.set_width(2.0);
@@ -362,6 +383,9 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
                 }
                 draw_diamond_2d(dd, start, marker_radius * 1.1, [0.25, 1.0, 0.42, 1.0]);
                 draw_diamond_2d(dd, goal, marker_radius * 1.1, [1.0, 0.38, 0.26, 1.0]);
+                if let Some((c, rad)) = agent_marker {
+                    draw_diamond_2d(dd, NavPoint::Two(c), rad, [0.95, 0.92, 0.25, 1.0]);
+                }
             }
             cx.resources.insert(nav);
         }
@@ -393,4 +417,59 @@ fn draw_diamond_2d(dd: &mut DebugDraw2D, point: NavPoint, r: f32, color: [f32; 4
     let s = c + vec2(0.0, -r);
     let w = c + vec2(-r, 0.0);
     dd.line(n, e, color).line(e, s, color).line(s, w, color).line(w, n, color);
+}
+
+struct LivePlatformerAgent {
+    sim: crate::platformer_gen::GeneratedPlatformer,
+    playback: crate::platformer_gen::AgentPlayback,
+    path: efeengine_navigation::NavPath,
+    preset: usize,
+    wait_ticks: u32,
+}
+
+impl LivePlatformerAgent {
+    fn new(sim: crate::platformer_gen::GeneratedPlatformer) -> Self {
+        let mut s = Self {
+            playback: crate::platformer_gen::AgentPlayback::new(vec2(-3.0, -4.0), &sim.ctrl),
+            path: efeengine_navigation::NavPath::with_capacity(64, 64, 16),
+            sim,
+            preset: 0,
+            wait_ticks: 0,
+        };
+        s.load_preset(0);
+        s
+    }
+
+    fn load_preset(&mut self, idx: usize) {
+        use efeengine_navigation::{FilterId, MapId, NavExtent, NavFilter, NavSnapshot, PathQuery, SearchScratch, find_path_blocking};
+        let presets = DemoScene::Platform2DGenerated.presets();
+        let (start, goal) = presets[idx % presets.len()];
+        self.preset = idx % presets.len();
+        self.wait_ticks = 0;
+        let snap = NavSnapshot::new(std::sync::Arc::new(self.sim.baked.mesh.clone()));
+        let q = PathQuery::new(MapId::INVALID, start, goal, FilterId::INVALID, NavExtent::uniform(2.5));
+        if let Ok(scratch) = SearchScratch::with_capacity(512, 256) {
+            let _ = find_path_blocking(snap, q, NavFilter::all(), scratch, &mut self.path);
+        }
+        let s2 = start.as_two().unwrap_or(vec2(-3.0, -4.0));
+        self.playback = crate::platformer_gen::AgentPlayback::new(s2, &self.sim.ctrl);
+    }
+}
+
+fn step_platformer_agent(cx: &mut Ctx<'_>) {
+    let active = cx.resources.get::<DemoState>().is_some_and(|s| s.scene == DemoScene::Platform2DGenerated);
+    if !active {
+        return;
+    }
+    if let Some(ag) = cx.resources.get_mut::<LivePlatformerAgent>() {
+        if ag.playback.done {
+            ag.wait_ticks = ag.wait_ticks.saturating_add(1);
+            if ag.wait_ticks >= 45 {
+                let next = ag.preset + 1;
+                ag.load_preset(next);
+            }
+        } else {
+            ag.playback.step(&ag.sim, &ag.path);
+        }
+    }
 }

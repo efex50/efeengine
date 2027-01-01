@@ -58,6 +58,10 @@ pub struct PathAction {
     pub duration_ticks: u32,
     /// Opaque game-defined tag copied from the link record.
     pub user_tag: u32,
+    /// Stable platform support ID (`0` if unused; set on platformer jumps, drops, drop-throughs and ladders).
+    pub support_id: u64,
+    /// Optional valid takeoff interval `(min, max)` in world coordinates when valid over a range.
+    pub takeoff_interval: Option<(NavPoint, NavPoint)>,
 }
 
 /// Resulting navigation path with reusable private buffers to avoid per-query heap allocation.

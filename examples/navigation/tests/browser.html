@@ -1,24 +1,32 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Navigation collider browser test</title>
+<title>Navigation browser fixture test</title>
 <output id="result">Running</output>
 <script type="module">
 const result = document.querySelector("#result");
-const expected = "94c6d5d9008772dc6ac7ee7f29b2a10e85d0e515bb997f91329a0dd14b3f3479";
+const expectedCollider = "94c6d5d9008772dc6ac7ee7f29b2a10e85d0e515bb997f91329a0dd14b3f3479";
+const expectedPlatformer = "0dbcc92ac9cdcbe6a31c6815f7343c8b240fd9133fb5bb3aba51375b0c51f2fe:d0c376b971096a44f19a1303a29bd5296df7d4957217c6fbf8d3937ff0405a3f";
 const moduleUrl = new URLSearchParams(location.search).get("module") ??
     "/dist/navigation/pkg/st/navigation_demo.js";
 try {
-    const { default: init, collider_room_hash } = await import(moduleUrl);
+    const { default: init, collider_room_hash, platformer_gen_hash } = await import(moduleUrl);
     await init();
-    const actual = collider_room_hash();
-    if (actual !== expected) {
-        throw new Error(`Expected native hash ${expected}, received ${actual}`);
+    const actualCollider = collider_room_hash();
+    if (actualCollider !== expectedCollider) {
+        throw new Error(`Collider hash mismatch: expected ${expectedCollider}, received ${actualCollider}`);
     }
-    if (collider_room_hash() !== actual) {
-        throw new Error("The repeated browser bake changed the hash");
+    if (collider_room_hash() !== actualCollider) {
+        throw new Error("The repeated collider bake changed the hash");
     }
-    result.textContent = "PASS — " + actual;
+    const actualPlatformer = platformer_gen_hash();
+    if (actualPlatformer !== expectedPlatformer) {
+        throw new Error(`Platformer hash mismatch: expected ${expectedPlatformer}, received ${actualPlatformer}`);
+    }
+    if (platformer_gen_hash() !== actualPlatformer) {
+        throw new Error("The repeated platformer bake changed the hash");
+    }
+    result.textContent = `PASS — collider=${actualCollider} platformer=${actualPlatformer}`;
 } catch (error) {
     result.textContent = "FAIL — " + error.message;
     throw error;

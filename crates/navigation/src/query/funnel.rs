@@ -163,6 +163,8 @@ impl FunnelState {
                                 initial_velocity: action.initial_velocity,
                                 duration_ticks: action.duration_ticks,
                                 user_tag: action.user_tag,
+                                support_id: action.support_id,
+                                takeoff_interval: action.takeoff_interval,
                             })?;
                             scratch.push_link(next_t.link_id)?;
                             // Attach action reference to takeoff point (replacing trailing point if same pos).

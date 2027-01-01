@@ -194,6 +194,11 @@ pub fn validate_mesh(mesh: &NavMesh) -> Result<(), TopologyError> {
                 if !action.takeoff.is_in_range(mode) || !action.landing.is_in_range(mode) {
                     return Err(TopologyError::CoordinateOutOfRange { region: t.from });
                 }
+                if let Some((t_min, t_max)) = action.takeoff_interval
+                    && (!t_min.is_in_range(mode) || !t_max.is_in_range(mode) || t_min.x > t_max.x)
+                {
+                    return Err(TopologyError::CoordinateOutOfRange { region: t.from });
+                }
                 if let Some(vel) = action.initial_velocity
                     && (!vel.matches_mode(mode) || !vel.is_finite())
                 {

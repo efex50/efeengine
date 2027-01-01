@@ -13,10 +13,11 @@ with headless-testable logic.
 | `4` | `topdown2d` | `TopDown2D` | Convex polygon room with a central hole, weighted mud lane and door-linked annex |
 | `5` | `platform2d` | `Platform2D` | Multi-tier intervals with ladder, drop, drop-through, jump arcs and step links |
 | `6` | `colliders2d` | `TopDown2D` | Rotated box, ball and capsule from synchronized physics colliders |
+| `7` | `platformer-gen` | `Platform2D` | Physics2D-captured platformer with gap jump, high/too-high platforms, low ceiling, one-way drop-through, ladder, slope, steps and fixed-step agent playback |
 
 ## Controls
 
-- `1`–`6` or `Tab`: switch scene / mode
+- `1`–`7` or `Tab`: switch scene / mode
 - Left-click / `WASD` or Arrows: set or nudge goal
 - Right-click or `Shift` + click / `Shift` + `WASD` or Arrows: set or nudge start
 - `Space`: fire a burst of 8 requests (shows waiting and running counts draining)
@@ -28,7 +29,7 @@ with headless-testable logic.
 
 ## Environment / URL Switches
 
-- Native: `NAV_DEMO_MODE=ground3d|dust2|assault|topdown2d|platform2d|colliders2d`, `NAV_DEMO_BUDGET=4`, `NAV_DEMO_AUTOPLAY=1`, `NAV_DEMO_MAP=generated` (top-down room only)
+- Native: `NAV_DEMO_MODE=ground3d|dust2|assault|topdown2d|platform2d|colliders2d|platformer-gen`, `NAV_DEMO_BUDGET=4`, `NAV_DEMO_AUTOPLAY=1`, `NAV_DEMO_MAP=generated` (top-down room only)
 - Web: `?mode=topdown2d&budget=4&autoplay=1&map=generated`
 
 ## Commands
@@ -45,5 +46,5 @@ cargo xtask capture navigation_demo --seconds 2
 
 Serve the repository root after building the demo for web. Open
 `/examples/navigation/tests/browser.html` to bake the collider room twice on WebAssembly and
-compare both hashes to the native fixture. Use the `module` query parameter to point at an
+compare both `collider_room_hash` and `platformer_gen_hash` to the native fixtures. Use the `module` query parameter to point at an
 alternative generated JavaScript module, such as the threaded build.

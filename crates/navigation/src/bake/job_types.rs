@@ -2,6 +2,7 @@
 //! and [`BakeJob`].
 
 use crate::bake::input::BakeInput;
+use crate::bake::platformer::PlatformerJob;
 use crate::bake::topdown::TopDownJob;
 use crate::bake::types::{
     BakeBudget, BakeConfig, BakeError, BakeKernel, BakeLimits, BakeProgress, BakeStats, DEFAULT_MAX_CONCURRENT_BAKES,
@@ -34,6 +35,8 @@ impl BakeJob {
         let kernel: Box<dyn BakeKernel> = match input {
             BakeInput::TopDown2D(raw) => Box::new(TopDownJob::from_raw(raw, config, limits)?),
             BakeInput::NormalizedTopDown(norm) => Box::new(TopDownJob::from_normalized(norm, config.input_revision, limits)?),
+            BakeInput::Platform2D(raw) => Box::new(PlatformerJob::from_raw(raw, config, limits)?),
+            BakeInput::NormalizedPlatform2D(norm) => Box::new(PlatformerJob::from_normalized(norm, config.input_revision, limits)?),
         };
         Ok(Self { kernel })
     }
