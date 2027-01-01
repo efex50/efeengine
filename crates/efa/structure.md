@@ -24,7 +24,7 @@ crates/efa
 │   │   ├── lexer.rs, parser/, ast.rs     tokens, syntax tree (`use`, `pub`, `provide`, `struct`, `scratch`, `import event` / `provide event`, `ConstExpr`)
 │   │   ├── diag.rs      diagnostics (`Diagnostic`, `Diagnostics`, `did_you_mean`): file, line, column and a caret under the span
 │   │   ├── source.rs    `FileSource` (`read`, `read_bytes`, `display_name`, `list`: the engine hashes a mod folder from it), `MemSource`, `FsSource` (native: `new`, `for_file`, `with_prefix`, `MAX_FILE_BYTES`; refuses escapes and symlinks out of the root)
-│   │   ├── lower/       one file as `asm::Unit`: `mod.rs` (`declare`, `resolve`, `define`), `func.rs`, `value.rs`, `consts.rs` (constant expressions, `Fold`: lazy evaluation of consts, struct layouts and data sizes)
+│   │   ├── lower/       one file as `asm::Unit`: `mod.rs` (`Env`, `Unit`, `resolve`, `define`), `declare.rs` (`Unit::declare_all`), `data.rs` (data/global encoding, API constants, import/struct lookups), `func.rs`, `value.rs`, `consts.rs` (constant expressions, `Fold`: lazy evaluation of consts, struct layouts and data sizes)
 │   │   └── mod.rs       `parse`, `assemble`, `assemble_with`, `assemble_program`, `assemble_programs`; `AsmOptions { api, max_use_depth, max_nesting }`
 │   ├── link/            the linker: `mod.rs` (`Unit`, `Decls`, `Resolved`, `SymbolMap`, `Declared`, `StaticValue`, `link`, `LinkOptions`, `struct_consts`), `layout.rs` (phase 1: indices, data, scratch, memory, program-wide checks, `interface`), `tests.rs`
 │   └── mod_folder/      mod folders:
