@@ -1194,6 +1194,9 @@ Enable `NavigationPlugin::with_carving(CarveConfig::default())` to install the o
 **Cost:** each carve re-bakes the **whole map** from its immutable registered source plus all
 settled carve obstacles as a low-priority job of `NavBuilds` (no per-tile stitching). Normal
 `NavBuilds` requests are admitted ahead of carve jobs.
+The source is copied, sorted and hashed in one step at the start of the job: on the worker thread, or
+in `nav_build_jobs` where there are no threads (wasm32), where a very large source costs one longer frame.
+Carve jobs do not use up the `input_revision` numbers of the game.
 
 **When not to use it:** do not mark moving characters, patrolling enemies, doors, or frequently
 churning physics bodies with `Obstacle::with_carve(true)`. Carving is only allowed for
@@ -1217,6 +1220,8 @@ churning physics bodies with `Obstacle::with_carve(true)`. Carving is only allow
    - If a carved obstacle moves, it immediately acts through the overlay at its new position while
      the old hole stays until the next settled bake. If removed, the old hole stays until the next
      settled bake. Both reset settling timers.
+   - An obstacle that returns to exactly its old place before that lies in its hole again at once,
+     without a new bake.
    - If the game calls `Navigation::replace_map` directly, the registered source is stale and
      automatically dropped: status resets to `CarveStatus::Idle`, all obstacles revert to the
      overlay, and the game must call `register_source` again with the new source.

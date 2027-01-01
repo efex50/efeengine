@@ -212,6 +212,7 @@ tests/
 ├── agents_platformer.rs  # WP12: a real character follows its agent through 20 seeded levels
 ├── carve.rs              # WP12 part 2: all 3 modes, geometric clearance, no-gap tick check, move/remove, superseding, anti-starvation, failures, link switches, unsnapped links, worker/coop parity, agents
 ├── carve_random.rs       # WP12 part 2: 100 TopDown2D, 100 Platform2D and 30 Ground3D seeded 200-tick runs + fresh-bake hash equality
+├── carve_review.rs       # Map revisions of the game, obstacles back in their hole, sources registered again, sunk solids
 ├── obstacles.rs          # WP12: shapes, counters, costs, snapshots of running searches, link switches
 ├── publication.rs        # WP8: atomic batch publication between ticks, replace while searching, stale source revision discard, scene unload cancels queued publish, end-to-end plugin flow
 └── topdown.rs            # WP7: T01-T10 fixtures, degenerate inputs, nesting/overflow/limits, empty-after-erosion diagnostic, order/winding/rotation invariance, random & diagonal polygon oracle property tests

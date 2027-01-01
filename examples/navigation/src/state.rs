@@ -361,7 +361,7 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
     let (mut nav, maps, filter) = build_navigation(controls.work_per_tick);
     if !engine.has_plugin("efeengine-navigation") {
         let cfg = *nav.config();
-        let build_cfg = BakeSchedulerConfig { use_workers: false, cooperative_budget: BakeBudget::work(256), ..Default::default() };
+        let build_cfg = BakeSchedulerConfig { use_workers: false, cooperative_budget: BakeBudget::work(2048), ..Default::default() };
         engine
             .add_plugin(NavigationPlugin::with_config(cfg).with_agents().with_build_config(build_cfg).with_carving(CarveConfig::default()))
             .expect("navigation plugin");
