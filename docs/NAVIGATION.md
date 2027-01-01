@@ -758,7 +758,7 @@ forbids exposing unrestricted baking to untrusted mods), so no WP7/WP8 functions
 
 Enable the `scripts` Cargo feature and call `NavigationPlugin::new().with_scripts()`. Mods must
 declare `"nav"` in `[permissions].namespaces` and be explicitly granted it by the host's
-`ModPolicy` (for example `PresetPolicy::restricted().game("nav")`). No `PresetPolicy` preset
+`ModPolicy` (for example `PresetPolicy::restricted().with("nav")`). No `PresetPolicy` preset
 grants `"nav"` by itself.
 
 ### Constants and return codes

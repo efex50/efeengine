@@ -11,11 +11,14 @@
 //!   script lanes read without races or per-read allocations.
 
 mod agents;
+mod codes;
 mod events;
 mod maps;
+mod maps_links;
 mod obstacles;
 pub(crate) mod pump;
 mod queries;
+mod query_reads;
 mod state;
 mod wire;
 
@@ -80,7 +83,9 @@ fn register_all(engine: &mut Engine) -> Result<NavScripts, String> {
     ensure_wire_vec(engine, 3, OWNER)?;
     wire::register_structs(engine)?;
     maps::register(engine, &scripts)?;
+    maps_links::register(engine, &scripts)?;
     queries::register(engine, &scripts)?;
+    query_reads::register(engine, &scripts)?;
     obstacles::register(engine, &scripts)?;
     agents::register(engine, &scripts)?;
     events::register(engine, NS)?;

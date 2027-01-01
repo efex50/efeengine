@@ -44,7 +44,7 @@ impl BakeJob {
         Ok(Self { kernel })
     }
 
-    /// Wrap a custom [`BakeKernel`] (used by future 3D/platformer builders and unit tests).
+    /// Wrap a custom [`BakeKernel`] (asset streaming and unit tests use it).
     pub fn from_kernel(kernel: Box<dyn BakeKernel>) -> Self {
         Self { kernel }
     }

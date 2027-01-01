@@ -13,6 +13,7 @@ pub mod controls;
 mod ground3d_hash;
 pub mod hud;
 pub mod maps;
+mod perf_browser;
 pub mod platformer_gen;
 pub mod state;
 pub mod view;

@@ -13,7 +13,7 @@ const DT: f64 = 1.0 / 60.0;
 fn engine_with_policy() -> Engine {
     let mut e = Engine::with_config(EngineConfig::headless()).expect("engine");
     e.add_plugin(NavigationPlugin::new().with_scripts()).expect("nav plugin");
-    e.set_mod_policy(PresetPolicy::restricted().game("nav").budget(50_000_000));
+    e.set_mod_policy(PresetPolicy::restricted().with("nav").budget(50_000_000));
     e
 }
 

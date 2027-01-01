@@ -151,7 +151,7 @@ Default concurrent search slots reserved exclusively for `RequestPriority::Urgen
 
 struct `efeengine_navigation::NavConfig`
 
-Proposed default limits and budget settings shared across navigation runtime layers.
+Limits and budget settings shared across navigation runtime layers.
 
 **Fields**
 
@@ -179,7 +179,7 @@ Implements `Copy`, `Default`.
 
 enum `efeengine_navigation::RequestPriority`
 
-Priority category for future scheduled navigation requests.
+Priority of a scheduled path request.
 
 **Variants**
 

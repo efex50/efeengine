@@ -109,7 +109,7 @@ impl Default for AgentProfile {
     }
 }
 
-/// Proposed default limits and budget settings shared across navigation runtime layers.
+/// Limits and budget settings shared across navigation runtime layers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavConfig {
     /// Total active request slots.
@@ -179,7 +179,7 @@ impl NavConfig {
     }
 }
 
-/// Priority category for future scheduled navigation requests.
+/// Priority of a scheduled path request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RequestPriority {
     /// Low-priority background path requests.
