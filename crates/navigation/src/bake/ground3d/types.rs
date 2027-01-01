@@ -332,6 +332,10 @@ impl GroundSettingsQ {
         if raw_cs > max_q_f {
             return Err(BakeError::InvalidConfig { reason: "cell_size exceeds quantized coordinate range" });
         }
+        // Offsets inside a cell are stored as `u16`.
+        if raw_cs > f64::from(u16::MAX) {
+            return Err(BakeError::InvalidConfig { reason: "cell_size exceeds 65535 quanta" });
+        }
         let cell_size_q = raw_cs as i32;
 
         let raw_ch = (f64::from(cfg.cell_height) * qpu).floor();

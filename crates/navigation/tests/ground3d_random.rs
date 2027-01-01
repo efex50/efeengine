@@ -271,3 +271,37 @@ fn random_scenes_4() {
 fn random_scenes_5() {
     run(5);
 }
+
+/// Prints one hash per scene, to compare the baked bytes before and after a refactoring:
+/// `cargo test --test ground3d_random -- --ignored --nocapture print_scene_hashes`.
+#[test]
+#[ignore = "prints hashes, compares nothing"]
+fn print_scene_hashes() {
+    for seed in 0..6 {
+        for kind in 0..KINDS {
+            let s = scene(kind, seed);
+            let other_tiles = if s.settings.tile_cells == 0 { 16 } else { 0 };
+            for (label, settings) in [
+                ("own", s.settings),
+                ("tiles", s.settings.with_tile_cells(other_tiles)),
+                ("triangles", s.settings.with_max_vertices_per_region(3).with_min_region_cells(12)),
+            ] {
+                println!("HASH kind {kind} seed {seed} {label}: {}", scene_hash(s.tris.clone(), settings));
+            }
+        }
+    }
+}
+
+/// Hash of the asset bytes and the diagnostics of a bake, or its error.
+fn scene_hash(tris: Vec<efeengine_navigation::Triangle3>, settings: efeengine_navigation::GroundBakeSettings) -> String {
+    use efeengine_navigation::{AssetLimits, BakeBudget, BakeLimits, encode_navmesh};
+    let limits = BakeLimits { max_cells: 1 << 22, max_scratch_bytes: 1 << 30, ..BakeLimits::default() };
+    match fixture::bake_with_budget(tris, settings, limits, BakeBudget::unlimited()) {
+        Err(error) => format!("error {error:?}"),
+        Ok(map) => {
+            let bytes = encode_navmesh(&map, &AssetLimits::default()).expect("encode");
+            let notes: Vec<&str> = map.diagnostics.iter().map(|d| d.message.as_str()).collect();
+            format!("{} {notes:?}", blake3::hash(&bytes).to_hex())
+        }
+    }
+}

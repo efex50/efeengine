@@ -55,21 +55,25 @@ src/
 │   ├── job_types.rs    # `BakeBackend`, `BakeJob`, `BakeTarget`, `BakeRequest`, `BakeSchedulerConfig`, `BuildStatus`
 │   ├── jobs.rs         # `NavBuilds` worker pool / cooperative fallback scheduler, cancellation, draining worker slot retention, stale revision discarding
 │   ├── ground3d/
-│   │   ├── mod.rs      # Ground3DJob and phase accounting
+│   │   ├── mod.rs      # Ground3DJob, phase accounting and the stepwise release of the input at the end
 │   │   ├── types.rs    # Triangle3, GroundInput, settings and normalized snapshots
 │   │   ├── math.rs     # Widened integer predicates and deterministic slope thresholds
-│   │   ├── memory.rs   # Scratch-cap admission and fallible buffer growth
+│   │   ├── memory.rs   # Scratch-cap admission
+│   │   ├── storage.rs  # `ChunkVec` (64 KiB chunks, never copies, released one a step) and `release_vec_step`
 │   │   ├── validate.rs # Per-record validation and resumable stable merge sorting
 │   │   ├── hash.rs     # Canonical byte encoding and bounded hashing
-│   │   ├── grid.rs     # Sparse storage buckets and layered solid spans
+│   │   ├── grid.rs     # Sparse storage tiles of solid spans (linked lists in a node pool per tile), border matter
 │   │   ├── raster.rs   # Extent preflight and triangle-cell intersections
-│   │   ├── spans.rs    # Headroom, reciprocal neighbors and tread-depth probes
-│   │   ├── clearance.rs  # Floors inside closed solids, erosion and connected components
+│   │   ├── spans.rs    # Headroom, reciprocal neighbors and tread-depth probes; frees solid tiles as it extracts
+│   │   ├── clearance.rs  # Floors inside closed solids, erosion and connected components (flags on the spans)
 │   │   ├── footprint.rs  # Resumable disc check of the erosion: links, headroom and lift, with its proof
-│   │   ├── mesh.rs     # Rectangle assembly, seam portals and topology validation
+│   │   ├── mesh.rs     # Assembly phases: corner heights, regions, transitions, release of the cells, validation
+│   │   ├── mesh/
+│   │   │   ├── merge.rs   # Rectangle growth with a resumable height check
+│   │   │   └── portals.rs # Portals from the east and +Z border of each rectangle
 │   │   ├── mesh_ops.rs # Height checks, reciprocal validation and link snapping
 │   │   ├── mesh_finalize.rs # Canonical transitions, ranges and immutable mesh assembly
-│   │   └── mesh_spatial.rs  # BVH over spatially ordered regions
+│   │   └── mesh_spatial.rs  # BVH over spatially ordered regions, allocated at its exact size
 │   └── topdown/
 │       ├── mod.rs      # `TopDownJob` implementing `BakeKernel`
 │       ├── rings.rs    # Exact integer half-open `+X` ray-cast point-in-ring/polygon/zone tests, self-intersection & link normalization helpers
@@ -157,9 +161,11 @@ tests/
 ├── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
 ├── fixtures/ground3d/   # Shared triangle fixtures, bake helpers and standing-clearance checks
 ├── ground3d.rs         # Indoor fixtures, layers, link roles, budgets and asset round trip
+├── ground3d_memory.rs  # Counting allocator: scratch estimate, every limit, largest allocation and largest free
 ├── ground3d_clearance.rs # Stairs, beams over a riser, ramp seams, sloped ceilings, solids and extreme radii
 ├── ground3d_review.rs  # Coordinates, border walls, headroom, ledges, limits and cancellation
 ├── ground3d_random.rs  # 72 seeded random scenes judged by `fixtures/ground3d/{scenes,judge,judge_geom}.rs`, with planted-fault checks of the judge
+│                         (`print_scene_hashes`, ignored, prints output hashes to compare a refactoring)
 ├── ground3d_seams.rs   # Diagonal and signed-coordinate seams
 ├── jobs.rs               # WP8: `BakeJob` step budgets (measured), cancel at every step, mock 3D kernel, worker vs cooperative parity, draining worker slot retention, stale revision discarding, queue limit, hash tests
 ├── publication.rs        # WP8: atomic batch publication between ticks, replace while searching, stale source revision discard, scene unload cancels queued publish, end-to-end plugin flow

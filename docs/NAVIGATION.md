@@ -286,7 +286,16 @@ height and skin. Ordinary ground portals are reciprocal. A directed drop needs a
 logical tile boundaries. The optional bounds accept whole horizontal cells and prevent clipped
 vertical surfaces from becoming walking surfaces. The default span cap is 64 per column. A bake
 that exceeds the cap returns an error. The mesh uses convex rectangles or triangle pairs.
-`detail_max_error` controls rectangle merging against sampled cell heights.
+`detail_max_error` controls rectangle merging against sampled cell heights. A cell side is at most
+65535 quanta.
+
+Each `step` of a ground bake does a bounded piece of work and of memory release. Apart from the
+input triangles and the arrays of the finished mesh, scratch memory is held in pieces of at most 64
+KiB and given back once no later stage needs it. `max_scratch_bytes` bounds it, input included.
+Those pieces are allocated whole, so even a small bake holds several of them. A 256 x 256 m rolling
+terrain at 0.25 m cells that merges into a few thousand polygons peaks below 100 MiB (more polygons
+take more) and needs `max_cells` and `max_scratch_bytes` raised above their defaults. `cancel`
+frees everything at once, which takes a few milliseconds on a map of that size.
 
 Every point of a ground polygon has a walkable surface within one cell sideways and
 `detail_max_error + cell_height` up or down, and a capsule of `radius + skin` and `height + skin`

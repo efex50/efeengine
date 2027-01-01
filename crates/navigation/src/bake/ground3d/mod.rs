@@ -12,6 +12,7 @@ mod mesh_ops;
 mod mesh_spatial;
 pub mod raster;
 pub mod spans;
+pub mod storage;
 pub mod types;
 pub mod validate;
 
@@ -21,9 +22,10 @@ use efeengine_platform::time::Instant;
 
 use crate::bake::ground3d::clearance::ClearanceAndRegionsJob;
 use crate::bake::ground3d::hash::GroundHashJob;
-use crate::bake::ground3d::mesh::GroundMeshAssembleJob;
+use crate::bake::ground3d::mesh::{GroundMeshAssembleJob, mesh_bytes};
 use crate::bake::ground3d::raster::RasterizeJob;
 use crate::bake::ground3d::spans::BuildWalkSpansJob;
+use crate::bake::ground3d::storage::release_vec_step;
 use crate::bake::ground3d::types::{GroundInput, NormalizedGround3D};
 use crate::bake::ground3d::validate::NormalizeGround3DJob;
 use crate::bake::types::{
@@ -33,11 +35,35 @@ use crate::units::NavMode;
 
 enum State {
     Normalize(Box<NormalizeGround3DJob>),
-    Hash { normalized: Arc<NormalizedGround3D>, hasher: Box<GroundHashJob> },
-    Rasterize { normalized: Arc<NormalizedGround3D>, input_hash: [u8; 32], raster: Box<RasterizeJob> },
-    BuildSpans { normalized: Arc<NormalizedGround3D>, input_hash: [u8; 32], builder: Box<BuildWalkSpansJob> },
-    ClearanceRegions { normalized: Arc<NormalizedGround3D>, input_hash: [u8; 32], job: Box<ClearanceAndRegionsJob> },
-    Assemble { normalized: Arc<NormalizedGround3D>, input_hash: [u8; 32], assembler: Box<GroundMeshAssembleJob> },
+    Hash {
+        normalized: Arc<NormalizedGround3D>,
+        hasher: Box<GroundHashJob>,
+    },
+    Rasterize {
+        normalized: Arc<NormalizedGround3D>,
+        input_hash: [u8; 32],
+        raster: Box<RasterizeJob>,
+    },
+    BuildSpans {
+        normalized: Arc<NormalizedGround3D>,
+        input_hash: [u8; 32],
+        builder: Box<BuildWalkSpansJob>,
+    },
+    ClearanceRegions {
+        normalized: Arc<NormalizedGround3D>,
+        input_hash: [u8; 32],
+        job: Box<ClearanceAndRegionsJob>,
+    },
+    Assemble {
+        normalized: Arc<NormalizedGround3D>,
+        input_hash: [u8; 32],
+        assembler: Box<GroundMeshAssembleJob>,
+    },
+    /// The map is built; the input is freed piece by piece when nobody else holds it.
+    Release {
+        normalized: Arc<NormalizedGround3D>,
+        map: Box<BakedMap>,
+    },
     Done,
     Cancelled,
 }
@@ -156,6 +182,8 @@ impl BakeKernel for Ground3DJob {
         self.stats
     }
 
+    /// Frees everything the job holds at once, unlike [`step`](BakeKernel::step) which gives big
+    /// buffers back in pieces.
     fn cancel(&mut self) {
         self.state = State::Cancelled;
         self.stats.stage = BakeStage::Cancelled;
@@ -407,26 +435,41 @@ impl BakeKernel for Ground3DJob {
                                 self.push_diag(BakeStage::Done, "no walkable ground regions remained after filtering and erosion");
                             }
                             self.stats.empty_result = empty;
-                            self.stats.stage = BakeStage::Done;
-                            self.stats.progress_bps = 10_000;
-                            self.stats.scratch_bytes_estimate = 0;
-                            self.state = State::Done;
-                            let max_clearance_loss = normalized.settings().max_clearance_loss();
-                            return Ok(Some(BakedMap {
+                            let map = Box::new(BakedMap {
                                 mode: NavMode::Ground3D,
                                 input_hash,
                                 input_revision: self.input_revision,
                                 algorithm_revision: ALGORITHM_REVISION,
                                 mesh,
                                 diagnostics: std::mem::take(&mut self.diagnostics),
-                                max_clearance_loss,
-                            }));
+                                max_clearance_loss: normalized.settings().max_clearance_loss(),
+                            });
+                            // The assembler holds the other reference to the input.
+                            drop(assembler);
+                            self.state = State::Release { normalized, map };
                         }
                         Err(err) => {
                             self.state = State::Cancelled;
                             return Err(err);
                         }
                     }
+                }
+                State::Release { mut normalized, map } => {
+                    let released = Arc::get_mut(&mut normalized)
+                        .is_none_or(|input| release_vec_step(&mut input.triangles) && release_vec_step(&mut input.links));
+                    if !released {
+                        self.stats.total_work = self.stats.total_work.saturating_add(1);
+                        remaining -= 1;
+                        let scratch = normalized.memory_bytes_estimate() + mesh_bytes(&map.mesh);
+                        self.update_progress(BakeStage::Validate, 1, 1, scratch);
+                        self.state = State::Release { normalized, map };
+                        continue;
+                    }
+                    self.stats.stage = BakeStage::Done;
+                    self.stats.progress_bps = 10_000;
+                    self.stats.scratch_bytes_estimate = 0;
+                    self.state = State::Done;
+                    return Ok(Some(*map));
                 }
                 State::Done => {
                     return Err(BakeError::InvalidConfig { reason: "bake job already completed" });

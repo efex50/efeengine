@@ -2,6 +2,7 @@
 //! snapping helpers for [`GroundMeshAssembleJob`](crate::bake::ground3d::mesh::GroundMeshAssembleJob).
 
 use crate::bake::ground3d::spans::{NO_SPAN, WalkGrid, smooth};
+use crate::bake::ground3d::storage::ChunkVec;
 use crate::bake::types::BakeError;
 use crate::error::TopologyError;
 use crate::geometry::distance::{dist_sq_qpoint, point_to_aabb_within_extent};
@@ -57,11 +58,15 @@ pub(crate) fn compute_corner_height(wg: &WalkGrid, seed: u32, vx: i64, vz: i64, 
         let su = wg.spans[u as usize];
         for dir in 0..4 {
             let nb = su.neighbors[dir];
-            if nb == NO_SPAN || !wg.spans[nb as usize].alive {
+            if nb == NO_SPAN || !wg.spans[nb as usize].alive() {
                 continue;
             }
             let sn = wg.spans[nb as usize];
-            if in_quad(sn.cx, sn.cz) && smooth(&su, &sn, detail_max_error_q) && !visited[..v_len].contains(&nb) && s_len < 4 {
+            if in_quad(i64::from(sn.cx), i64::from(sn.cz))
+                && smooth(&su, &sn, detail_max_error_q)
+                && !visited[..v_len].contains(&nb)
+                && s_len < 4
+            {
                 stack[s_len] = nb;
                 s_len += 1;
             }
@@ -80,97 +85,105 @@ pub(crate) fn compute_corner_height(wg: &WalkGrid, seed: u32, vx: i64, vz: i64, 
     (y, min_id)
 }
 
-/// Check that every cell inside candidate rectangle `[w x h]` rooted at `seed` matches the
-/// height interpolated across its 4 corners' fan triangles within `detail_err`.
-pub(crate) fn rect_height_ok(wg: &WalkGrid, corner_y: &[[i32; 4]], seed: u32, w: usize, h: usize, detail_err: i64) -> bool {
-    let mut row_head = seed;
-    let mut top_right = seed;
-    let mut bot_left = seed;
-    let mut bot_right = seed;
-    for rz in 0..h {
-        let mut cur = row_head;
-        for rx in 0..w {
-            if rz == 0 && rx + 1 == w {
-                top_right = cur;
-            }
-            if rz + 1 == h && rx == 0 {
-                bot_left = cur;
-            }
-            if rz + 1 == h && rx + 1 == w {
-                bot_right = cur;
-            }
-            if rx + 1 < w {
-                cur = wg.spans[cur as usize].neighbors[1];
-                if cur == NO_SPAN {
-                    return false;
-                }
-            }
-        }
-        if rz + 1 < h {
-            row_head = wg.spans[row_head as usize].neighbors[3];
-            if row_head == NO_SPAN {
-                return false;
-            }
-        }
-    }
+/// Rows one step of a [`HeightCheck`] compares (at most 64 cells).
+const CHECK_ROWS: usize = 2;
 
-    let y0 = i64::from(corner_y[seed as usize][0]);
-    let y1 = i64::from(corner_y[bot_left as usize][1]);
-    let y2 = i64::from(corner_y[bot_right as usize][2]);
-    let y3 = i64::from(corner_y[top_right as usize][3]);
-
-    let flat = y0 == y1 && y1 == y2 && y2 == y3;
-    let wi = w as i128;
-    let hi = h as i128;
-
-    let mut row_head = seed;
-    for rz in 0..h {
-        let mut cur = row_head;
-        for rx in 0..w {
-            let cy = corner_y[cur as usize];
-            if flat {
-                let s = wg.spans[cur as usize];
-                if (i64::from(s.walk_y_q) - y0).abs() > detail_err {
-                    return false;
-                }
-                for &v in &cy {
-                    if (i64::from(v) - y0).abs() > detail_err {
-                        return false;
-                    }
-                }
-            } else {
-                for (ci, &(ox, oz)) in [(0usize, 0usize), (0, 1), (1, 1), (1, 0)].iter().enumerate() {
-                    let interp = fan_interp(y0, y1, y2, y3, (rx + ox) as i128, (rz + oz) as i128, wi, hi);
-                    if (i64::from(cy[ci]) - interp).abs() > detail_err {
-                        return false;
-                    }
-                }
-                let s = wg.spans[cur as usize];
-                let interp_c = fan_interp(y0, y1, y2, y3, rx as i128 * 2 + 1, rz as i128 * 2 + 1, wi * 2, hi * 2);
-                if (i64::from(s.walk_y_q) - interp_c).abs() > detail_err {
-                    return false;
-                }
-            }
-            if rx + 1 < w {
-                cur = wg.spans[cur as usize].neighbors[1];
-            }
-        }
-        if rz + 1 < h {
-            row_head = wg.spans[row_head as usize].neighbors[3];
-        }
-    }
-    true
+/// Resumable check that every cell inside a candidate rectangle `[w x h]` matches the height
+/// interpolated across its 4 corners' fan triangles. The interpolated height is not rounded.
+pub(crate) struct HeightCheck {
+    w: usize,
+    h: usize,
+    /// Corner heights `(v0, v1, v2, v3)`.
+    y: [i64; 4],
+    /// Next row to compare and its first span.
+    rz: usize,
+    row_head: u32,
 }
 
-fn fan_interp(y0: i64, y1: i64, y2: i64, y3: i64, u: i128, v: i128, w: i128, h: i128) -> i64 {
+impl HeightCheck {
+    /// Find the corners of the rectangle rooted at `seed`. `None` when a cell on the way is missing.
+    pub(crate) fn new(wg: &WalkGrid, corner_y: &ChunkVec<[i32; 4]>, seed: u32, w: usize, h: usize) -> Option<Self> {
+        let walk = |mut span: u32, steps: usize, dir: usize| {
+            for _ in 0..steps {
+                span = wg.spans[span as usize].neighbors[dir];
+                if span == NO_SPAN {
+                    return None;
+                }
+            }
+            Some(span)
+        };
+        let top_right = walk(seed, w - 1, 1)?;
+        let bot_left = walk(seed, h - 1, 3)?;
+        let bot_right = walk(bot_left, w - 1, 1)?;
+        let y = [(seed, 0), (bot_left, 1), (bot_right, 2), (top_right, 3)].map(|(span, i)| i64::from(corner_y[span as usize][i]));
+        Some(Self { w, h, y, rz: 0, row_head: seed })
+    }
+
+    /// Compare the next rows. `Some(false)`: a cell does not match; `Some(true)`: all match.
+    pub(crate) fn step(&mut self, wg: &WalkGrid, corner_y: &ChunkVec<[i32; 4]>, detail_err: i64) -> Option<bool> {
+        let [y0, y1, y2, y3] = self.y;
+        let flat = y0 == y1 && y1 == y2 && y2 == y3;
+        let (wi, hi) = (self.w as i64, self.h as i64);
+        for _ in 0..CHECK_ROWS {
+            let rz = self.rz;
+            let mut cur = self.row_head;
+            for rx in 0..self.w {
+                if cur == NO_SPAN {
+                    return Some(false);
+                }
+                let cy = corner_y[cur as usize];
+                let s = wg.spans[cur as usize];
+                if flat {
+                    if (i64::from(s.walk_y_q) - y0).abs() > detail_err {
+                        return Some(false);
+                    }
+                    for &v in &cy {
+                        if (i64::from(v) - y0).abs() > detail_err {
+                            return Some(false);
+                        }
+                    }
+                } else {
+                    for (ci, &(ox, oz)) in [(0usize, 0usize), (0, 1), (1, 1), (1, 0)].iter().enumerate() {
+                        if !near(cy[ci], fan_height(self.y, (rx + ox) as i64, (rz + oz) as i64, wi, hi), detail_err) {
+                            return Some(false);
+                        }
+                    }
+                    if !near(s.walk_y_q, fan_height(self.y, rx as i64 * 2 + 1, rz as i64 * 2 + 1, wi * 2, hi * 2), detail_err) {
+                        return Some(false);
+                    }
+                }
+                if rx + 1 < self.w {
+                    cur = s.neighbors[1];
+                }
+            }
+            self.rz += 1;
+            if self.rz == self.h {
+                return Some(true);
+            }
+            self.row_head = wg.spans[self.row_head as usize].neighbors[3];
+            if self.row_head == NO_SPAN {
+                return Some(false);
+            }
+        }
+        None
+    }
+}
+
+/// Height of the fan over the corners `y` at `(u, v)` of `w x h`, as `(num, den)`.
+fn fan_height([y0, y1, y2, y3]: [i64; 4], u: i64, v: i64, w: i64, h: i64) -> (i64, i64) {
     // Diagonal `(0,0) -> (w,h)`: `u * h <= v * w` uses `(v0, v1, v2)`, else `(v0, v2, v3)`.
-    let den = w * h;
     let num = if u * h <= v * w {
-        (h - v) * w * i128::from(y0) + (v * w - u * h) * i128::from(y1) + u * h * i128::from(y2)
+        (h - v) * w * y0 + (v * w - u * h) * y1 + u * h * y2
     } else {
-        (w - u) * h * i128::from(y0) + v * w * i128::from(y2) + (u * h - v * w) * i128::from(y3)
+        (w - u) * h * y0 + v * w * y2 + (u * h - v * w) * y3
     };
-    div_round_nearest_i128(num, den) as i64
+    (num, w * h)
+}
+
+/// Whether `y` is within `err` of the fraction `num / den`, `den > 0`. With `den` at most 4096
+/// and coordinates of at most 28 bits nothing overflows.
+fn near(y: i32, (num, den): (i64, i64), err: i64) -> bool {
+    (num - i64::from(y) * den).abs() <= err * den
 }
 
 /// Pair one portal transition with its exact reversed reciprocal on the target region.
@@ -352,5 +365,26 @@ impl GroundLinkSnap {
 
     pub(super) fn finish(self) -> Option<(u32, QPoint)> {
         self.best.map(|(_, region, point)| (region, point))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::MAX_COORD_Q;
+
+    #[test]
+    fn heights_are_compared_without_rounding() {
+        // Halfway between 10 and 11: neither is the height.
+        let half = fan_height([10, 11, 11, 10], 1, 1, 2, 2);
+        assert_eq!(half, (42, 4));
+        assert!(!near(10, half, 0) && !near(11, half, 0));
+        assert!(near(10, half, 1) && near(11, half, 1) && !near(12, half, 1));
+        // The largest candidate at the ends of the coordinate range.
+        let top = i64::from(MAX_COORD_Q);
+        for y in [MAX_COORD_Q, -MAX_COORD_Q] {
+            let far = fan_height([top, -top, top, -top], 63, 1, 64, 64);
+            assert!(near(y, far, 2 * top) && !near(y, far, 0));
+        }
     }
 }

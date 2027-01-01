@@ -3,6 +3,7 @@
 
 use efeengine_platform::time::Instant;
 
+use crate::bake::ground3d::storage::release_vec_step;
 use crate::bake::ground3d::types::{
     GroundInput, GroundSettingsQ, NormalizedGround3D, NormalizedLink3D, NormalizedTri, SourceFlags, SurfaceRole, Triangle3,
     normal_passes_slope,
@@ -10,11 +11,16 @@ use crate::bake::ground3d::types::{
 use crate::bake::types::{BakeError, BakeLimits, GroundInputError};
 use crate::units::{AabbQ, MAX_AREAS, NavBounds, NavMode, NavPoint, Quantizer};
 
+// Every `Release` phase gives a finished buffer back one piece per work unit.
 enum Phase {
     Triangles { cursor: usize },
+    ReleaseRawTris,
     Links { cursor: usize },
+    ReleaseRawLinks,
     SortTris(MergeSort<NormalizedTri>),
+    ReleaseTriBuffer(Vec<NormalizedTri>),
     SortLinks(MergeSort<NormalizedLink3D>),
+    ReleaseLinkBuffer(Vec<NormalizedLink3D>),
     CheckDupLinks { cursor: usize },
     Done,
 }
@@ -164,6 +170,8 @@ impl NormalizeGround3DJob {
         let sort = match &self.phase {
             Phase::SortTris(sort) => bytes_of::<NormalizedTri>(sort.out.capacity()),
             Phase::SortLinks(sort) => bytes_of::<NormalizedLink3D>(sort.out.capacity()),
+            Phase::ReleaseTriBuffer(out) => bytes_of::<NormalizedTri>(out.capacity()),
+            Phase::ReleaseLinkBuffer(out) => bytes_of::<NormalizedLink3D>(out.capacity()),
             _ => 0,
         };
         bytes_of::<Triangle3>(self.raw_tris.capacity())
@@ -204,10 +212,18 @@ impl NormalizeGround3DJob {
                         remaining -= 1;
                         self.phase = Phase::Triangles { cursor };
                     } else {
-                        self.raw_tris = Vec::new();
+                        self.phase = Phase::ReleaseRawTris;
+                    }
+                }
+                Phase::ReleaseRawTris => {
+                    if release_vec_step(&mut self.raw_tris) {
                         let bytes = self.memory_bytes_estimate();
                         reserve(&mut self.links, self.raw_links.len(), bytes, self.limits)?;
                         self.phase = Phase::Links { cursor: 0 };
+                    } else {
+                        self.work_done += 1;
+                        remaining -= 1;
+                        self.phase = Phase::ReleaseRawTris;
                     }
                 }
                 Phase::Links { mut cursor } => {
@@ -219,26 +235,48 @@ impl NormalizeGround3DJob {
                         remaining -= 1;
                         self.phase = Phase::Links { cursor };
                     } else {
-                        self.raw_links = Vec::new();
+                        self.phase = Phase::ReleaseRawLinks;
+                    }
+                }
+                Phase::ReleaseRawLinks => {
+                    if release_vec_step(&mut self.raw_links) {
                         self.phase = Phase::SortTris(MergeSort::new(self.tris.len(), self.limits, self.memory_bytes_estimate())?);
+                    } else {
+                        self.work_done += 1;
+                        remaining -= 1;
+                        self.phase = Phase::ReleaseRawLinks;
                     }
                 }
                 Phase::SortTris(mut sort) => {
                     let done = sort.step(&mut self.tris);
                     self.work_done += 1;
                     remaining -= 1;
-                    self.phase = if done {
-                        drop(sort);
-                        Phase::SortLinks(MergeSort::new(self.links.len(), self.limits, self.memory_bytes_estimate())?)
+                    self.phase = if done { Phase::ReleaseTriBuffer(sort.out) } else { Phase::SortTris(sort) };
+                }
+                Phase::ReleaseTriBuffer(mut out) => {
+                    if release_vec_step(&mut out) {
+                        let bytes = self.memory_bytes_estimate();
+                        self.phase = Phase::SortLinks(MergeSort::new(self.links.len(), self.limits, bytes)?);
                     } else {
-                        Phase::SortTris(sort)
-                    };
+                        self.work_done += 1;
+                        remaining -= 1;
+                        self.phase = Phase::ReleaseTriBuffer(out);
+                    }
                 }
                 Phase::SortLinks(mut sort) => {
                     let done = sort.step(&mut self.links);
                     self.work_done += 1;
                     remaining -= 1;
-                    self.phase = if done { Phase::CheckDupLinks { cursor: 1 } } else { Phase::SortLinks(sort) };
+                    self.phase = if done { Phase::ReleaseLinkBuffer(sort.out) } else { Phase::SortLinks(sort) };
+                }
+                Phase::ReleaseLinkBuffer(mut out) => {
+                    if release_vec_step(&mut out) {
+                        self.phase = Phase::CheckDupLinks { cursor: 1 };
+                    } else {
+                        self.work_done += 1;
+                        remaining -= 1;
+                        self.phase = Phase::ReleaseLinkBuffer(out);
+                    }
                 }
                 Phase::CheckDupLinks { mut cursor } => {
                     if cursor < self.links.len() {

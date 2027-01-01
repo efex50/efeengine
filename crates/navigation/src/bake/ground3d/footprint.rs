@@ -204,7 +204,7 @@ impl FootprintCheck {
 
     /// Add the disc span `q` at cell offset `(dx, dz)` to the tests of `P`.
     fn fits(&mut self, p: WalkSpan, q: &WalkSpan, dx: i64, dz: i64) -> bool {
-        if q.open_edge {
+        if q.open_edge() {
             return false;
         }
         let ex = (dx.abs() - 1).max(0) * self.cs;
@@ -218,7 +218,7 @@ impl FootprintCheck {
             changed = rest > self.need;
             self.need = self.need.max(rest);
         }
-        if let Some(ceiling) = q.ceiling_y_q
+        if let Some(ceiling) = q.ceiling_y_q()
             && i64::from(ceiling) < self.room
         {
             let top = i64::from(ceiling) + drop_q(self.r, cell_d2);
@@ -229,16 +229,16 @@ impl FootprintCheck {
             return false;
         }
 
-        let limit = i64::from(p.walk_y_q) + if q.sloped { self.slope_lift } else { self.flat_lift };
+        let limit = i64::from(p.walk_y_q) + if q.sloped() { self.slope_lift } else { self.flat_lift };
         if y <= limit {
             return true;
         }
-        let d2 = if q.sloped {
+        let d2 = if q.sloped() {
             cell_d2
         } else {
             // Distance from the closed cell of `P` to the top rectangle of `q`, so the real edge of
             // a stair counts and not the border of its cell.
-            let gap = |offset: i64, lo: u32, hi: u32| {
+            let gap = |offset: i64, lo: u16, hi: u16| {
                 let start = offset * self.cs;
                 (start + i64::from(lo) - self.cs).max(-(start + i64::from(hi))).max(0)
             };

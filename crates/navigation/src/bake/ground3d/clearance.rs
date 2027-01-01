@@ -1,26 +1,47 @@
 //! Global removal of floors inside closed solids, radius erosion (a disc check per span, see
 //! `footprint.rs`) and connected-region flood-fill keeping small platforms.
 
-use std::collections::VecDeque;
-
 use efeengine_platform::time::Instant;
 
 use crate::bake::ground3d::footprint::FootprintCheck;
-use crate::bake::ground3d::grid::{WALL_NEG_X, WALL_NEG_Z, WALL_POS_X, WALL_POS_Z};
-use crate::bake::ground3d::spans::{CARDINAL_DIRS, NO_SPAN, WalkGrid, WalkSpan};
+use crate::bake::ground3d::spans::{ALIVE, ERODED, NO_SPAN, VISITED, WalkGrid};
+use crate::bake::ground3d::storage::ChunkVec;
 use crate::bake::ground3d::types::GroundSettingsQ;
 use crate::bake::types::{BakeError, BakeLimits};
 
 enum Phase {
-    Initialize { cursor: usize },
-    HollowScan { cursor: usize },
-    HollowBfs { scan_cursor: usize },
-    HollowApply { scan_cursor: usize },
-    Erode { cursor: usize, started: bool },
-    ErodeApply { cursor: usize },
-    RegionScan { cursor: usize },
-    RegionBfs { scan_cursor: usize, region_id: u32 },
-    RegionApply { cursor: usize },
+    Initialize {
+        cursor: usize,
+    },
+    HollowScan {
+        cursor: usize,
+    },
+    HollowBfs {
+        scan_cursor: usize,
+    },
+    HollowApply {
+        scan_cursor: usize,
+        index: usize,
+    },
+    Erode {
+        cursor: usize,
+        started: bool,
+    },
+    ErodeApply {
+        cursor: usize,
+    },
+    RegionScan {
+        cursor: usize,
+    },
+    RegionBfs {
+        scan_cursor: usize,
+        region_id: u32,
+    },
+    RegionApply {
+        cursor: usize,
+    },
+    /// Free the queue and the region sizes.
+    Release,
     Done,
 }
 
@@ -28,25 +49,23 @@ enum Phase {
 /// connected walkable regions (keeping small isolated platforms when `min_region_cells == 0`).
 pub struct ClearanceAndRegionsJob {
     settings: GroundSettingsQ,
+    limits: BakeLimits,
     grid: Option<WalkGrid>,
-    /// Pre-erosion visited flags for hollow-solid detection.
-    visited: Vec<bool>,
-    bfs_queue: VecDeque<u32>,
-    comp_nodes: Vec<u32>,
+    /// Breadth-first queue of the current component. Its entries are the cells of the component.
+    queue: ChunkVec<u32>,
+    /// First entry of `queue` that was not expanded yet.
+    head: usize,
     /// Whether every span of the component lies inside a closed solid.
     comp_enclosed: bool,
     /// Whether every border of the component meets solid matter.
     comp_walled: bool,
     /// Whether some border of the component meets a wall from behind.
     comp_back_face: bool,
-    /// Per-span erosion flag.
-    eroded: Vec<bool>,
     /// The disc check, until erosion ends.
     footprint: Option<FootprintCheck>,
     /// Assigned region ID per walkable span (`NO_SPAN` if unassigned/dead).
-    pub region_ids: Vec<u32>,
-    region_sizes: Vec<u32>,
-    next_region_id: u32,
+    pub region_ids: ChunkVec<u32>,
+    region_sizes: ChunkVec<u32>,
     phase: Phase,
     work_done: u64,
     estimated_total: u64,
@@ -56,29 +75,33 @@ impl ClearanceAndRegionsJob {
     /// Prepare hollow-island filtering, radius erosion and region labelling over `grid`.
     pub fn new(grid: WalkGrid, settings: GroundSettingsQ, limits: BakeLimits) -> Result<Self, BakeError> {
         let n = grid.spans.len();
-        let value = grid.memory_bytes_estimate() + n as u64 * 6;
-        let footprint = FootprintCheck::new(settings, limits, value)?;
+        let footprint = FootprintCheck::new(settings, limits, grid.memory_bytes_estimate())?;
         let erode_units = (footprint.disc_cells() / 128).max(1);
 
         let est = (n as u64).saturating_mul(4u64.saturating_add(erode_units)).max(1);
         Ok(Self {
             settings,
+            limits,
             grid: Some(grid),
-            visited: Vec::with_capacity(if settings.filter_hollow_islands { n } else { 0 }),
-            bfs_queue: VecDeque::new(),
-            comp_nodes: Vec::new(),
+            queue: ChunkVec::new(),
+            head: 0,
             comp_enclosed: false,
             comp_walled: false,
             comp_back_face: false,
-            eroded: Vec::with_capacity(n),
             footprint: Some(footprint),
-            region_ids: Vec::with_capacity(n),
-            region_sizes: Vec::new(),
-            next_region_id: 0,
+            region_ids: ChunkVec::new(),
+            region_sizes: ChunkVec::new(),
             phase: Phase::Initialize { cursor: 0 },
             work_done: 0,
             estimated_total: est,
         })
+    }
+
+    /// Start the queue of a new component at `seed`, once [`ChunkVec::clear_keep_one`] emptied it.
+    fn start_component(&mut self, seed: usize) -> Result<(), BakeError> {
+        self.head = 0;
+        let bytes = self.memory_bytes_estimate();
+        self.queue.push(seed as u32, bytes, self.limits)
     }
 
     /// Atomic work units completed so far.
@@ -94,11 +117,9 @@ impl ClearanceAndRegionsJob {
     /// Approximate heap bytes currently held.
     pub fn memory_bytes_estimate(&self) -> u64 {
         let base = self.grid.as_ref().map_or(0, WalkGrid::memory_bytes_estimate);
-        let aux = self.visited.capacity()
-            + self.eroded.capacity()
-            + (self.comp_nodes.capacity() + self.bfs_queue.capacity() + self.region_ids.capacity() + self.region_sizes.capacity()) * 4;
+        let lists = self.queue.memory_bytes() + self.region_ids.memory_bytes() + self.region_sizes.memory_bytes();
         let footprint = if self.footprint.is_some() { FootprintCheck::bytes(self.settings) } else { 0 };
-        base.saturating_add(aux as u64).saturating_add(footprint)
+        base.saturating_add(lists).saturating_add(footprint)
     }
 
     /// Advance by up to `max_work` units. Returns `Ok(true)` once finished.
@@ -123,28 +144,28 @@ impl ClearanceAndRegionsJob {
                         };
                         continue;
                     }
-                    if self.settings.filter_hollow_islands {
-                        self.visited.push(false);
-                    }
-                    self.eroded.push(false);
-                    self.region_ids.push(NO_SPAN);
+                    let bytes = self.memory_bytes_estimate();
+                    self.region_ids.push(NO_SPAN, bytes, self.limits)?;
                     self.work_done += 1;
                     remaining -= 1;
                     self.phase = Phase::Initialize { cursor: cursor + 1 };
                 }
                 Phase::HollowScan { mut cursor } => {
-                    let wg = self.grid.as_ref().expect("walk grid present");
+                    let wg = self.grid.as_mut().expect("walk grid present");
                     if cursor >= wg.spans.len() {
-                        self.visited.clear();
-                        self.visited.shrink_to_fit();
                         self.phase = Phase::Erode { cursor: 0, started: false };
                         continue;
                     }
-                    if wg.spans[cursor].alive && !self.visited[cursor] {
-                        self.visited[cursor] = true;
-                        self.bfs_queue.clear();
-                        self.comp_nodes.clear();
-                        self.bfs_queue.push_back(cursor as u32);
+                    if wg.spans[cursor].alive() && !wg.spans[cursor].has(VISITED) {
+                        // The queue of the component before is freed one chunk a unit.
+                        if !self.queue.clear_keep_one() {
+                            self.work_done += 1;
+                            remaining -= 1;
+                            self.phase = Phase::HollowScan { cursor };
+                            continue;
+                        }
+                        wg.spans[cursor].set(VISITED, true);
+                        self.start_component(cursor)?;
                         self.comp_enclosed = true;
                         self.comp_walled = true;
                         self.comp_back_face = false;
@@ -157,65 +178,66 @@ impl ClearanceAndRegionsJob {
                     remaining -= 1;
                 }
                 Phase::HollowBfs { scan_cursor } => {
-                    let wg = self.grid.as_ref().expect("walk grid present");
-                    let Some(u) = self.bfs_queue.pop_front() else {
+                    if self.head >= self.queue.len() {
                         self.phase = if self.comp_enclosed && self.comp_walled && self.comp_back_face {
-                            Phase::HollowApply { scan_cursor }
+                            Phase::HollowApply { scan_cursor, index: 0 }
                         } else {
                             Phase::HollowScan { cursor: scan_cursor }
                         };
                         continue;
-                    };
-                    self.comp_nodes.push(u);
+                    }
+                    let u = self.queue[self.head];
+                    self.head += 1;
+                    let other = self.memory_bytes_estimate() - self.queue.memory_bytes();
+                    let wg = self.grid.as_mut().expect("walk grid present");
                     let su = wg.spans[u as usize];
                     // A floor inside a closed solid: every span is enclosed, every border meets
                     // solid matter, and some border meets a wall from behind.
-                    self.comp_enclosed &= su.enclosed;
+                    self.comp_enclosed &= su.enclosed();
                     for dir in 0..4 {
                         let nb = su.neighbors[dir];
                         if nb == NO_SPAN {
                             if self.comp_enclosed && self.comp_walled {
-                                let (solid, back_face) = border_matter(wg, su, dir, self.settings);
-                                self.comp_walled &= solid;
-                                self.comp_back_face |= back_face;
+                                self.comp_walled &= su.border & (1 << dir) != 0;
+                                self.comp_back_face |= su.border & (1 << (4 + dir)) != 0;
                             }
-                        } else if wg.spans[nb as usize].alive && !self.visited[nb as usize] {
-                            self.visited[nb as usize] = true;
-                            self.bfs_queue.push_back(nb);
+                        } else if wg.spans[nb as usize].alive() && !wg.spans[nb as usize].has(VISITED) {
+                            wg.spans[nb as usize].set(VISITED, true);
+                            let bytes = other + self.queue.memory_bytes();
+                            self.queue.push(nb, bytes, self.limits)?;
                         }
                     }
                     self.work_done += 1;
                     remaining -= 1;
                     self.phase = Phase::HollowBfs { scan_cursor };
                 }
-                Phase::HollowApply { scan_cursor } => {
-                    let wg = self.grid.as_mut().expect("walk grid present");
-                    if let Some(u) = self.comp_nodes.pop() {
-                        wg.spans[u as usize].alive = false;
-                        wg.spans[u as usize].neighbors = [NO_SPAN; 4];
-                        wg.hollow_removed += 1;
-                        self.work_done += 1;
-                        remaining -= 1;
-                        self.phase = Phase::HollowApply { scan_cursor };
-                    } else {
+                Phase::HollowApply { scan_cursor, index } => {
+                    if index >= self.queue.len() {
                         self.phase = Phase::HollowScan { cursor: scan_cursor };
+                        continue;
                     }
+                    let wg = self.grid.as_mut().expect("walk grid present");
+                    wg.spans[self.queue[index] as usize].remove();
+                    wg.hollow_removed += 1;
+                    self.work_done += 1;
+                    remaining -= 1;
+                    self.phase = Phase::HollowApply { scan_cursor, index: index + 1 };
                 }
                 Phase::Erode { mut cursor, mut started } => {
-                    let wg = self.grid.as_ref().expect("walk grid present");
+                    let wg = self.grid.as_mut().expect("walk grid present");
                     if cursor >= wg.spans.len() {
                         self.footprint = None;
                         self.phase = Phase::ErodeApply { cursor: 0 };
                         continue;
                     }
-                    if wg.spans[cursor].alive {
+                    if wg.spans[cursor].alive() {
                         let check = self.footprint.as_mut().expect("footprint check during erosion");
                         if !started {
                             check.begin(cursor as u32);
                             started = true;
                         }
                         if let Some(eroded) = check.step(wg) {
-                            self.eroded[cursor] = eroded;
+                            wg.spans[cursor].set(ERODED, eroded);
                             cursor += 1;
                             started = false;
                         }
@@ -232,8 +254,8 @@ impl ClearanceAndRegionsJob {
                         self.phase = Phase::RegionScan { cursor: 0 };
                         continue;
                     }
-                    if self.eroded[cursor] && wg.spans[cursor].alive {
-                        wg.spans[cursor].alive = false;
+                    if wg.spans[cursor].has(ERODED) && wg.spans[cursor].alive() {
+                        wg.spans[cursor].set(ALIVE, false);
                         wg.eroded_removed += 1;
                     }
                     cursor += 1;
@@ -244,21 +266,21 @@ impl ClearanceAndRegionsJob {
                 Phase::RegionScan { mut cursor } => {
                     let wg = self.grid.as_ref().expect("walk grid present");
                     if cursor >= wg.spans.len() {
-                        if self.settings.min_region_cells > 0 {
-                            self.phase = Phase::RegionApply { cursor: 0 };
-                        } else {
-                            self.phase = Phase::Done;
-                            return Ok(true);
-                        }
+                        self.phase = if self.settings.min_region_cells > 0 { Phase::RegionApply { cursor: 0 } } else { Phase::Release };
                         continue;
                     }
-                    if wg.spans[cursor].alive && self.region_ids[cursor] == NO_SPAN {
-                        let rid = self.next_region_id;
-                        self.next_region_id = self.next_region_id.saturating_add(1);
+                    if wg.spans[cursor].alive() && self.region_ids[cursor] == NO_SPAN {
+                        if !self.queue.clear_keep_one() {
+                            self.work_done += 1;
+                            remaining -= 1;
+                            self.phase = Phase::RegionScan { cursor };
+                            continue;
+                        }
+                        let rid = self.region_sizes.len() as u32;
                         self.region_ids[cursor] = rid;
-                        self.region_sizes.push(0);
-                        self.bfs_queue.clear();
-                        self.bfs_queue.push_back(cursor as u32);
+                        let bytes = self.memory_bytes_estimate();
+                        self.region_sizes.push(0, bytes, self.limits)?;
+                        self.start_component(cursor)?;
                         self.phase = Phase::RegionBfs { scan_cursor: cursor + 1, region_id: rid };
                     } else {
                         cursor += 1;
@@ -268,18 +290,22 @@ impl ClearanceAndRegionsJob {
                     remaining -= 1;
                 }
                 Phase::RegionBfs { scan_cursor, region_id } => {
-                    let wg = self.grid.as_ref().expect("walk grid present");
-                    let Some(u) = self.bfs_queue.pop_front() else {
+                    if self.head >= self.queue.len() {
                         self.phase = Phase::RegionScan { cursor: scan_cursor };
                         continue;
-                    };
+                    }
+                    let u = self.queue[self.head];
+                    self.head += 1;
+                    let other = self.memory_bytes_estimate() - self.queue.memory_bytes();
+                    let wg = self.grid.as_ref().expect("walk grid present");
                     self.region_sizes[region_id as usize] += 1;
                     let su = wg.spans[u as usize];
                     for dir in 0..4 {
                         let nb = su.neighbors[dir];
-                        if nb != NO_SPAN && wg.spans[nb as usize].alive && self.region_ids[nb as usize] == NO_SPAN {
+                        if nb != NO_SPAN && wg.spans[nb as usize].alive() && self.region_ids[nb as usize] == NO_SPAN {
                             self.region_ids[nb as usize] = region_id;
-                            self.bfs_queue.push_back(nb);
+                            let bytes = other + self.queue.memory_bytes();
+                            self.queue.push(nb, bytes, self.limits)?;
                         }
                     }
                     self.work_done += 1;
@@ -289,12 +315,12 @@ impl ClearanceAndRegionsJob {
                 Phase::RegionApply { mut cursor } => {
                     let wg = self.grid.as_mut().expect("walk grid present");
                     if cursor >= wg.spans.len() {
-                        self.phase = Phase::Done;
-                        return Ok(true);
+                        self.phase = Phase::Release;
+                        continue;
                     }
                     let rid = self.region_ids[cursor];
-                    if rid != NO_SPAN && wg.spans[cursor].alive && self.region_sizes[rid as usize] < self.settings.min_region_cells {
-                        wg.spans[cursor].alive = false;
+                    if rid != NO_SPAN && wg.spans[cursor].alive() && self.region_sizes[rid as usize] < self.settings.min_region_cells {
+                        wg.spans[cursor].set(ALIVE, false);
                         self.region_ids[cursor] = NO_SPAN;
                         wg.small_region_removed += 1;
                     }
@@ -303,6 +329,15 @@ impl ClearanceAndRegionsJob {
                     remaining -= 1;
                     self.phase = Phase::RegionApply { cursor };
                 }
+                Phase::Release => {
+                    if self.queue.release_step() && self.region_sizes.release_step() {
+                        self.phase = Phase::Done;
+                        return Ok(true);
+                    }
+                    self.work_done += 1;
+                    remaining -= 1;
+                    self.phase = Phase::Release;
+                }
                 Phase::Done => return Ok(true),
             }
         }
@@ -310,39 +345,7 @@ impl ClearanceAndRegionsJob {
     }
 
     /// Consume the finished job into `(WalkGrid, region_ids)`.
-    pub fn finish(mut self) -> (WalkGrid, Vec<u32>) {
+    pub fn finish(mut self) -> (WalkGrid, ChunkVec<u32>) {
         (self.grid.take().expect("walk grid finished"), std::mem::take(&mut self.region_ids))
     }
-}
-
-/// What the neighbor column holds in the body band of `su` on side `dir`: any solid matter (a
-/// surface, or the inside of a closed solid), and a one-sided wall seen from behind (as from inside
-/// a closed solid).
-fn border_matter(wg: &WalkGrid, su: WalkSpan, dir: usize, settings: GroundSettingsQ) -> (bool, bool) {
-    let (dx, dz) = CARDINAL_DIRS[dir];
-    let expected_bit = match dir {
-        0 => WALL_NEG_X,
-        1 => WALL_POS_X,
-        2 => WALL_NEG_Z,
-        _ => WALL_POS_Z,
-    };
-    let check_lo = i64::from(su.walk_y_q) + settings.climb_q.max(1);
-    let check_hi = i64::from(su.walk_y_q) + settings.clearance_q;
-
-    let (mut solid, mut back_face) = (false, false);
-    // Winding over the band: positive when the band is inside a closed solid, as beyond the edge of
-    // a floor that a box hangs over.
-    let mut above = 0i32;
-    for s in wg.solid_column(su.cx + dx, su.cz + dz) {
-        if i64::from(s.y_max_q) < check_lo {
-            continue;
-        }
-        if i64::from(s.y_min_q) > check_hi {
-            above += i32::from(s.winding);
-            continue;
-        }
-        solid = true;
-        back_face |= s.wall_mask & expected_bit != 0;
-    }
-    (solid || above > 0, back_face)
 }
