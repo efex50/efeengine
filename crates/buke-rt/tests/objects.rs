@@ -1,5 +1,5 @@
 //! Standalone integration tests for P6 object, `@script` instance, cell, closure, bound method
-//! and dynamic call resolver runtime (`heap/object.rs`, `api/object.rs`, GC tracing, `ClassTables`
+//! and dynamic call resolver runtime (`heap/object.rs`, `heap/object/`, `api/object.rs`, GC tracing, `ClassTables`
 //! caching, read-only inspection helpers and malformed inputs for every host function).
 
 use std::sync::Arc;
