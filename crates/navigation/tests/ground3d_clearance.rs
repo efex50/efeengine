@@ -306,3 +306,35 @@ fn a_step_hidden_in_one_sloped_cell_is_not_walked() {
         }
     }
 }
+
+/// A ramp standing on a floor is linked in both directions wherever it lies on the grid.
+#[test]
+fn a_ramp_on_a_floor_is_linked_both_ways_at_every_grid_offset() {
+    let (mut bad, mut n) = (Vec::new(), 0);
+    for max_step in [0.35f32, 0.0] {
+        for (degrees, cell) in [(20.0f32, 0.125f32), (40.0, 0.25)] {
+            for yaw in [0.0f32, 0.4] {
+                for i in 0..24 {
+                    let mut profile = AgentProfile::ground_default();
+                    profile.max_step = max_step;
+                    let settings = GroundBakeSettings::new(profile).with_cell_sizes(cell, 0.03125).with_tile_cells(16);
+                    let shift = cell * i as f32 / 24.0;
+                    let rise = 2.5 * degrees.to_radians().tan();
+                    let mut part = MeshBuilder::new();
+                    part.add_floor_slab(-2.5, -3.0, 2.5, 6.0, 0.0, 0.3);
+                    prism(&mut part, [-1.5, 1.5], [shift, 2.5 + shift], [0.0, 0.0], [0.0, rise]);
+                    part.add_floor_slab(-1.5, 2.5 + shift, 1.5, 5.5, rise, 0.3);
+                    let mut m = MeshBuilder::new();
+                    append(&mut m, part, yaw);
+                    let baked = bake_ok(m.tris, settings);
+                    let (low, high) = (turned(Vec3::new(0.0, 0.0, -1.5), yaw), turned(Vec3::new(0.0, rise, 4.0), yaw));
+                    n += 1;
+                    if !can_reach(&baked.mesh, low, high) || !can_reach(&baked.mesh, high, low) {
+                        bad.push((max_step, degrees, cell, yaw, i));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} of {n}: {bad:?}", bad.len());
+}
