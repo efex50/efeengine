@@ -301,12 +301,13 @@ memory to the system can add one pause of 1 to 2 ms
 ([measurements](reports/navigation-baker-evaluation.md#our-baker)).
 
 Every point of a ground polygon has a walkable surface within one cell sideways and
-`detail_max_error + cell_height` up or down, and a capsule of `radius + skin` and `height + skin`
+`detail_max_error + cell_height` up or down, and a capsule of `radius + skin` and `height + 2 * skin`
 can stand and move there. On stairs it rests at most `max_step + cell_size` above the polygon. No
 ledge is closer than `radius + skin`. In exchange, ground within
 `radius + skin + 2 * sqrt(2) * cell_size` of an obstacle may be missing; `max_clearance_loss`
 reports the part beyond `radius + skin`. Headroom needs up to one `cell_height` more than
-`height + skin`, plus what floor and ceiling rise inside their cells. Below a nearly flat ceiling
+`height + 2 * skin` (the capsule controller applies `skin` at both feet and head), plus what floor
+and ceiling rise inside their cells. Below a nearly flat ceiling
 just above the agent's height the lost area can therefore be wider. A crack of at most one `radius`
 is walked over; a wider gap counts as a ledge. Gaps inside one cell are not seen, so keep
 `cell_size` at or below the radius. A closed solid with outward faces keeps no floor inside.
@@ -315,6 +316,75 @@ Voxel resolution can close borderline passages and omit thin walkable ledges. Th
 approximates curved edges and surface height. The bake targets static ground and explicit
 links. Arbitrary gravity, climbing, swimming and flight need separate movement logic or links.
 [Accuracy and limitations](reports/2026-12-31-navigation.md#86-accuracy-and-limitations)
+
+### Walking a 3D path with the physics character
+
+When walking a baked 3D ground map with `efeengine_physics3d::CharacterController3D`, copy the
+dimensions and limits from the bake's `AgentProfile` so both agree on headroom, steps and slopes:
+
+- `half_height = ((profile.height - 2.0 * profile.radius) * 0.5).max(0.0)`
+- `radius = profile.radius`
+- `offset = profile.skin` (Rapier keeps this skin under the feet and above the head, so ceilings need
+  `height + 2 * skin` clear space)
+- `step_height = (profile.max_step > 0.0).then_some(profile.max_step)` and `step_min_width = profile.min_step_width`
+- `max_slope_climb_angle = profile.max_slope_radians` and `min_slope_slide_angle = profile.max_slope_radians`
+
+Keep steering horizontal in XZ, integrate gravity before calling `move_character_pure`, and clear
+vertical speed on a ceiling hit (while rising) or ground hit (while falling or resting). When
+spawning on stairs from a navmesh point near a riser, lift the capsule vertically until
+`intersect_shape` is empty so it does not start embedded in the next tread. On a step down, a
+smoothed path point on the riser edge may sit up to one riser height below the upper tread; steer
+horizontally and let gravity settle onto the lower tread. Keep intermediate turn tolerances smaller
+than `radius` so the capsule does not cut across tight corners or low overhangs.
+
+```rust
+use efeengine_core::math::Vec3;
+use efeengine_navigation::{AgentProfile, NavSteering};
+use efeengine_physics3d::{CharacterController3D, Physics3D, QueryFilter3D};
+
+pub fn controller_for(profile: AgentProfile) -> CharacterController3D {
+    let half_height = ((profile.height - 2.0 * profile.radius) * 0.5).max(0.0);
+    CharacterController3D {
+        half_height,
+        radius: profile.radius,
+        max_slope_climb_angle: profile.max_slope_radians,
+        min_slope_slide_angle: profile.max_slope_radians,
+        step_height: (profile.max_step > 0.0).then_some(profile.max_step),
+        step_min_width: profile.min_step_width,
+        step_include_dynamic: false,
+        offset: profile.skin,
+        ..CharacterController3D::default()
+    }
+}
+
+/// One fixed tick matching `physics3d`'s `step_characters` order: gravity, move, clear fall speed.
+pub fn step_on_steering(
+    physics: &Physics3D,
+    ctrl: &CharacterController3D,
+    pos: &mut Vec3,
+    vel_y: &mut f32,
+    steering: NavSteering,
+    speed: f32,
+    dt: f32,
+    filter: &QueryFilter3D,
+) -> bool {
+    let dir = steering.direction.as_three().unwrap_or(Vec3::ZERO);
+    let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * speed;
+    *vel_y += physics.gravity().y * dt;
+    let desired = Vec3::new(flat.x, *vel_y, flat.z) * dt;
+    let Ok(res) = physics.move_character_pure(ctrl, *pos, desired, dt, filter) else {
+        return false;
+    };
+    if *vel_y > 0.0 && res.collisions.iter().any(|c| c.normal.y < -0.5) {
+        *vel_y = 0.0;
+    }
+    if res.grounded && *vel_y <= 0.0 {
+        *vel_y = 0.0;
+    }
+    *pos = res.position;
+    res.grounded
+}
+```
 
 ## 3D source format (`efe-nav-bake`)
 

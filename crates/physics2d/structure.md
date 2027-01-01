@@ -13,6 +13,7 @@ src/
 │                     # MassProps2D, ColliderShape2D, Collider2D, PreviousTransform,
 │                     # interpolate_transform_2d
 ├── convert.rs        # Single border between engine glam 0.34 and rapier2d glam 0.33
+├── collider_build.rs # Rapier colliders from `Collider2D`, without the physics world (density scaling, groups, hooks)
 ├── shapes.rs         # Validation and SharedShape builders for all 8 shapes
 ├── events.rs         # CollisionEvent2D, SensorEvent2D, EventCollector, OneWayHooks
 ├── hierarchy.rs      # Targeted 2D Parent hierarchy resolution (matches core cycle breaking)
@@ -27,7 +28,7 @@ src/
 ├── world.rs          # Physics2DConfig (length_unit + gravity), Physics2D resource,
 │                     # step_raw, insert_static_collider, body/query/character methods, raw Rapier accessors
 ├── sync.rs           # Level-triggered body sync + Velocity bridge (prevents double moves)
-├── sync_colliders.rs # Level-triggered collider sync + density scaling + stale-manifold fix
+├── sync_colliders.rs # Level-triggered collider sync + stale-manifold fix
 ├── writeback.rs      # Active-island writeback + PreviousTransform capture & interpolation
 ├── debug_draw.rs     # #[cfg(feature = "debug-draw")] DebugLine2D, DebugRenderFlags2D
 ├── plugin.rs         # Physics2DPlugin and system name constants

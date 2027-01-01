@@ -61,6 +61,7 @@ pub mod parser;
 mod prelude;
 pub mod repl;
 pub mod standalone;
+mod static_type;
 pub mod structs;
 
 pub use check::{Checked, SessionEnv};

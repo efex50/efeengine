@@ -115,15 +115,15 @@ impl Triangle3 {
 /// - Height: a walkable source surface lies within one cell sideways and within
 ///   `detail_max_error + cell_height` up or down.
 /// - Body clearance: somewhere between that height and the lift below, a capsule of `radius + skin`
-///   and `height + skin` stands there without touching the source geometry. Moving between two
+///   and `height + 2 * skin` stands there without touching the source geometry. Moving between two
 ///   neighboring cells is swept clear too.
 /// - Lift: on stairs the capsule rests at most `max_step + cell_size` above the polygon (on slopes
 ///   additionally what the slope makes a capsule rise).
 /// - Ledges: there is no ledge closer than `radius + skin`; a crack of at most one `radius` is not a
 ///   ledge. The other way round, ground closer than `radius + skin + 2 * sqrt(2) * cell_size` to a
 ///   wall or ledge may be missing (see [`BakedMap::max_clearance_loss`](crate::BakedMap)).
-/// - Ceilings: a place is kept when the free height is at least `height + skin + cell_height` plus
-///   what floor and ceiling rise inside their cells.
+/// - Ceilings: a place is kept when the free height is at least `height + 2 * skin + cell_height`
+///   plus what floor and ceiling rise inside their cells (top and bottom capsule skin).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundBakeSettings {
     /// Physical agent dimensions, step limits, slope limit and collision skin.
@@ -262,7 +262,7 @@ pub struct GroundSettingsQ {
     pub total_radius_q: i64,
     /// Quantized upward agent height in quanta.
     pub height_q: i64,
-    /// Total conservative vertical clearance `ceil((height + skin) / cell_height) * cell_height_q`.
+    /// Total conservative vertical clearance `ceil((height + 2 * skin) / cell_height) * cell_height_q`.
     pub clearance_q: i64,
     /// Effective step climb height `floor(max_step / cell_height) * cell_height_q`.
     pub climb_q: i64,
@@ -276,7 +276,7 @@ pub struct GroundSettingsQ {
     pub cell_height_q: i32,
     /// Effective radius erosion distance in cells (`ceil((radius + skin) / cell_size)`).
     pub radius_cells: u32,
-    /// Effective clearance height in vertical cells (`ceil((height + skin) / cell_height)`).
+    /// Effective clearance height in vertical cells (`ceil((height + 2 * skin) / cell_height)`).
     pub clearance_cells: u32,
     /// Effective climb height in vertical cells (`floor(max_step / cell_height)`).
     pub climb_cells: u32,
@@ -364,7 +364,8 @@ impl GroundSettingsQ {
         let skin_q = check_q(f64::from(p.skin), "skin_q", true)?;
         let total_radius_q = radius_q + skin_q;
         let height_q = check_q(f64::from(p.height), "height_q", true)?.max(2 * radius_q);
-        let height_plus_skin_q = height_q + skin_q;
+        // Skin applies both under the feet and above the head in `KinematicCharacterController`.
+        let height_plus_skin_q = height_q + 2 * skin_q;
         for (what, value) in [("total_radius_q", total_radius_q), ("height_plus_skin_q", height_plus_skin_q)] {
             let limit = i64::from(MAX_COORD_Q) * 2;
             if value > limit {

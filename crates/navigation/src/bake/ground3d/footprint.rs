@@ -1,6 +1,6 @@
 //! The disc check of the radius erosion: may the agent stand anywhere in the cell of a span?
 //!
-//! Names: `cs` = cell side, `R` = radius + skin, `C` = height + skin rounded up, all in quanta.
+//! Names: `cs` = cell side, `R` = radius + skin, `C` = height + 2 * skin rounded up, all in quanta.
 //! The disc of a span `P` holds every cell whose closed square comes closer than `R` to the closed
 //! square of `P`; `d` is that smallest distance and `drop(d) = floor(R - sqrt(R^2 - d^2))` is how
 //! much the round end of a capsule rises at distance `d` from its axis. `P` stays when

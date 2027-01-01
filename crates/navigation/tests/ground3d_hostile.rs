@@ -113,11 +113,11 @@ fn mesh_y_at(mesh: &NavMesh, p: Vec3, h: f32, v: f32) -> Option<f32> {
 
 #[test]
 fn hostile_01_spiral_stairs() {
-    // Hand calc: r=0.36, h=1.81, max_step=0.35, min_step_width=0.15, cs=0.125 => loss=0.714 m.
+    // Hand calc: r=0.36, h=1.82 (1.80 + 2*0.01 skin), max_step=0.35, min_step_width=0.15, cs=0.125 => loss=0.714 m.
     // 8x8 m base floor (y=0) + pillar [3.5, 4.5]^2 (corner r=0.707 m). 16 wedge steps (22.5 deg each, r in [0.45, 3.80],
     // rise 0.20 m <= 0.35 m, thickness 0.20 m, top 0.20..3.20 m) turn 360 deg + 45 deg top landing (0..45 deg, y=[3.0, 3.2]).
     // At R=2.30 m: pillar gap >= 1.59 m, rim gap 1.50 m (> 0.714 m), arc tread 0.903 m >> 0.15 m; at 11.25 deg, step 0
-    // (y=0.20) and top landing (y=3.20, bottom 3.00) stack with 2.80 m headroom (> 1.81 m) and 3.20 m over base floor.
+    // (y=0.20) and top landing (y=3.20, bottom 3.00) stack with 2.80 m headroom (> 1.82 m) and 3.20 m over base floor.
     let mut m = MeshBuilder::new();
     m.add_floor_slab(0.0, 0.0, 8.0, 8.0, 0.0, 0.0);
     m.add_box(3.5, -0.1, 3.5, 4.5, 4.5, 4.5);
@@ -150,7 +150,7 @@ fn hostile_01_spiral_stairs() {
 
 #[test]
 fn hostile_02_two_floors_hole_and_ramp() {
-    // Hand calc: r=0.36, h=1.81, cs=0.125 => loss=0.714 m, clearance_q=1.8125 m < 2.0 m gap.
+    // Hand calc: r=0.36, h=1.82 (1.80 + 2*0.01 skin), cs=0.125 => loss=0.714 m, clearance_q=1.84375 m < 2.0 m gap.
     // Lower/upper floors [0, 8]^2 at y=0 and y=2; upper hole [2.5, 5.5] x [1, 5]; ramp x in [2.5, 5.5], z=2..5 rising 0..2
     // (33.69 deg < 45 deg, starts 1.0 m > loss past z=1 hole edge, center x=4 is 1.5 m > loss from hole sides).
     // Both floors connect via the ramp, stack at (1.25, *, 6.8), and hole center (4, 2, 3) has no upper floor mesh.
@@ -342,7 +342,7 @@ fn hostile_07_quantum_thin_wall_and_zigzag_wall() {
 #[test]
 fn hostile_08_extreme_agent_profiles() {
     // Hand calc (cs=0.125, ch=0.03125):
-    // (a) height==2*radius: r=0.41, h=0.81 (clearance_q=0.8125), loss=0.764 m; passes y=1.0 ceiling, blocked by y=0.65.
+    // (a) height==2*radius: r=0.41, h=0.82 (0.80 + 2*0.01 skin, clearance_q=0.84375), loss=0.764 m; passes y=1.0 ceiling, blocked by y=0.65.
     // (b) max_step=0: loss=0.714 m; 0.05 m plate at x in [2.5, 3.5] > 0 => (1.25, 0, 3) cannot reach (4.75, 0, 3).
     // (c) max_slope=0: 9.46 deg ramp (rise 0.50 over 3.0 m, cos=0.986 < 1) is non-walkable; flat ends stay split.
     let base = default_settings();

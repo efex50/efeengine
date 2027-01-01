@@ -7,7 +7,7 @@ design and the decisions file, for review.
 
 Code that implements this document: `src/asm/{ast,diag,lexer,parser,source}.rs`,
 `src/asm/lower/` (one file as a `link::Unit`), `src/link/` (the linker), the disassembler
-(`src/disasm.rs`) and the CLI.
+(`src/disasm.rs`, `src/disasm/`) and the CLI (`src/main.rs`, `src/cli_*.rs`).
 
 Contents: 1 lexical rules, 2 grammar, 3 top-level items, 4 functions and registers,
 5 operand forms per instruction shape, 6 immediates and their types, 7 lowering,
