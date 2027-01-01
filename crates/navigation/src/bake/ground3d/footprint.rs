@@ -231,7 +231,7 @@ impl FootprintCheck {
             return false;
         }
 
-        let limit = i64::from(p.walk_y_q) + if q.sloped() { self.slope_lift } else { self.flat_lift };
+        let limit = i64::from(p.walk_y_q) + if p.sloped() || q.sloped() { self.slope_lift } else { self.flat_lift };
         if y <= limit {
             return true;
         }

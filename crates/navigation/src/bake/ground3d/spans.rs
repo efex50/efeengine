@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use efeengine_platform::time::Instant;
 
 pub use crate::bake::ground3d::grid::CARDINAL_DIRS;
-use crate::bake::ground3d::grid::{SolidSpan, SparseSpanGrid, surfaces_meet};
+use crate::bake::ground3d::grid::{SOLID_RISES, SOLID_RISES_SHIFT, SolidSpan, SparseSpanGrid, surfaces_meet};
 use crate::bake::ground3d::memory::check_scratch;
 use crate::bake::ground3d::storage::ChunkVec;
 use crate::bake::ground3d::types::GroundSettingsQ;
@@ -67,6 +67,8 @@ pub struct WalkSpan {
     /// Area ID (`0..32`).
     pub area: u8,
     flags: u8,
+    /// Bit `dir`: the top surface rises in this direction of [`CARDINAL_DIRS`].
+    rises: u8,
     /// Per direction of [`CARDINAL_DIRS`], what the neighbor column holds in the body band: bit
     /// `dir` any solid matter, bit `4 + dir` a wall seen from behind. Only read on sides without a
     /// neighbor, and only filled with the hollow filter on.
@@ -408,6 +410,7 @@ impl BuildWalkSpansJob {
                 top_z1: s.top_z1,
                 area: s.area,
                 flags,
+                rises: (s.flags & SOLID_RISES) >> SOLID_RISES_SHIFT,
                 border,
             };
             let bytes = other + wg.memory_bytes_estimate();
@@ -626,12 +629,22 @@ fn can_step_between(a: WalkSpan, b: WalkSpan, dir: usize, settings: GroundSettin
     }
     // Allow continuous walkable slopes even at coarse cell sizes where `cs * tan(slope) > max_step`.
     // A continuous surface has the same heights on the common edge of the two cells.
-    a.sloped()
-        && b.sloped()
-        && dy <= max_slope_dy
-        && touches_cell_edge(a, dir, side)
+    touches_cell_edge(a, dir, side)
         && touches_cell_edge(b, OPPOSITE_DIR[dir], side)
         && surfaces_meet(a.surf_min_q, a.y_max_q, b.surf_min_q, b.y_max_q)
+        && slope_explains_rise(a, b, dir, max_slope_dy)
+}
+
+/// Whether a slope of one of the two surfaces leads up from the lower span to the higher one, by no
+/// more than the steepest slope does over a cell. If not, a step can hide in the height ranges. The middle of the range is compared: the height at the cell
+/// centre is less exact where several triangles share the cell.
+fn slope_explains_rise(a: WalkSpan, b: WalkSpan, dir: usize, max_slope_dy: i64) -> bool {
+    /// Twice the two quanta that rounding can add.
+    const ROUNDING: i64 = 4;
+    let doubled_middle = |s: WalkSpan| i64::from(s.surf_min_q) + i64::from(s.y_max_q);
+    let rise = doubled_middle(b) - doubled_middle(a);
+    let up = if rise > 0 { dir } else { OPPOSITE_DIR[dir] };
+    rise.abs() <= ROUNDING || (rise.abs() <= 2 * max_slope_dy && (a.rises | b.rises) & (1 << up) != 0)
 }
 
 /// Whether two linked spans may share a corner height: their surfaces meet, or their heights differ

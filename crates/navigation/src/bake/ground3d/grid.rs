@@ -32,6 +32,11 @@ pub const SOLID_WALKABLE: u8 = 1 << 0;
 /// [`SolidSpan::flags`] bit: the top surface came from a non-horizontal sloped triangle
 /// (`|ny| < |n|`).
 pub const SOLID_SLOPED: u8 = 1 << 1;
+/// First of four [`SolidSpan::flags`] bits: the top surface rises in the direction `i` of
+/// [`CARDINAL_DIRS`] when bit `SOLID_RISES_SHIFT + i` is set.
+pub const SOLID_RISES_SHIFT: u32 = 2;
+/// All four rise bits.
+pub const SOLID_RISES: u8 = 0b1111 << SOLID_RISES_SHIFT;
 
 /// End of a column list.
 const NIL: u32 = u32::MAX;
@@ -71,7 +76,7 @@ pub struct SolidSpan {
     pub winding: i16,
     /// Navigation area ID (`0..32`) for walkable top surfaces.
     pub area: u8,
-    /// [`SOLID_WALKABLE`] and [`SOLID_SLOPED`] bits.
+    /// [`SOLID_WALKABLE`], [`SOLID_SLOPED`] and [`SOLID_RISES`] bits.
     pub flags: u8,
     /// Bitmask of horizontal outward wall directions contributed by steep faces in this interval.
     pub wall_mask: u8,
@@ -109,7 +114,7 @@ impl SolidSpan {
             self.top_x1 = self.top_x1.max(other.top_x1);
             self.top_z0 = self.top_z0.min(other.top_z0);
             self.top_z1 = self.top_z1.max(other.top_z1);
-            self.flags |= other.flags & SOLID_SLOPED;
+            self.flags |= other.flags & (SOLID_SLOPED | SOLID_RISES);
             if take_top {
                 self.y_max_q = other.y_max_q;
                 self.walk_y_q = other.walk_y_q;

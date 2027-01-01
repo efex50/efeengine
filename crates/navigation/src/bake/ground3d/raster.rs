@@ -6,7 +6,8 @@
 use efeengine_platform::time::Instant;
 
 use crate::bake::ground3d::grid::{
-    SOLID_SLOPED, SOLID_WALKABLE, SolidSpan, SparseSpanGrid, WALL_AMBIGUOUS, WALL_NEG_X, WALL_NEG_Z, WALL_POS_X, WALL_POS_Z,
+    SOLID_RISES_SHIFT, SOLID_SLOPED, SOLID_WALKABLE, SolidSpan, SparseSpanGrid, WALL_AMBIGUOUS, WALL_NEG_X, WALL_NEG_Z, WALL_POS_X,
+    WALL_POS_Z,
 };
 use crate::bake::ground3d::types::{GroundSettingsQ, NormalizedGround3D, NormalizedTri, div_ceil_i128, div_floor_i128};
 use crate::bake::tiles::div_floor_i64;
@@ -566,13 +567,21 @@ fn clip_tri_to_cell(
         surf_min_q: y_min_q,
         winding: centre_winding(tri, n, x0 + x1, z0 + z1),
         area: tri.area,
-        flags: if walkable { SOLID_WALKABLE } else { 0 } | if sloped { SOLID_SLOPED } else { 0 },
+        flags: if walkable { SOLID_WALKABLE } else { 0 } | if sloped { SOLID_SLOPED } else { 0 } | rise_bits(n),
         wall_mask,
         top_x0: top(px_min - x0),
         top_x1: top(px_max - x0),
         top_z0: top(pz_min - z0),
         top_z1: top(pz_max - z0),
     })
+}
+
+/// The [`SOLID_RISES`] bits of a surface with normal `n`: its height changes by `-n.x / n.y` along X
+/// and by `-n.z / n.y` along Z.
+const fn rise_bits(n: (i128, i128, i128)) -> u8 {
+    let along_x = -n.0.signum() * n.1.signum();
+    let along_z = -n.2.signum() * n.1.signum();
+    ((along_x < 0) as u8 | ((along_x > 0) as u8) << 1 | ((along_z < 0) as u8) << 2 | ((along_z > 0) as u8) << 3) << SOLID_RISES_SHIFT
 }
 
 /// [`SolidSpan::winding`] of one triangle for the cell with the doubled centre `(x2, z2)`.

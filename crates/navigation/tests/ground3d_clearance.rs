@@ -264,3 +264,45 @@ fn a_solid_hanging_over_the_floor_edge_has_no_floor_inside() {
     judge_mesh(&s, &baked, &mut found);
     assert!(found.violations.is_empty(), "{:?}", found.totals);
 }
+
+/// Without any step height a ramp is still entered from a flat floor and left onto one.
+#[test]
+fn ramps_join_flat_floors_without_a_step_height() {
+    let mut profile = AgentProfile::ground_default();
+    profile.max_step = 0.0;
+    for (degrees, cell) in [(1.0f32, 0.1f32), (20.0, 0.125), (30.0, 0.25), (44.0, 0.125), (44.0, 0.1)] {
+        let settings = GroundBakeSettings::new(profile).with_cell_sizes(cell, 0.03125).with_tile_cells(16);
+        for yaw in [0.0f32, 0.4] {
+            let rise = 2.5 * degrees.to_radians().tan();
+            let mut part = MeshBuilder::new();
+            part.add_floor_slab(-1.5, -3.0, 1.5, 0.0, 0.0, 0.3);
+            prism(&mut part, [-1.5, 1.5], [0.0, 2.5], [-0.3, -0.3], [0.0, rise]);
+            part.add_floor_slab(-1.5, 2.5, 1.5, 5.5, rise, 0.3);
+            let mut m = MeshBuilder::new();
+            append(&mut m, part, yaw);
+            let baked = bake_ok(m.tris, settings);
+            let (low, high) = (turned(Vec3::new(0.0, 0.0, -1.5), yaw), turned(Vec3::new(0.0, rise, 4.0), yaw));
+            assert!(can_reach(&baked.mesh, low, high), "{degrees} degrees, cell {cell}, yaw {yaw}");
+        }
+    }
+}
+
+/// A wedge one cell long: its high side is a step of 0.08 m, although its height range in the cell
+/// starts at the floor.
+#[test]
+fn a_step_hidden_in_one_sloped_cell_is_not_walked() {
+    let mut profile = AgentProfile::ground_default();
+    for (max_step, open) in [(0.0f32, false), (0.1, true)] {
+        profile.max_step = max_step;
+        let settings = GroundBakeSettings::new(profile).with_cell_sizes(0.25, 0.03125).with_tile_cells(16);
+        for top in [[0.08f32, 0.0], [0.0, 0.08]] {
+            let mut m = MeshBuilder::new();
+            m.add_floor_slab(-2.0, -2.0, 2.0, 2.0, 0.0, 0.3);
+            prism(&mut m, [-2.0, 2.0], [0.0, 0.25], [-0.1, -0.1], top);
+            let baked = bake_ok(m.tris, settings);
+            let (a, b) = (Vec3::new(0.0, 0.0, -1.25), Vec3::new(0.0, 0.0, 1.25));
+            assert!(has_region_near(&baked.mesh, a, 0.1, 0.1) && has_region_near(&baked.mesh, b, 0.1, 0.1));
+            assert_eq!(can_reach(&baked.mesh, a, b), open, "max_step {max_step}, top {top:?}");
+        }
+    }
+}

@@ -72,9 +72,8 @@ enabling `efeengine-core/client`) and `draw3d` (`DebugLines3D` bridge, adding
 ## Not implemented yet
 
 Physics and scene adapters (WP9), platformer baking (WP10), and ECS agent following,
-dynamic obstacles and runtime link toggling (WP12) belong to later packages. The current WP6
-review tracks outstanding 3D bake validation and performance work.
-[WP6 review](reports/navigation-baker-evaluation.md#our-baker)
+dynamic obstacles and runtime link toggling (WP12) belong to later packages. Checks, measurements
+and known limits of the 3D baker: [WP6 review](reports/navigation-baker-evaluation.md#our-baker).
 
 ## Coordinate conventions
 
@@ -295,7 +294,10 @@ KiB and given back once no later stage needs it. `max_scratch_bytes` bounds it, 
 Those pieces are allocated whole, so even a small bake holds several of them. A 256 x 256 m rolling
 terrain at 0.25 m cells that merges into a few thousand polygons peaks below 100 MiB (more polygons
 take more) and needs `max_cells` and `max_scratch_bytes` raised above their defaults. `cancel`
-frees everything at once, which takes a few milliseconds on a map of that size.
+frees everything at once, which takes a few milliseconds on a map of that size. That terrain takes about
+2.2 s natively. A work unit is normally below 1 µs and at most about 0.1 ms, but returning freed
+memory to the system can add one pause of 1 to 2 ms
+([measurements](reports/navigation-baker-evaluation.md#our-baker)).
 
 Every point of a ground polygon has a walkable surface within one cell sideways and
 `detail_max_error + cell_height` up or down, and a capsule of `radius + skin` and `height + skin`
