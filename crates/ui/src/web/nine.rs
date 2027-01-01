@@ -68,7 +68,7 @@ impl NineSliceUrls {
                 continue;
             }
             let Some(url) = make_object_url(img) else {
-                super::warn("could not create blob URL for 9-slice texture");
+                super::state::warn("could not create blob URL for 9-slice texture");
                 continue;
             };
             if let Some(old) = self.urls.insert(*h, CachedUrl { url: url.clone(), image: Arc::downgrade(img) }) {

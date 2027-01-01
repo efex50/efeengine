@@ -20,7 +20,7 @@ crates/audio
 ├── src
 │   ├── lib.rs          modules and re-exports
 │   ├── plugin.rs       AudioPlugin: backend choice, ring/queues/mixer wiring, `audio_events` PreUpdate, `audio_spatial` PostUpdate (2D and 3D independently), `audio_scripts_pump` PostUpdate, Shutdown
-│   ├── scripting.rs    `audio` host namespace: AudioScripts resource, mod asset handler (*.ogg/*.opus), ownership/limits/bus policy, pump, `audio.finished`
+│   ├── scripting.rs    `audio` host namespace: module docs & re-exports of `scripting/` (`state.rs`, `assets.rs`, `register.rs`, `pump.rs`, `tests.rs`)
 │   ├── scripting_3d.rs `audio.set_position_3d` host function (one-way import of `scripting.rs`, keeping `scripting.rs` from growing)
 │   ├── backend.rs      AudioBackend trait, OutputFormat, MixDrive, AudioOutput, AudioBackendCx, ManualMixer, AudioError
 │   ├── audio.rs        Audio resource: play/stop/volume/pan/fade/bus calls (commands), position, underruns
@@ -34,7 +34,7 @@ crates/audio
 │   ├── spatial.rs      2D Spatial / Rolloff (Inverse, Linear, Exponential) distance model, spatial_mix, AudioListener / AudioEmitter components, 2D state of `Audio`
 │   ├── spatial3d.rs    3D Spatial3D / ListenerPose3D, pure attenuation/pan/occlusion functions, AudioListener3D / AudioEmitter3D components, 3D state of `Audio`
 │   ├── ramp.rs         Ramp: the linear gain ramp of the mixer and the effects
-│   ├── mixer.rs        voices, buses (with effect slots), pan, fades, resampling, VoicePositions
+│   ├── mixer.rs        module docs & re-exports of `mixer/` (`voice.rs`, `state.rs`, `ops.rs`): voices, buses (with effect slots), pan, fades, resampling, VoicePositions
 │   ├── host.rs         MixerHost (commands -> mixer -> ring), MixerThread
 │   ├── ring.rs         lock-free SPSC f32 ring; underrun / output / played frame counters; `RawRingLayout` for an external reader
 │   └── decode/         Ogg demuxer, PcmStream/PcmDecoder traits, Opus and Vorbis decoders; opus_web.rs (wasm32: WebCodecs `OpusDecoder`/`WebOpus`) with its pure helpers in webcodecs_util.rs
