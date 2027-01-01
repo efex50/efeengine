@@ -455,6 +455,10 @@ fn session(engine: &Engine) -> (ClientStatus, Option<Vec2>, ClientStats) {
     (s.status(), own, s.stats())
 }
 
+fn client_tick(engine: &Engine) -> u32 {
+    engine.resources().get::<ClientSession<Input>>().expect("session").tick()
+}
+
 fn run_scenario(label: &str, mut world: World, proxy_summary: impl FnOnce()) {
     world.steer([Vec2::ZERO; 2]);
     let deadline = Instant::now() + JOIN_TIMEOUT;
@@ -474,11 +478,18 @@ fn run_scenario(label: &str, mut world: World, proxy_summary: impl FnOnce()) {
     let before = session(&world.clients[0]).1.expect("ann position");
     let on_server = positions(&world.server)["ann"];
     world.steer([Vec2::Y, -Vec2::Y]);
-    let mut reaction = 0;
+    // Counted in the client's own ticks: a frame in which its clock waits for the server has none.
+    let first_tick = client_tick(&world.clients[0]);
+    let mut frames = 0;
     while session(&world.clients[0]).1.expect("ann position") == before {
         world.frame();
-        reaction += 1;
-        assert!(reaction <= 3, "{label}: no predicted movement");
+        frames += 1;
+        let ticks = client_tick(&world.clients[0]).wrapping_sub(first_tick);
+        let stats = session(&world.clients[0]).2;
+        assert!(ticks <= 3 && frames <= 20, "{label}: no predicted movement after {ticks} ticks, {frames} frames: {stats:?}");
+    }
+    if frames > 3 {
+        println!("{label}: moved after {frames} frames, {:?}", session(&world.clients[0]).2);
     }
     assert_eq!(positions(&world.server)["ann"], on_server, "{label}: the server cannot know yet");
 
@@ -504,7 +515,7 @@ fn run_scenario(label: &str, mut world: World, proxy_summary: impl FnOnce()) {
     let step = SPEED * DT as f32;
     println!("=== {label} ===");
     proxy_summary();
-    println!("own player moved after {reaction} frame(s); largest step {largest_step:.2} units (a normal one is {step:.2})");
+    println!("own player moved after {frames} frame(s); largest step {largest_step:.2} units (a normal one is {step:.2})");
     for (name, (c, at_join)) in ["ann", "ben"].iter().zip(world.clients.iter().zip(joined)) {
         let stats = session(c).2;
         println!(
