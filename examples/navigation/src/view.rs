@@ -5,10 +5,11 @@ use efeengine_core::input::{KeyCode, MouseButton};
 use efeengine_core::math::{Mat4, Quat, Vec2, Vec3, vec2, vec3};
 use efeengine_core::prelude::*;
 use efeengine_core::render::{DebugDraw2D, RenderFrame};
-use efeengine_navigation::{NavDebugOptions, NavPoint, Navigation, emit_debug_2d, emit_debug_3d};
+use efeengine_navigation::{AgentProfile, NavDebugOptions, NavPoint, Navigation, emit_debug_2d, emit_debug_3d};
 use efeengine_render3d::contract::{Geometry, MaterialAsset, ModelAsset, ModelNode, ModelPart, Sphere};
 use efeengine_render3d::{Assets3D, DebugLines3D, DirectionalLight, fixtures};
 
+use crate::building3d::{self, Part, Shape};
 use crate::maps::{ASSAULT_WAYPOINTS, DUST2_WAYPOINTS, DemoScene};
 use crate::state::{DemoState, cycle_budget, point_2d, ray_hit_ground};
 
@@ -35,14 +36,34 @@ fn scaled_cube(hx: f32, hy: f32, hz: f32) -> Geometry {
 }
 
 fn add_box(assets: &mut Assets3D, hx: f32, hy: f32, hz: f32, color: [f32; 3]) -> MeshHandle {
+    add_geometry(assets, scaled_cube(hx, hy, hz), color)
+}
+
+fn add_geometry(assets: &mut Assets3D, geometry: Geometry, color: [f32; 3]) -> MeshHandle {
     let model = ModelAsset {
-        geometries: vec![scaled_cube(hx, hy, hz)],
+        geometries: vec![geometry],
         nodes: vec![ModelNode { parent: None, local: Mat4::IDENTITY.to_cols_array_2d() }],
         parts: vec![ModelPart { node: 0, geometry: 0, material: 0 }],
         materials: vec![mat_pbr(color, 0.85)],
         ..ModelAsset::default()
     };
     assets.add_model(model).expect("valid reference box")
+}
+
+/// A [`building3d::wedge`] mesh: a box whose top falls to its bottom towards `+Z`.
+fn add_wedge(assets: &mut Assets3D, hx: f32, hy: f32, hz: f32, color: [f32; 3]) -> MeshHandle {
+    let mut g = scaled_cube(hx, hy, hz);
+    let slope = vec3(0.0, hz, hy).normalize().to_array();
+    for v in &mut g.vertices {
+        if v.normal[1] > 0.5 {
+            v.normal = slope;
+        }
+        if v.position[1] > 0.0 && v.position[2] > 0.0 {
+            v.position[1] = -hy;
+        }
+    }
+    g.bounds = Sphere::of(&g.vertices);
+    add_geometry(assets, g, color)
 }
 
 fn spawn_box_3d(world: &mut World, scene: DemoScene, mesh: MeshHandle, pos: Vec3) {
@@ -63,6 +84,7 @@ fn camera_pose_3d(scene: DemoScene) -> (Vec3, Quat) {
         DemoScene::Ground3DRoom => (vec3(2.5, 22.0, 26.0), vec3(2.0, 0.0, 0.0)),
         DemoScene::Ground3DDust2 => (vec3(1.0, 62.0, 64.0), vec3(1.0, 0.0, 2.0)),
         DemoScene::Ground3DAssault => (vec3(0.0, 52.0, 54.0), vec3(0.0, 1.0, 2.0)),
+        DemoScene::Ground3DBuilding => (vec3(1.5, 15.0, 15.5), vec3(-1.6, 0.4, 0.4)),
         _ => (vec3(2.5, 22.0, 26.0), vec3(2.0, 0.0, 0.0)),
     };
     let forward = (target - eye).normalize();
@@ -82,6 +104,28 @@ fn camera_2d_params(scene: DemoScene) -> (Vec2, f32) {
     }
 }
 
+/// Reference meshes of the building. The upper floor and the bridge are only drawn as edges, so
+/// that the floor below them stays visible.
+fn building_meshes(assets: &mut Assets3D) -> Vec<(MeshHandle, Vec3)> {
+    let mut meshes = Vec::new();
+    for solid in building3d::solids() {
+        let color = match solid.part {
+            Part::UpperFloor | Part::Bridge => continue,
+            Part::Ground => [0.10, 0.13, 0.19],
+            Part::Stairs | Part::Ramp => [0.17, 0.20, 0.28],
+            Part::Wall | Part::InnerWall => [0.20, 0.15, 0.17],
+            Part::Beam => [0.28, 0.17, 0.10],
+        };
+        let half = (solid.max - solid.min) * 0.5;
+        let add = match solid.shape {
+            Shape::Box => add_box,
+            Shape::Wedge => add_wedge,
+        };
+        meshes.push((add(assets, half.x, half.y, half.z, color), solid.min + half));
+    }
+    meshes
+}
+
 pub fn install(engine: &mut Engine) {
     // 3D reference meshes (dark slate so bright debug lines stay unmistakable).
     let (room_slab, pillar, mud_3d, alcove_3d, map_floor_d2, map_floor_as, wp_pad) = {
@@ -96,6 +140,8 @@ pub fn install(engine: &mut Engine) {
             add_box(assets, 0.35, 0.12, 0.35, [0.20, 0.26, 0.36]),
         )
     };
+
+    let building = building_meshes(engine.resources_mut().get_mut::<Assets3D>().expect("Assets3D"));
 
     let initial_scene = engine.resources().get::<DemoState>().map_or(DemoScene::Ground3DRoom, |s| s.scene);
     let (eye, rot) = camera_pose_3d(initial_scene);
@@ -143,6 +189,10 @@ pub fn install(engine: &mut Engine) {
         spawn_box_3d(world, DemoScene::Ground3DAssault, wp_pad, vec3(wp[0], wp[1] - 0.12, wp[2]));
     }
 
+    for (mesh, position) in building {
+        spawn_box_3d(world, DemoScene::Ground3DBuilding, mesh, position);
+    }
+
     // TopDown2D room floor, central obstacle hole, mud patch and annex room.
     spawn_sprite_2d(world, DemoScene::TopDown2DColliders, Vec2::ZERO, Vec2::splat(20.0), [0.10, 0.14, 0.20, 1.0], 0);
     spawn_sprite_2d(world, DemoScene::TopDown2DRoom, vec2(0.0, 0.0), vec2(20.0, 20.0), [0.10, 0.14, 0.20, 1.0], 0);
@@ -181,6 +231,7 @@ fn handle_input(cx: &mut Ctx<'_>) {
         (KeyCode::Key4, DemoScene::TopDown2DRoom),
         (KeyCode::Key5, DemoScene::Platform2DArena),
         (KeyCode::Key6, DemoScene::TopDown2DColliders),
+        (KeyCode::Key8, DemoScene::Ground3DBuilding),
     ] {
         if cx.input.just_pressed(key) {
             new_scene = Some(scene);
@@ -242,7 +293,11 @@ fn handle_input(cx: &mut Ctx<'_>) {
             } else {
                 let cam = frame.d3.camera.as_ref()?;
                 let ray = cam.screen_ray(vec2(mx, my))?;
-                let hit = ray_hit_ground(ray.origin, ray.direction, 0.0)?;
+                let hit = if scene == DemoScene::Ground3DBuilding {
+                    building3d::pick(ray.origin, ray.direction)?
+                } else {
+                    ray_hit_ground(ray.origin, ray.direction, 0.0)?
+                };
                 Some((set_start, NavPoint::Three(hit)))
             }
         })()
@@ -328,6 +383,7 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
 
     let marker_radius = match scene {
         DemoScene::Ground3DDust2 | DemoScene::Ground3DAssault => 1.0,
+        DemoScene::Ground3DBuilding => 0.3,
         _ => 0.45,
     };
     let mut opts = if scene.mode().is_3d() {
@@ -345,6 +401,10 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
                 // Do NOT change `lines.on_top`: leave depth-testing policy to the game.
                 if let Ok(s) = emit_debug_3d(&nav, map, &opts, lines) {
                     st = s;
+                }
+                if scene == DemoScene::Ground3DBuilding {
+                    draw_building_edges(lines);
+                    draw_agent_capsule(lines, start);
                 }
                 draw_diamond_3d(lines, start, marker_radius * 1.15, [0.10, 1.0, 0.30, 1.0]);
                 draw_diamond_3d(lines, goal, marker_radius * 1.15, [1.0, 0.22, 0.14, 1.0]);
@@ -370,6 +430,41 @@ fn sync_view_and_debug_draw(cx: &mut Ctx<'_>) {
 
     if let Some(state) = cx.resources.get_mut::<DemoState>() {
         state.debug_stats = stats;
+    }
+}
+
+/// Edges of the building's solids in a muted colour.
+fn draw_building_edges(lines: &mut DebugLines3D) {
+    for solid in building3d::solids() {
+        for [a, b] in solid.edges() {
+            lines.line(a, b, [0.20, 0.24, 0.34, 1.0]);
+        }
+    }
+}
+
+/// Wire capsule of the agent's size, standing on `feet`.
+fn draw_agent_capsule(lines: &mut DebugLines3D, feet: NavPoint) {
+    const SEGMENTS: usize = 12;
+    let (Some(feet), profile) = (feet.as_three(), AgentProfile::ground_default()) else { return };
+    let (r, color) = (profile.radius, [0.10, 1.0, 0.30, 1.0]);
+    let (low, high) = (feet + Vec3::Y * r, feet + Vec3::Y * (profile.height - r));
+    for i in 0..SEGMENTS {
+        let angle = |i: usize| i as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        let side = |i: usize| vec3(angle(i).cos(), 0.0, angle(i).sin()) * r;
+        lines.line(low + side(i), low + side(i + 1), color);
+        lines.line(high + side(i), high + side(i + 1), color);
+        if i % (SEGMENTS / 4) == 0 {
+            lines.line(low + side(i), high + side(i), color);
+        }
+        // Two half circles over and under the cylinder.
+        for (center, up) in [(low, -r), (high, r)] {
+            for across in [Vec3::X, Vec3::Z] {
+                let at = |i: usize| center + across * (angle(i).cos() * r) + Vec3::Y * (angle(i).sin() * up);
+                if i < SEGMENTS / 2 {
+                    lines.line(at(i), at(i + 1), color);
+                }
+            }
+        }
     }
 }
 

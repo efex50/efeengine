@@ -3,9 +3,12 @@
 //! Demonstrates all three modes (`Ground3D`, `TopDown2D`, `Platform2D`) using authored convex
 //! polygon rooms with holes, copied Dust2 and Assault waypoint graphs, live A* search frontier
 //! and closed-state visualization, layer toggling, and request scheduler budget telemetry.
+//! One scene bakes a two-floor building from 3D triangles ([`building3d`]).
 
+pub mod building3d;
 mod collider_room;
 pub mod controls;
+mod ground3d_hash;
 pub mod hud;
 pub mod maps;
 pub mod state;
