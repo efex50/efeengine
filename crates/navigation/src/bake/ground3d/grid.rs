@@ -39,8 +39,12 @@ pub struct SolidSpan {
     pub walkable: bool,
     /// Whether the top surface came from a non-horizontal sloped triangle (`|ny| < |n|`).
     pub sloped: bool,
-    /// Whether the bottom of this solid interval has a downward-facing (`n.y < 0`) face.
-    pub bottom_downward: bool,
+    /// Lowest height of the walkable top surface inside the cell; the surface covers
+    /// `[surf_min_q, y_max_q]`.
+    pub surf_min_q: i32,
+    /// Sum over the source faces of this interval that cover the cell centre: `+1` for a face that
+    /// points up, `-1` for one that points down (two-sided and vertical faces count `0`).
+    pub winding: i16,
     /// Bitmask of horizontal outward wall directions contributed by steep faces in this interval.
     pub wall_mask: u8,
     /// Minimum local X offset (in quanta, `0..=cell_size_q`) covered by the walkable top surface.
@@ -58,18 +62,39 @@ pub struct SolidSpan {
 impl SolidSpan {
     /// Merge `other` into `self` when their vertical intervals overlap or touch (`<= 1` quantum).
     pub fn merge_with(&mut self, other: Self) {
-        if other.y_min_q < self.y_min_q {
-            self.y_min_q = other.y_min_q;
-            self.bottom_downward = other.bottom_downward;
-        } else if other.y_min_q == self.y_min_q {
-            self.bottom_downward |= other.bottom_downward;
-        }
+        // Two walkable surfaces that meet are one surface: its height range and its horizontal
+        // coverage are the union.
+        let joined = self.walkable && other.walkable && surfaces_meet(self.surf_min_q, self.y_max_q, other.surf_min_q, other.y_max_q);
+        // The other side's top wins: it is higher, or it is the only walkable one at this height.
+        let take_top = other.y_max_q > self.y_max_q || (other.y_max_q == self.y_max_q && other.walkable && !self.walkable);
 
+        self.y_min_q = self.y_min_q.min(other.y_min_q);
+        self.winding = self.winding.saturating_add(other.winding);
         self.wall_mask |= other.wall_mask;
 
-        if other.y_max_q > self.y_max_q {
+        if joined {
+            self.surf_min_q = self.surf_min_q.min(other.surf_min_q);
+            self.top_x0 = self.top_x0.min(other.top_x0);
+            self.top_x1 = self.top_x1.max(other.top_x1);
+            self.top_z0 = self.top_z0.min(other.top_z0);
+            self.top_z1 = self.top_z1.max(other.top_z1);
+            self.sloped |= other.sloped;
+            if take_top {
+                self.y_max_q = other.y_max_q;
+                self.walk_y_q = other.walk_y_q;
+                self.area = other.area;
+                self.top_source_id = other.top_source_id;
+            } else if other.y_max_q == self.y_max_q {
+                self.walk_y_q = self.walk_y_q.max(other.walk_y_q);
+                if (other.area, other.top_source_id) < (self.area, self.top_source_id) {
+                    self.area = other.area;
+                    self.top_source_id = other.top_source_id;
+                }
+            }
+        } else if take_top {
             self.y_max_q = other.y_max_q;
             self.walk_y_q = other.walk_y_q;
+            self.surf_min_q = other.surf_min_q;
             self.area = other.area;
             self.walkable = other.walkable;
             self.sloped = other.sloped;
@@ -78,32 +103,13 @@ impl SolidSpan {
             self.top_z0 = other.top_z0;
             self.top_z1 = other.top_z1;
             self.top_source_id = other.top_source_id;
-        } else if other.y_max_q == self.y_max_q {
-            if other.walkable && !self.walkable {
-                self.walkable = true;
-                self.walk_y_q = other.walk_y_q;
-                self.area = other.area;
-                self.sloped = other.sloped;
-                self.top_x0 = other.top_x0;
-                self.top_x1 = other.top_x1;
-                self.top_z0 = other.top_z0;
-                self.top_z1 = other.top_z1;
-                self.top_source_id = other.top_source_id;
-            } else if other.walkable && self.walkable {
-                // Union horizontal coverage so adjacent coplanar floor triangles merge cleanly.
-                self.top_x0 = self.top_x0.min(other.top_x0);
-                self.top_x1 = self.top_x1.max(other.top_x1);
-                self.top_z0 = self.top_z0.min(other.top_z0);
-                self.top_z1 = self.top_z1.max(other.top_z1);
-                self.walk_y_q = self.walk_y_q.max(other.walk_y_q);
-                self.sloped |= other.sloped;
-                if (other.area, other.top_source_id) < (self.area, self.top_source_id) {
-                    self.area = other.area;
-                    self.top_source_id = other.top_source_id;
-                }
-            }
         }
     }
+}
+
+/// Whether two height ranges overlap or are at most one quantum apart.
+pub(super) fn surfaces_meet(a_lo: i32, a_hi: i32, b_lo: i32, b_hi: i32) -> bool {
+    i64::from(a_lo.max(b_lo)) <= i64::from(a_hi.min(b_hi)) + 1
 }
 
 /// Fixed-size block of columns belonging to one global tile coordinate.

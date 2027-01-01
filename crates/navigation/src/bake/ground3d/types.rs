@@ -109,6 +109,19 @@ impl Triangle3 {
 }
 
 /// Physical profile and voxelization settings for 3D ground generation (design section 8.1).
+///
+/// What the baked mesh promises for every point of every polygon (cell = `cell_size`):
+///
+/// - Height: a walkable source surface lies within one cell sideways and within
+///   `detail_max_error + cell_height` up or down.
+/// - Body clearance: somewhere between that height and the lift below, a capsule of `radius + skin`
+///   and `height + skin` stands there without touching the source geometry. Moving between two
+///   neighboring cells is swept clear too.
+/// - Lift: on stairs the capsule rests at most `max_step + cell_size` above the polygon (on slopes
+///   additionally what the slope makes a capsule rise).
+/// - Ledges: there is no ledge closer than `radius + skin`. The other way round, ground closer than
+///   `radius + skin + 2 * sqrt(2) * cell_size` to an obstacle or ledge may be missing
+///   (see [`BakedMap::max_clearance_loss`](crate::BakedMap)).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundBakeSettings {
     /// Physical agent dimensions, step limits, slope limit and collision skin.
@@ -197,6 +210,11 @@ impl Default for GroundBakeSettings {
 }
 
 /// Raw authored input for 3D ground navigation map generation.
+///
+/// See [`GroundBakeSettings`] for what the baked mesh guarantees about these triangles. A closed
+/// solid with outward faces keeps no floor inside: a floor area is removed when all of it is inside,
+/// every side of it meets solid matter and some side meets a wall from behind. Faces outside
+/// `bounds` are not part of the input.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GroundInput {
     /// Source triangles with area IDs, roles and winding flags.
@@ -376,7 +394,7 @@ impl GroundSettingsQ {
 
         let (cos_max_slope_sq_q60, tan_max_slope_q30) = deterministic_slope_thresholds(f64::from(p.max_slope_radians));
 
-        let loss = ((cell_size_q as f64) * std::f64::consts::SQRT_2 + 1.0) / qpu;
+        let loss = ((cell_size_q as f64) * (2.0 * std::f64::consts::SQRT_2) + 1.0) / qpu;
         let max_clearance_loss_bits = normalize_f32_bits(loss as f32);
 
         Ok(Self {
@@ -421,7 +439,9 @@ impl GroundSettingsQ {
         }
     }
 
-    /// Conservative upper bound on lost horizontal clearance beyond `radius + skin` in world units.
+    /// Conservative upper bound on lost horizontal clearance beyond `radius + skin` in world units:
+    /// `2 * sqrt(2) * cell_size` (the diagonals of the agent's cell and of the obstacle's cell) plus
+    /// one quantum.
     pub fn max_clearance_loss(self) -> f32 {
         f32::from_bits(self.max_clearance_loss_bits)
     }

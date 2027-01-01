@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use efeengine_platform::time::Instant;
 
-use crate::bake::ground3d::grid::{SolidSpan, SparseSpanGrid};
+use crate::bake::ground3d::grid::{SolidSpan, SparseSpanGrid, surfaces_meet};
 use crate::bake::ground3d::memory::{check_scratch, reserve_growth};
 use crate::bake::ground3d::types::GroundSettingsQ;
 use crate::bake::tiles::{TileCoord, div_floor_i64};
@@ -35,8 +35,11 @@ pub struct WalkSpan {
     pub walk_y_q: i32,
     /// Optional ceiling bottom height in quanta directly above this span.
     pub ceiling_y_q: Option<i32>,
-    /// `true` when the ceiling span above has a downward-facing bottom (`n.y < 0`).
-    pub ceiling_downward: bool,
+    /// Lowest height of the top surface inside the cell; the surface covers `[surf_min_q, y_max_q]`.
+    pub surf_min_q: i32,
+    /// `true` when a line from this span straight up leaves more closed solids than it enters, so
+    /// the span lies inside one.
+    pub enclosed: bool,
     /// Area ID (`0..32`).
     pub area: u8,
     /// Whether this surface came from a non-horizontal sloped triangle.
@@ -51,6 +54,9 @@ pub struct WalkSpan {
     pub solid_idx: u16,
     /// Connected walkable neighbor IDs in [`CARDINAL_DIRS`] order (`NO_SPAN` if blocked/disconnected).
     pub neighbors: [u32; 4],
+    /// `true` when on some side the top surface ends inside the cell and there is no neighbor, so
+    /// the support has a ledge inside this cell. Set after linking.
+    pub open_edge: bool,
     /// Whether this span remains alive (not filtered as a narrow curb, hollow interior or eroded).
     pub alive: bool,
 }
@@ -128,13 +134,6 @@ impl WalkGrid {
                 continue;
             }
             let dy = (i64::from(b.walk_y_q) - i64::from(a.walk_y_q)).abs();
-            if dy > settings.climb_q {
-                let a_solid = self.solid_column(a.cx, a.cz)[usize::from(a.solid_idx)];
-                let b_solid = self.solid_column(b.cx, b.cz)[usize::from(b.solid_idx)];
-                if i64::from(a_solid.y_min_q.max(b_solid.y_min_q)) > i64::from(a.y_max_q.min(b.y_max_q)) + 1 {
-                    continue;
-                }
-            }
             if best.is_none_or(|(bdy, bid)| dy < bdy || (dy == bdy && (cand_id as u32) < bid)) {
                 best = Some((dy, cand_id as u32));
             }
@@ -267,9 +266,12 @@ impl BuildWalkSpansJob {
                     let bytes = wg.memory_bytes_estimate();
                     reserve_growth(&mut wg.spans, count, bytes, self.limits)?;
                     let col = &wg.solid.tile(raw_idx).columns[col_idx];
+                    // Winding of everything above the current solid span.
+                    let mut above: i32 = col.iter().map(|span| i32::from(span.winding)).sum();
                     let start = wg.spans.len();
                     let mut count = 0u16;
                     for (si, s) in col.iter().enumerate() {
+                        above -= i32::from(s.winding);
                         if !s.walkable {
                             continue;
                         }
@@ -295,7 +297,8 @@ impl BuildWalkSpansJob {
                             y_max_q: s.y_max_q,
                             walk_y_q: s.walk_y_q,
                             ceiling_y_q: next.map(|n| n.y_min_q),
-                            ceiling_downward: next.is_some_and(|n| n.bottom_downward),
+                            surf_min_q: s.surf_min_q,
+                            enclosed: above > 0,
                             area: s.area,
                             sloped: s.sloped,
                             top_x0: s.top_x0,
@@ -304,6 +307,7 @@ impl BuildWalkSpansJob {
                             top_z1: s.top_z1,
                             solid_idx: si as u16,
                             neighbors: [NO_SPAN; 4],
+                            open_edge: false,
                             alive: true,
                         });
                         count = count.saturating_add(1);
@@ -353,6 +357,7 @@ impl BuildWalkSpansJob {
                         }
                     }
                     wg.spans[span_idx].neighbors = links;
+                    wg.spans[span_idx].open_edge = has_open_edge(wg.spans[span_idx], self.settings.cell_size_q as u32);
                     span_idx += 1;
                     self.work_done += 1;
                     remaining -= 1;
@@ -414,6 +419,7 @@ impl BuildWalkSpansJob {
                                 wg.spans[span_idx].neighbors[dir] = NO_SPAN;
                             }
                         }
+                        wg.spans[span_idx].open_edge = has_open_edge(wg.spans[span_idx], self.settings.cell_size_q as u32);
                     }
                     span_idx += 1;
                     self.work_done += 1;
@@ -463,7 +469,25 @@ fn can_step_between(a: WalkSpan, b: WalkSpan, dir: usize, settings: GroundSettin
         return true;
     }
     // Allow continuous walkable slopes even at coarse cell sizes where `cs * tan(slope) > max_step`.
-    a.sloped && b.sloped && dy <= max_slope_dy && touches_cell_edge(a, dir, side) && touches_cell_edge(b, OPPOSITE_DIR[dir], side)
+    // A continuous surface has the same heights on the common edge of the two cells.
+    a.sloped
+        && b.sloped
+        && dy <= max_slope_dy
+        && touches_cell_edge(a, dir, side)
+        && touches_cell_edge(b, OPPOSITE_DIR[dir], side)
+        && surfaces_meet(a.surf_min_q, a.y_max_q, b.surf_min_q, b.y_max_q)
+}
+
+/// Whether two linked spans may share a corner height: their surfaces meet, or their heights differ
+/// by at most half of the allowed detail error. Across a stair riser they do not.
+pub(super) fn smooth(a: &WalkSpan, b: &WalkSpan, detail_max_error_q: i32) -> bool {
+    surfaces_meet(a.surf_min_q, a.y_max_q, b.surf_min_q, b.y_max_q)
+        || (i64::from(a.walk_y_q) - i64::from(b.walk_y_q)).abs() <= i64::from(detail_max_error_q) / 2
+}
+
+/// [`WalkSpan::open_edge`] of a linked span.
+fn has_open_edge(span: WalkSpan, side: u32) -> bool {
+    (0..4).any(|dir| span.neighbors[dir] == NO_SPAN && !touches_cell_edge(span, dir, side))
 }
 
 pub(super) fn touches_cell_edge(span: WalkSpan, dir: usize, side: u32) -> bool {

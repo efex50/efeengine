@@ -564,10 +564,11 @@ fn clip_tri_to_cell(
         y_min_q,
         y_max_q,
         walk_y_q,
+        surf_min_q: y_min_q,
+        winding: centre_winding(tri, n, x0 + x1, z0 + z1),
         area: tri.area,
         walkable,
         sloped,
-        bottom_downward: n.1 < 0,
         wall_mask,
         top_x0: top_x0.min(cs_u),
         top_x1: top_x1.min(cs_u),
@@ -575,6 +576,32 @@ fn clip_tri_to_cell(
         top_z1: top_z1.min(cs_u),
         top_source_id: tri.source_id,
     })
+}
+
+/// [`SolidSpan::winding`] of one triangle for the cell with the doubled centre `(x2, z2)`.
+///
+/// Coverage is half open: a centre on an edge belongs to the triangle that a point moved by a tiny
+/// `(e, -e^2)` would lie in. So two triangles of one face that share an edge or a vertex count a
+/// centre exactly once, with any winding order.
+///
+/// A triangle that covers the centre is never dropped by the clip in `clip_tri_to_cell`: the centre
+/// is strictly inside the cell, so the part of the triangle in the cell has points on both sides of
+/// it on both axes. Only explicit bounds remove faces; geometry outside them is not part of the input.
+fn centre_winding(tri: NormalizedTri, n: (i128, i128, i128), x2: i128, z2: i128) -> i16 {
+    if tri.is_two_sided() || n.1 == 0 {
+        return 0;
+    }
+    // Order the corners so that the inside is on the positive side of every edge.
+    let v = if n.1 > 0 { [tri.a, tri.b, tri.c] } else { [tri.a, tri.c, tri.b] };
+    let v = v.map(|p| (i128::from(p.x) * 2, i128::from(p.z) * 2));
+    for (p, q) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+        let side = orient_xz(p.0, p.1, q.0, q.1, x2, z2);
+        let owns_edge = q.1 > p.1 || (q.1 == p.1 && q.0 > p.0);
+        if side < 0 || (side == 0 && !owns_edge) {
+            return 0;
+        }
+    }
+    if n.1 > 0 { 1 } else { -1 }
 }
 
 fn orient_xz(ax: i128, az: i128, bx: i128, bz: i128, px: i128, pz: i128) -> i128 {
@@ -616,4 +643,54 @@ fn plane_y_doubled(a: crate::units::QPoint, n: (i128, i128, i128), x2: i128, z2:
     }
     let q = div_floor_i128(num + den / 2, den);
     i128::from(a.y) + q
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::QPoint;
+
+    fn tri(a: (i32, i32), b: (i32, i32), c: (i32, i32)) -> NormalizedTri {
+        let v = |p: (i32, i32)| QPoint::new(p.0, 0, p.1);
+        NormalizedTri { a: v(a), b: v(b), c: v(c), area: 0, role: 0, flags: 0, walkable: true, source_id: 0 }
+    }
+
+    /// A 6 x 6 grid of squares with both diagonals in turn, cell centres on the shared edges and
+    /// vertices: every centre is counted exactly once, whatever the winding.
+    #[test]
+    fn centre_coverage_counts_shared_edges_and_vertices_once() {
+        const CS: i32 = 10;
+        for (origin, step) in [(5, 10), (0, 10), (5, 15)] {
+            let mut tris = Vec::new();
+            for i in 0..6 {
+                for j in 0..6 {
+                    let (x0, z0) = (origin + i * step, origin + j * step);
+                    let (x1, z1) = (x0 + step, z0 + step);
+                    let (a, b, c, d) = ((x0, z0), (x1, z0), (x1, z1), (x0, z1));
+                    if (i + j) % 2 == 0 {
+                        tris.extend([tri(a, b, c), tri(a, c, d)]);
+                    } else {
+                        tris.extend([tri(a, b, d), tri(b, c, d)]);
+                    }
+                }
+            }
+            // Turn every third triangle over, so both winding orders meet on shared edges.
+            for t in tris.iter_mut().step_by(3) {
+                std::mem::swap(&mut t.b, &mut t.c);
+            }
+            let end = origin + 6 * step;
+            for cx in -1..=(end / CS) {
+                for cz in -1..=(end / CS) {
+                    let (x2, z2) = (i128::from(2 * cx * CS + CS), i128::from(2 * cz * CS + CS));
+                    let count: i16 = tris.iter().map(|&t| centre_winding(t, t.normal_i128(), x2, z2).abs()).sum();
+                    let inside = |v2: i128| v2 > i128::from(2 * origin) && v2 < i128::from(2 * end);
+                    if inside(x2) && inside(z2) {
+                        assert_eq!(count, 1, "cell ({cx}, {cz}), origin {origin}, step {step}");
+                    } else {
+                        assert!(count <= 1, "cell ({cx}, {cz})");
+                    }
+                }
+            }
+        }
+    }
 }

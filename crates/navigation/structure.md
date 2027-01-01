@@ -64,7 +64,8 @@ src/
 │   │   ├── grid.rs     # Sparse storage buckets and layered solid spans
 │   │   ├── raster.rs   # Extent preflight and triangle-cell intersections
 │   │   ├── spans.rs    # Headroom, reciprocal neighbors and tread-depth probes
-│   │   ├── clearance.rs  # Hollow-solid filter, erosion and connected components
+│   │   ├── clearance.rs  # Floors inside closed solids, erosion and connected components
+│   │   ├── footprint.rs  # Resumable disc check of the erosion: links, headroom and lift, with its proof
 │   │   ├── mesh.rs     # Rectangle assembly, seam portals and topology validation
 │   │   ├── mesh_ops.rs # Height checks, reciprocal validation and link snapping
 │   │   ├── mesh_finalize.rs # Canonical transitions, ranges and immutable mesh assembly
@@ -156,6 +157,7 @@ tests/
 ├── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
 ├── fixtures/ground3d/   # Shared triangle fixtures, bake helpers and standing-clearance checks
 ├── ground3d.rs         # Indoor fixtures, layers, link roles, budgets and asset round trip
+├── ground3d_clearance.rs # Stairs, beams over a riser, ramp seams, sloped ceilings, solids and extreme radii
 ├── ground3d_review.rs  # Coordinates, border walls, headroom, ledges, limits and cancellation
 ├── ground3d_random.rs  # 72 seeded random scenes judged by `fixtures/ground3d/{scenes,judge,judge_geom}.rs`, with planted-fault checks of the judge
 ├── ground3d_seams.rs   # Diagonal and signed-coordinate seams

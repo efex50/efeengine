@@ -288,6 +288,13 @@ vertical surfaces from becoming walking surfaces. The default span cap is 64 per
 that exceeds the cap returns an error. The mesh uses convex rectangles or triangle pairs.
 `detail_max_error` controls rectangle merging against sampled cell heights.
 
+Every point of a ground polygon has a walkable surface within one cell sideways and
+`detail_max_error + cell_height` up or down, and a capsule of `radius + skin` and `height + skin`
+can stand and move there. On stairs it rests at most `max_step + cell_size` above the polygon. No
+ledge is closer than `radius + skin`. In exchange, ground within
+`radius + skin + 2 * sqrt(2) * cell_size` of an obstacle may be missing; `max_clearance_loss`
+reports the part beyond `radius + skin`. A closed solid with outward faces keeps no floor inside.
+
 Voxel resolution can close borderline passages and omit thin walkable ledges. The result
 approximates curved edges and surface height. The bake targets static ground and explicit
 links. Arbitrary gravity, climbing, swimming and flight need separate movement logic or links.

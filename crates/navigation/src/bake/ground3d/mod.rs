@@ -1,6 +1,7 @@
 //! Steppable 3D ground navigation map builder implementing [`BakeKernel`] (WP6).
 
 pub mod clearance;
+mod footprint;
 pub mod grid;
 pub mod hash;
 mod math;

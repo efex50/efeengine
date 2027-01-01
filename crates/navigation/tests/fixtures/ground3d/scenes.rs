@@ -108,6 +108,9 @@ struct Gen {
     mesh: MeshBuilder,
     solids: Vec<Solid>,
     separated: Vec<Wall>,
+    /// Steepest walkable top of the tilted slabs, as a tangent.
+    slab_slope: f64,
+    max_slope: f64,
     offset: P,
     size: [f64; 2],
     /// Grid-aligned seed: coordinates snap to this step and yaws are zero.
@@ -305,6 +308,10 @@ impl Gen {
             let low = self.rng.range(1.0, 2.4);
             let thickness = self.rng.range(0.05, 0.25);
             let tilt = if self.rng.below(2) == 0 { 0.0 } else { self.rng.range(0.1, 0.8) };
+            let slope = tilt / (2.0 * hx);
+            if slope <= self.max_slope {
+                self.slab_slope = self.slab_slope.max(slope);
+            }
             let ring = |dy: f64| {
                 [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)]
                     .map(|(u, v)| Self::local(o, yaw, u, v, low + dy + tilt * (u + hx) / (2.0 * hx)))
@@ -413,7 +420,9 @@ pub fn scene(kind: u32, seed: u64) -> Scene {
     if let Some(s) = snap {
         size = size.map(|v| (v / s).round() * s);
     }
-    let mut g = Gen { rng, mesh: MeshBuilder::new(), solids: Vec::new(), separated: Vec::new(), offset, size, snap };
+    let max_slope = f64::from(settings.profile.max_slope_radians).tan();
+    let mut g =
+        Gen { rng, mesh: MeshBuilder::new(), solids: Vec::new(), separated: Vec::new(), slab_slope: 0.0, max_slope, offset, size, snap };
     // The slab's first face is its top: source ids 1 and 2.
     let ring = |y| [[0.0, y, 0.0], [size[0], y, 0.0], [size[0], y, size[1]], [0.0, y, size[1]]];
     let (top, bottom) = (ring(0.0), ring(-0.3));
@@ -454,7 +463,9 @@ pub fn scene(kind: u32, seed: u64) -> Scene {
     let tol_v = f64::from(settings.detail_max_error) + ch + 4.0 / 1024.0;
     let chained = matches!(kind, 2 | 3 | 7 | 8 | 9 | 11);
     let radius = f64::from(p.radius) + f64::from(p.skin);
-    let slack = if chained { 1.2 * (radius + 2.0 * cs) } else { 0.0 };
+    // Walkable ground falls by its slope over the radius without any ledge. `1.2` is above the
+    // tangent of every ramp; a scene with only tilted slabs uses the slope it really has.
+    let slack = if chained { 1.2 } else { g.slab_slope } * (radius + 2.0 * cs);
     let floor = Floor {
         x0: offset[0],
         z0: offset[2],

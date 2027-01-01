@@ -1,7 +1,7 @@
 //! Height interpolation, portal pairing, per-item validation and BVH-accelerated 3D link
 //! snapping helpers for [`GroundMeshAssembleJob`](crate::bake::ground3d::mesh::GroundMeshAssembleJob).
 
-use crate::bake::ground3d::spans::{NO_SPAN, WalkGrid};
+use crate::bake::ground3d::spans::{NO_SPAN, WalkGrid, smooth};
 use crate::bake::types::BakeError;
 use crate::error::TopologyError;
 use crate::geometry::distance::{dist_sq_qpoint, point_to_aabb_within_extent};
@@ -34,8 +34,9 @@ pub(crate) fn lerp_edge_y(a: QPoint, b: QPoint, px: i32, pz: i32) -> i32 {
 }
 
 /// Compute layer-safe canonical height of grid corner `(vx, vz)` by BFS over the connected
-/// walkable spans among the 4 cells incident to `(vx, vz)`.
-pub(crate) fn compute_corner_height(wg: &WalkGrid, seed: u32, vx: i64, vz: i64) -> (i32, u32) {
+/// walkable spans among the 4 cells incident to `(vx, vz)`. Only links over a continuous surface
+/// are followed (see [`smooth`]), so each side of a stair riser gets its own height.
+pub(crate) fn compute_corner_height(wg: &WalkGrid, seed: u32, vx: i64, vz: i64, detail_max_error_q: i32) -> (i32, u32) {
     let mut visited = [NO_SPAN; 4];
     let mut v_len = 0usize;
     let mut stack = [seed, NO_SPAN, NO_SPAN, NO_SPAN];
@@ -60,7 +61,7 @@ pub(crate) fn compute_corner_height(wg: &WalkGrid, seed: u32, vx: i64, vz: i64) 
                 continue;
             }
             let sn = wg.spans[nb as usize];
-            if in_quad(sn.cx, sn.cz) && !visited[..v_len].contains(&nb) && s_len < 4 {
+            if in_quad(sn.cx, sn.cz) && smooth(&su, &sn, detail_max_error_q) && !visited[..v_len].contains(&nb) && s_len < 4 {
                 stack[s_len] = nb;
                 s_len += 1;
             }

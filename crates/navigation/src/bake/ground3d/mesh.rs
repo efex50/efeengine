@@ -211,7 +211,8 @@ impl GroundMeshAssembleJob {
                         let s = self.grid.spans[cursor];
                         // Corner offsets: 0=(0,0), 1=(0,1), 2=(1,1), 3=(1,0).
                         for (ci, &(ox, oz)) in [(0i64, 0i64), (0, 1), (1, 1), (1, 0)].iter().enumerate() {
-                            let (y, _) = compute_corner_height(&self.grid, cursor as u32, s.cx + ox, s.cz + oz);
+                            let detail = self.input.settings().detail_max_error_q;
+                            let (y, _) = compute_corner_height(&self.grid, cursor as u32, s.cx + ox, s.cz + oz, detail);
                             heights[ci] = y;
                         }
                     }

@@ -1,27 +1,22 @@
-//! Global hollow-solid island filtering, exact Euclidean radius erosion (Dial bucket queue
-//! with `BinaryHeap` fallback for huge radii) and connected-region flood-fill keeping small platforms.
+//! Global removal of floors inside closed solids, radius erosion (a disc check per span, see
+//! `footprint.rs`) and connected-region flood-fill keeping small platforms.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::VecDeque;
 
 use efeengine_platform::time::Instant;
 
-use crate::bake::ground3d::grid::{WALL_AMBIGUOUS, WALL_NEG_X, WALL_NEG_Z, WALL_POS_X, WALL_POS_Z};
-use crate::bake::ground3d::memory::{check_scratch, reserve_growth};
-use crate::bake::ground3d::spans::{CARDINAL_DIRS, NO_SPAN, WalkGrid, touches_cell_edge};
+use crate::bake::ground3d::footprint::FootprintCheck;
+use crate::bake::ground3d::grid::{WALL_NEG_X, WALL_NEG_Z, WALL_POS_X, WALL_POS_Z};
+use crate::bake::ground3d::spans::{CARDINAL_DIRS, NO_SPAN, WalkGrid, WalkSpan};
 use crate::bake::ground3d::types::GroundSettingsQ;
 use crate::bake::types::{BakeError, BakeLimits};
-
-/// Maximum bucket count threshold before switching from Dial buckets to `BinaryHeap`.
-const MAX_DIAL_RADIUS_CELLS: u32 = 48;
 
 enum Phase {
     Initialize { cursor: usize },
     HollowScan { cursor: usize },
     HollowBfs { scan_cursor: usize },
     HollowApply { scan_cursor: usize },
-    ErodeSeed { cursor: usize },
-    ErodeRelax,
+    Erode { cursor: usize, started: bool },
     ErodeApply { cursor: usize },
     RegionScan { cursor: usize },
     RegionBfs { scan_cursor: usize, region_id: u32 },
@@ -29,28 +24,25 @@ enum Phase {
     Done,
 }
 
-enum ErodeQueue {
-    Dial { buckets: Vec<Vec<(u32, i32, i32)>>, cur: usize },
-    Heap(BinaryHeap<Reverse<(u64, u32, i32, i32)>>),
-}
-
 /// Resumable filter removing hollow-solid interior islands, eroding agent radius, and labelling
 /// connected walkable regions (keeping small isolated platforms when `min_region_cells == 0`).
 pub struct ClearanceAndRegionsJob {
     settings: GroundSettingsQ,
-    limits: BakeLimits,
     grid: Option<WalkGrid>,
     /// Pre-erosion visited flags for hollow-solid detection.
     visited: Vec<bool>,
     bfs_queue: VecDeque<u32>,
     comp_nodes: Vec<u32>,
-    comp_hollow: bool,
-    /// Per-span exact erosion flag.
+    /// Whether every span of the component lies inside a closed solid.
+    comp_enclosed: bool,
+    /// Whether every border of the component meets solid matter.
+    comp_walled: bool,
+    /// Whether some border of the component meets a wall from behind.
+    comp_back_face: bool,
+    /// Per-span erosion flag.
     eroded: Vec<bool>,
-    /// Best squared cell offset distance seen per span during erosion propagation.
-    best_d2: Vec<u64>,
-    erode_queue: ErodeQueue,
-    erode_queue_bytes: u64,
+    /// The disc check, until erosion ends.
+    footprint: Option<FootprintCheck>,
     /// Assigned region ID per walkable span (`NO_SPAN` if unassigned/dead).
     pub region_ids: Vec<u32>,
     region_sizes: Vec<u32>,
@@ -64,39 +56,22 @@ impl ClearanceAndRegionsJob {
     /// Prepare hollow-island filtering, radius erosion and region labelling over `grid`.
     pub fn new(grid: WalkGrid, settings: GroundSettingsQ, limits: BakeLimits) -> Result<Self, BakeError> {
         let n = grid.spans.len();
-        let rc = settings.radius_cells;
-        let bucket_count = if rc <= MAX_DIAL_RADIUS_CELLS { (2 * (rc as usize + 1).pow(2)).max(4) + 1 } else { 0 };
-        let value = grid.memory_bytes_estimate() + n as u64 * 14 + (bucket_count * std::mem::size_of::<Vec<(u32, i32, i32)>>()) as u64;
-        let limit = limits.max_scratch_bytes;
-        if value > limit {
-            return Err(BakeError::Limit { what: "scratch_bytes", value, limit });
-        }
-        let erode_queue = if rc <= MAX_DIAL_RADIUS_CELLS {
-            let mut buckets = Vec::new();
-            buckets.try_reserve_exact(bucket_count).map_err(|_| BakeError::Limit {
-                what: "scratch_bytes",
-                value,
-                limit: limits.max_scratch_bytes,
-            })?;
-            buckets.resize_with(bucket_count, Vec::new);
-            ErodeQueue::Dial { buckets, cur: 0 }
-        } else {
-            ErodeQueue::Heap(BinaryHeap::new())
-        };
+        let value = grid.memory_bytes_estimate() + n as u64 * 6;
+        let footprint = FootprintCheck::new(settings, limits, value)?;
+        let erode_units = (footprint.disc_cells() / 128).max(1);
 
-        let est = (n as u64).saturating_mul(5).max(1);
+        let est = (n as u64).saturating_mul(4u64.saturating_add(erode_units)).max(1);
         Ok(Self {
             settings,
-            limits,
             grid: Some(grid),
             visited: Vec::with_capacity(if settings.filter_hollow_islands { n } else { 0 }),
             bfs_queue: VecDeque::new(),
             comp_nodes: Vec::new(),
-            comp_hollow: true,
+            comp_enclosed: false,
+            comp_walled: false,
+            comp_back_face: false,
             eroded: Vec::with_capacity(n),
-            best_d2: Vec::with_capacity(n),
-            erode_queue,
-            erode_queue_bytes: (bucket_count * std::mem::size_of::<Vec<(u32, i32, i32)>>()) as u64,
+            footprint: Some(footprint),
             region_ids: Vec::with_capacity(n),
             region_sizes: Vec::new(),
             next_region_id: 0,
@@ -121,9 +96,9 @@ impl ClearanceAndRegionsJob {
         let base = self.grid.as_ref().map_or(0, WalkGrid::memory_bytes_estimate);
         let aux = self.visited.capacity()
             + self.eroded.capacity()
-            + self.best_d2.capacity() * 8
             + (self.comp_nodes.capacity() + self.bfs_queue.capacity() + self.region_ids.capacity() + self.region_sizes.capacity()) * 4;
-        base.saturating_add(aux as u64).saturating_add(self.erode_queue_bytes)
+        let footprint = if self.footprint.is_some() { FootprintCheck::bytes(self.settings) } else { 0 };
+        base.saturating_add(aux as u64).saturating_add(footprint)
     }
 
     /// Advance by up to `max_work` units. Returns `Ok(true)` once finished.
@@ -144,7 +119,7 @@ impl ClearanceAndRegionsJob {
                         self.phase = if self.settings.filter_hollow_islands {
                             Phase::HollowScan { cursor: 0 }
                         } else {
-                            Phase::ErodeSeed { cursor: 0 }
+                            Phase::Erode { cursor: 0, started: false }
                         };
                         continue;
                     }
@@ -152,7 +127,6 @@ impl ClearanceAndRegionsJob {
                         self.visited.push(false);
                     }
                     self.eroded.push(false);
-                    self.best_d2.push(u64::MAX);
                     self.region_ids.push(NO_SPAN);
                     self.work_done += 1;
                     remaining -= 1;
@@ -163,7 +137,7 @@ impl ClearanceAndRegionsJob {
                     if cursor >= wg.spans.len() {
                         self.visited.clear();
                         self.visited.shrink_to_fit();
-                        self.phase = Phase::ErodeSeed { cursor: 0 };
+                        self.phase = Phase::Erode { cursor: 0, started: false };
                         continue;
                     }
                     if wg.spans[cursor].alive && !self.visited[cursor] {
@@ -171,7 +145,9 @@ impl ClearanceAndRegionsJob {
                         self.bfs_queue.clear();
                         self.comp_nodes.clear();
                         self.bfs_queue.push_back(cursor as u32);
-                        self.comp_hollow = true;
+                        self.comp_enclosed = true;
+                        self.comp_walled = true;
+                        self.comp_back_face = false;
                         self.phase = Phase::HollowBfs { scan_cursor: cursor + 1 };
                     } else {
                         cursor += 1;
@@ -183,7 +159,7 @@ impl ClearanceAndRegionsJob {
                 Phase::HollowBfs { scan_cursor } => {
                     let wg = self.grid.as_ref().expect("walk grid present");
                     let Some(u) = self.bfs_queue.pop_front() else {
-                        self.phase = if self.comp_hollow && !self.comp_nodes.is_empty() {
+                        self.phase = if self.comp_enclosed && self.comp_walled && self.comp_back_face {
                             Phase::HollowApply { scan_cursor }
                         } else {
                             Phase::HollowScan { cursor: scan_cursor }
@@ -192,16 +168,16 @@ impl ClearanceAndRegionsJob {
                     };
                     self.comp_nodes.push(u);
                     let su = wg.spans[u as usize];
-                    // Every interior span inside a closed outward-facing solid must sit under an
-                    // upward-facing top cap (never open sky and never a downward room ceiling).
-                    if self.comp_hollow && (su.ceiling_y_q.is_none() || su.ceiling_downward) {
-                        self.comp_hollow = false;
-                    }
+                    // A floor inside a closed solid: every span is enclosed, every border meets
+                    // solid matter, and some border meets a wall from behind.
+                    self.comp_enclosed &= su.enclosed;
                     for dir in 0..4 {
                         let nb = su.neighbors[dir];
                         if nb == NO_SPAN {
-                            if self.comp_hollow && !boundary_hits_outward_wall(wg, su, dir, self.settings) {
-                                self.comp_hollow = false;
+                            if self.comp_enclosed && self.comp_walled {
+                                let (solid, back_face) = border_matter(wg, su, dir, self.settings);
+                                self.comp_walled &= solid;
+                                self.comp_back_face |= back_face;
                             }
                         } else if wg.spans[nb as usize].alive && !self.visited[nb as usize] {
                             self.visited[nb as usize] = true;
@@ -225,127 +201,34 @@ impl ClearanceAndRegionsJob {
                         self.phase = Phase::HollowScan { cursor: scan_cursor };
                     }
                 }
-                Phase::ErodeSeed { mut cursor } => {
-                    let seeds = {
-                        let wg = self.grid.as_ref().expect("walk grid present");
-                        if cursor >= wg.spans.len() {
-                            None
-                        } else {
-                            let su = wg.spans[cursor];
-                            let mut out = [(0i32, 0i32); 8];
-                            let mut count = 0usize;
-                            if su.alive {
-                                let mut seeded = [false; 4];
-                                for (dir, &(dx, dz)) in CARDINAL_DIRS.iter().enumerate() {
-                                    if su.neighbors[dir] == NO_SPAN {
-                                        seeded[dir] = true;
-                                        // If support ends inside this cell, the blocked space starts
-                                        // here. Seeding the next cell would overestimate ledge clearance.
-                                        out[count] = if touches_cell_edge(su, dir, self.settings.cell_size_q as u32) {
-                                            (dx as i32, dz as i32)
-                                        } else {
-                                            (0, 0)
-                                        };
-                                        count += 1;
-                                    }
-                                }
-                                for (dx, dz, d0, d1) in [(-1i32, -1i32, 0usize, 2usize), (1, -1, 1, 2), (-1, 1, 0, 3), (1, 1, 1, 3)] {
-                                    if seeded[d0] || seeded[d1] {
-                                        continue;
-                                    }
-                                    let n0 = su.neighbors[d0];
-                                    let n1 = su.neighbors[d1];
-                                    let via0 = if n0 == NO_SPAN { NO_SPAN } else { wg.spans[n0 as usize].neighbors[d1] };
-                                    let via1 = if n1 == NO_SPAN { NO_SPAN } else { wg.spans[n1 as usize].neighbors[d0] };
-                                    if via0 == NO_SPAN || via1 == NO_SPAN {
-                                        out[count] = (dx, dz);
-                                        count += 1;
-                                    }
-                                }
-                            }
-                            Some((out, count))
-                        }
-                    };
-                    let Some((out, count)) = seeds else {
-                        self.phase = Phase::ErodeRelax;
-                        continue;
-                    };
-                    for &(dx, dz) in &out[..count] {
-                        self.push_erode(cursor as u32, dx, dz)?;
-                    }
-                    cursor += 1;
-                    self.work_done += 1;
-                    remaining -= 1;
-                    self.phase = Phase::ErodeSeed { cursor };
-                }
-                Phase::ErodeRelax => {
-                    let Some((u, dx, dz)) = self.pop_erode() else {
+                Phase::Erode { mut cursor, mut started } => {
+                    let wg = self.grid.as_ref().expect("walk grid present");
+                    if cursor >= wg.spans.len() {
+                        self.footprint = None;
                         self.phase = Phase::ErodeApply { cursor: 0 };
                         continue;
-                    };
-                    // Stale entries still consume a queue operation and a work unit.
+                    }
+                    if wg.spans[cursor].alive {
+                        let check = self.footprint.as_mut().expect("footprint check during erosion");
+                        if !started {
+                            check.begin(cursor as u32);
+                            started = true;
+                        }
+                        if let Some(eroded) = check.step(wg) {
+                            self.eroded[cursor] = eroded;
+                            cursor += 1;
+                            started = false;
+                        }
+                    } else {
+                        cursor += 1;
+                    }
                     self.work_done += 1;
                     remaining -= 1;
-                    let d2 = offset_d2(dx, dz);
-                    if d2 > self.best_d2[u as usize] {
-                        self.phase = Phase::ErodeRelax;
-                        continue;
-                    }
-                    let cs = i128::from(self.settings.cell_size_q);
-                    let r_sq = (self.settings.total_radius_q as i128) * (self.settings.total_radius_q as i128);
-                    // Full-cell-edge distance: closest corner of cell `u` to blocked cell `(u.x+dx, u.z+dz)`.
-                    let ex = i128::from((dx.abs() - 1).max(0));
-                    let ez = i128::from((dz.abs() - 1).max(0));
-                    let edge_d2_q = (ex * cs) * (ex * cs) + (ez * cs) * (ez * cs);
-                    if edge_d2_q < r_sq {
-                        self.eroded[u as usize] = true;
-                    }
-
-                    let max_off = (self.settings.radius_cells as i32).saturating_add(1);
-                    let to_push = {
-                        let wg = self.grid.as_ref().expect("walk grid present");
-                        let neighbors = wg.spans[u as usize].neighbors;
-                        let mut out = [(0u32, 0i32, 0i32); 4];
-                        let mut count = 0usize;
-                        for (dir, &(sx, sz)) in CARDINAL_DIRS.iter().enumerate() {
-                            let v = neighbors[dir];
-                            if v == NO_SPAN || !wg.spans[v as usize].alive {
-                                continue;
-                            }
-                            let ndx = dx - sx as i32;
-                            let ndz = dz - sz as i32;
-                            if ndx.abs() > max_off || ndz.abs() > max_off {
-                                continue;
-                            }
-                            let nd2 = offset_d2(ndx, ndz);
-                            if nd2 < self.best_d2[v as usize] {
-                                let vex = i128::from((ndx.abs() - 1).max(0));
-                                let vez = i128::from((ndz.abs() - 1).max(0));
-                                let v_edge_d2_q = (vex * cs) * (vex * cs) + (vez * cs) * (vez * cs);
-                                if v_edge_d2_q < r_sq {
-                                    out[count] = (v, ndx, ndz);
-                                    count += 1;
-                                }
-                            }
-                        }
-                        (out, count)
-                    };
-                    for &(v, ndx, ndz) in &to_push.0[..to_push.1] {
-                        self.push_erode(v, ndx, ndz)?;
-                    }
-                    let mem = self.memory_bytes_estimate();
-                    if mem > self.limits.max_scratch_bytes {
-                        return Err(BakeError::Limit { what: "scratch_bytes", value: mem, limit: self.limits.max_scratch_bytes });
-                    }
-                    self.phase = Phase::ErodeRelax;
+                    self.phase = Phase::Erode { cursor, started };
                 }
                 Phase::ErodeApply { mut cursor } => {
                     let wg = self.grid.as_mut().expect("walk grid present");
                     if cursor >= wg.spans.len() {
-                        self.best_d2.clear();
-                        self.best_d2.shrink_to_fit();
-                        self.erode_queue = ErodeQueue::Heap(BinaryHeap::new());
-                        self.erode_queue_bytes = 0;
                         self.phase = Phase::RegionScan { cursor: 0 };
                         continue;
                     }
@@ -430,71 +313,12 @@ impl ClearanceAndRegionsJob {
     pub fn finish(mut self) -> (WalkGrid, Vec<u32>) {
         (self.grid.take().expect("walk grid finished"), std::mem::take(&mut self.region_ids))
     }
-
-    fn push_erode(&mut self, u: u32, dx: i32, dz: i32) -> Result<(), BakeError> {
-        let d2 = offset_d2(dx, dz);
-        if d2 >= self.best_d2[u as usize] {
-            return Ok(());
-        }
-        self.best_d2[u as usize] = d2;
-        let bytes = self.memory_bytes_estimate();
-        match &mut self.erode_queue {
-            ErodeQueue::Dial { buckets, cur } => {
-                let idx = d2 as usize;
-                if idx < buckets.len() {
-                    let old_capacity = buckets[idx].capacity();
-                    reserve_growth(&mut buckets[idx], 1, bytes, self.limits)?;
-                    buckets[idx].push((u, dx, dz));
-                    self.erode_queue_bytes += ((buckets[idx].capacity() - old_capacity) * std::mem::size_of::<(u32, i32, i32)>()) as u64;
-                    if idx < *cur {
-                        *cur = idx;
-                    }
-                }
-            }
-            ErodeQueue::Heap(h) => {
-                let old_capacity = h.capacity();
-                if h.len() == old_capacity {
-                    let extra = old_capacity.max(4);
-                    let value = bytes + (extra * std::mem::size_of::<(u64, u32, i32, i32)>()) as u64;
-                    check_scratch(value, self.limits)?;
-                    h.try_reserve_exact(extra).map_err(|_| BakeError::Limit {
-                        what: "scratch_bytes",
-                        value,
-                        limit: self.limits.max_scratch_bytes,
-                    })?;
-                }
-                h.push(Reverse((d2, u, dx, dz)));
-                self.erode_queue_bytes += ((h.capacity() - old_capacity) * std::mem::size_of::<(u64, u32, i32, i32)>()) as u64;
-            }
-        }
-        Ok(())
-    }
-
-    fn pop_erode(&mut self) -> Option<(u32, i32, i32)> {
-        match &mut self.erode_queue {
-            ErodeQueue::Dial { buckets, cur } => {
-                while *cur < buckets.len() {
-                    if let Some(item) = buckets[*cur].pop() {
-                        return Some(item);
-                    }
-                    *cur += 1;
-                }
-                None
-            }
-            ErodeQueue::Heap(h) => h.pop().map(|Reverse((_, u, dx, dz))| (u, dx, dz)),
-        }
-    }
 }
 
-const fn offset_d2(dx: i32, dz: i32) -> u64 {
-    let x = dx as i64;
-    let z = dz as i64;
-    (x * x + z * z) as u64
-}
-
-/// Check whether stepping out of `su` in cardinal direction `dir` hits an outward-pointing wall
-/// of a closed solid (back-face hit, NOT two-sided/ambiguous and NOT an open cliff).
-fn boundary_hits_outward_wall(wg: &WalkGrid, su: crate::bake::ground3d::spans::WalkSpan, dir: usize, settings: GroundSettingsQ) -> bool {
+/// What the neighbor column holds in the body band of `su` on side `dir`: any solid matter (a
+/// surface, or the inside of a closed solid), and a one-sided wall seen from behind (as from inside
+/// a closed solid).
+fn border_matter(wg: &WalkGrid, su: WalkSpan, dir: usize, settings: GroundSettingsQ) -> (bool, bool) {
     let (dx, dz) = CARDINAL_DIRS[dir];
     let expected_bit = match dir {
         0 => WALL_NEG_X,
@@ -505,20 +329,20 @@ fn boundary_hits_outward_wall(wg: &WalkGrid, su: crate::bake::ground3d::spans::W
     let check_lo = i64::from(su.walk_y_q) + settings.climb_q.max(1);
     let check_hi = i64::from(su.walk_y_q) + settings.clearance_q;
 
-    let mut found_expected = false;
+    let (mut solid, mut back_face) = (false, false);
+    // Winding over the band: positive when the band is inside a closed solid, as beyond the edge of
+    // a floor that a box hangs over.
+    let mut above = 0i32;
     for s in wg.solid_column(su.cx + dx, su.cz + dz) {
-        if i64::from(s.y_max_q) < check_lo || i64::from(s.y_min_q) > check_hi {
+        if i64::from(s.y_max_q) < check_lo {
             continue;
         }
-        if s.wall_mask & WALL_AMBIGUOUS != 0 {
-            return false;
+        if i64::from(s.y_min_q) > check_hi {
+            above += i32::from(s.winding);
+            continue;
         }
-        if s.wall_mask & expected_bit != 0 {
-            found_expected = true;
-        } else if s.wall_mask != 0 {
-            // Hit a front-facing or perpendicular wall — not cleanly enclosed by back-faces.
-            return false;
-        }
+        solid = true;
+        back_face |= s.wall_mask & expected_bit != 0;
     }
-    found_expected
+    (solid || above > 0, back_face)
 }
