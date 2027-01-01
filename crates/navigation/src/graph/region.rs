@@ -111,6 +111,10 @@ pub struct ActionRecord {
     pub duration_ticks: u32,
     /// Opaque game-defined tag passed through to [`PathAction`](crate::PathAction).
     pub user_tag: u32,
+    /// Stable platform support ID (e.g. one-way platform collider for `DropThrough`; `0` if unused).
+    pub support_id: u64,
+    /// Optional valid takeoff interval `(min, max)` on the source surface when an action works over a range.
+    pub takeoff_interval: Option<(QPoint, QPoint)>,
 }
 
 /// Compact directed transition stored in canonical order per source region.

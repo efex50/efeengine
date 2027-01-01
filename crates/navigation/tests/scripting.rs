@@ -221,3 +221,59 @@ fn docs_navigation_buke_example_compiles_and_runs() {
     assert!(!infos(&e, "ACTION kind=1 link=42 tag=7").is_empty(), "logs: {:?}", logs(&e));
     assert!(!infos(&e, "PATH_OK").is_empty(), "logs: {:?}", logs(&e));
 }
+
+#[test]
+fn buke_reads_platformer_velocity_ticks_support_id_and_takeoff_interval() {
+    use efeengine_navigation::{
+        BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, PlatformBakeConfig, PlatformInput, PlatformProfile,
+        PlatformSolid, PlatformSurfaceInput,
+    };
+    let mut e = engine();
+    let mut profile = PlatformProfile::default_meters();
+    profile.allow_drop_through = true;
+    let cfg = BakeConfig::platformer(PlatformBakeConfig { profile, ..PlatformBakeConfig::default() });
+    let input = PlatformInput {
+        surfaces: vec![
+            PlatformSurfaceInput::solid(Vec2::new(-4.0, 0.0), Vec2::new(4.0, 0.0), 0, 1),
+            PlatformSurfaceInput::one_way(Vec2::new(-2.0, 1.5), Vec2::new(2.0, 1.5), 0, 42),
+        ],
+        solids: vec![PlatformSolid::rect(-4.0, -1.0, 4.0, 0.0, 0, 1)],
+        ..Default::default()
+    };
+    let mut job = BakeJob::new(BakeInput::Platform2D(input), cfg, BakeLimits::default()).expect("job");
+    let baked = loop {
+        if let BakeProgress::Complete(m) = job.step(BakeBudget::unlimited()).expect("step") {
+            break m;
+        }
+    };
+    {
+        let nav = e.resources_mut().get_mut::<Navigation>().unwrap();
+        nav.insert_map("plat", baked.mesh).unwrap();
+        nav.register_filter("all", NavFilter::all()).unwrap();
+    }
+    let files = buke_mod(
+        "plat_read",
+        &["nav"],
+        r#"
+import nav
+var req := 0
+var done := false
+func frame(dt: float):
+    if req == 0:
+        var m := nav.map("plat")
+        var flt := nav.filter("all")
+        req = nav.path2(m, Vec2(0.0, 1.5), Vec2(0.0, 0.0), flt, false)
+        return
+    if not done and nav.status(req) == 1:
+        var act := nav.action2(req, 0)
+        if act.status == 0 and act.kind == 3 and act.support_id == 42 and act.has_velocity == 1 and act.duration_ticks > 0:
+            print(f"DROP_OK sup={act.support_id} ticks={act.duration_ticks} vy={act.velocity.y}")
+        nav.release(req)
+        done = true
+"#,
+    );
+    e.load_input(LoadInput::Folder { label: "plat_mod", files: &files, assets: &[] }).expect("load mod");
+    e.run_frames(12, DT);
+    assert!(errors(&e).is_empty(), "errors: {:?}", errors(&e));
+    assert!(!infos(&e, "DROP_OK sup=42").is_empty(), "logs: {:?}", logs(&e));
+}

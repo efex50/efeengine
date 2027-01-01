@@ -8,6 +8,7 @@ mod collider_room;
 pub mod controls;
 pub mod hud;
 pub mod maps;
+pub mod platformer_gen;
 pub mod state;
 pub mod view;
 

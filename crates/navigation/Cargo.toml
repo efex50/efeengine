@@ -15,8 +15,8 @@ draw2d = ["efeengine-core/client"]
 draw3d = ["dep:efeengine-render3d"]
 
 # Read synchronized colliders without enabling rendering.
-physics2d = ["dep:efeengine-physics2d", "dep:libm"]
-physics3d = ["dep:efeengine-physics3d", "dep:libm"]
+physics2d = ["dep:efeengine-physics2d"]
+physics3d = ["dep:efeengine-physics3d"]
 # Read published CPU-side model geometry.
 scene3d = ["dep:efeengine-render3d"]
 
@@ -28,7 +28,7 @@ efeengine-platform = { path = "../platform" }
 efeengine-render3d = { path = "../render3d", optional = true, default-features = false }
 blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
 thiserror = "2.0.21"
-libm = { version = "0.2.16", optional = true }
+libm = "0.2.16"
 
 [dev-dependencies]
 efeengine-core = { path = "../core", default-features = false, features = ["buke", "efa"] }
@@ -40,6 +40,10 @@ required-features = ["scripts"]
 [[test]]
 name = "scripting_limits"
 required-features = ["scripts"]
+
+[[test]]
+name = "platformer_replay"
+required-features = ["physics2d"]
 
 [lints]
 workspace = true

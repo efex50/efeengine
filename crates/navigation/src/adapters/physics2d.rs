@@ -1,6 +1,9 @@
 //! Capture 2D physics obstacles and candidate platform support edges.
 
 mod outline;
+mod platformer;
+
+pub use platformer::PlatformGeometry;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::PI;
@@ -19,7 +22,7 @@ use super::error::{AdapterError, SkipReason};
 use super::filter::SourceFilter;
 use super::gather::{AdapterLimits, GatherJob, Gathered, Next, Origin, Record, Source, canonical_zero, hash_point};
 use super::physics::capture_colliders;
-use crate::bake::{Polygon2, TopDownInput};
+use crate::bake::{PlatformBounds, PlatformInput, PlatformSolid, PlatformSurfaceInput, Polygon2, TopDownInput};
 use crate::units::Quantizer;
 
 /// Controls curve accuracy, thin obstacles and platform support selection.
@@ -60,6 +63,8 @@ pub struct PlatformSurface {
     pub b: Vec2,
     /// Upward unit normal.
     pub normal: Vec2,
+    /// Rotated local `+Y` axis of the source collider (for one-way platform checks).
+    pub local_up: Vec2,
     /// Area selected by the game.
     pub area: u8,
     /// Stable ID of the source collider.
@@ -89,6 +94,42 @@ impl Gathered<Geometry2D> {
             })
             .collect();
         TopDownInput { walkable, obstacles, ..TopDownInput::default() }
+    }
+
+    /// Convert captured 2D outlines and surfaces into a [`PlatformInput`] in one call.
+    ///
+    /// Obstacles sharing a `source_id` with a `one_way` surface are omitted so upward jumps and
+    /// drop-throughs are not blocked. For thin segments or unaligned colliders whose inflated
+    /// top-down outline could bury their own surface, prefer [`capture_platformer`].
+    pub fn into_platformer(self, bounds: Option<PlatformBounds>) -> PlatformInput {
+        let mut one_way_ids = std::collections::BTreeSet::new();
+        let mut surfaces = Vec::new();
+        let mut obstacles = Vec::new();
+        for record in self.geometry {
+            match record {
+                Geometry2D::Surface(s) => {
+                    if s.one_way && s.source_id != 0 {
+                        one_way_ids.insert(s.source_id);
+                    }
+                    surfaces.push(PlatformSurfaceInput {
+                        a: s.a,
+                        b: s.b,
+                        normal: s.normal,
+                        one_way: s.one_way,
+                        local_up: s.local_up,
+                        area: s.area,
+                        source_id: s.source_id,
+                    });
+                }
+                Geometry2D::Obstacle(poly) => obstacles.push(poly),
+            }
+        }
+        let solids = obstacles
+            .into_iter()
+            .filter(|poly| !one_way_ids.contains(&poly.source_id))
+            .map(|poly| PlatformSolid::Polygon { vertices: poly.outer, area: poly.area, source_id: poly.source_id })
+            .collect();
+        PlatformInput { surfaces, solids, bounds, ..PlatformInput::default() }
     }
 }
 
@@ -138,6 +179,47 @@ pub fn capture(
             stack: vec![Part::new(shape, pose)],
             ready: VecDeque::new(),
         }
+    );
+    Ok(job)
+}
+
+/// Capture exact synchronized 2D colliders for [`BakeInput::Platform2D`](crate::BakeInput::Platform2D).
+///
+/// Preserves exact solid faces, zero-thickness `Segment`/`Polyline`/`HeightField` solids,
+/// rotated `one_way` `local_up` vectors, and omits solid blocking geometry for `one_way`
+/// colliders so upward jump-through and drop-through match `physics2d`.
+pub fn capture_platformer(
+    world: &World,
+    physics: &Physics2D,
+    config: Capture2D,
+    limits: AdapterLimits,
+    filter: SourceFilter<'_>,
+) -> Result<GatherJob<PlatformGeometry>, AdapterError> {
+    if !config.curve_tolerance.is_finite() || config.curve_tolerance <= 0.0 {
+        return Err(AdapterError::Config("curve tolerance must be positive and finite"));
+    }
+    if !config.line_half_thickness.is_finite() || config.line_half_thickness < config.quantizer.quantum() {
+        return Err(AdapterError::Config("line half thickness must be at least one quantum"));
+    }
+    if !(0.0..=std::f32::consts::FRAC_PI_2).contains(&config.max_slope) {
+        return Err(AdapterError::Config("maximum slope must be in 0..=π/2"));
+    }
+    let mut domain = blake3::Hasher::new();
+    domain.update(b"efe-nav/physics2d-platformer/1");
+    hash_point(&mut domain, config.quantizer.origin().to_array());
+    hash_point(&mut domain, [config.curve_tolerance, config.line_half_thickness, config.max_slope]);
+    domain.update(&config.quantizer.quanta_per_unit().to_le_bytes());
+    let mut job = GatherJob::new(limits, domain.finalize().as_bytes());
+    capture_colliders!(
+        job,
+        world,
+        physics,
+        filter,
+        Collider2D,
+        shape_name,
+        |pose: Pose| [pose.rotation.re, pose.rotation.im],
+        |c: &Collider| c.active_hooks().contains(ActiveHooks::MODIFY_SOLVER_CONTACTS),
+        |shape, pose: Pose, origin, one_way| platformer::PlatformColliderSource::new(config, origin, limits, one_way, shape, pose)
     );
     Ok(job)
 }
@@ -201,6 +283,7 @@ impl ColliderSource {
             a: clean(a),
             b: clean(b),
             normal: clean(normal),
+            local_up: clean(self.local_up),
             area: self.origin.selection.area,
             source_id: 0,
             one_way: self.one_way,
@@ -381,6 +464,9 @@ impl Source<Geometry2D> for ColliderSource {
                     hash_point(&mut hash, s.a.to_array());
                     hash_point(&mut hash, s.b.to_array());
                     hash_point(&mut hash, s.normal.to_array());
+                    if s.one_way {
+                        hash_point(&mut hash, s.local_up.to_array());
+                    }
                     2
                 }
             };

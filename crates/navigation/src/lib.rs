@@ -45,18 +45,25 @@ pub use asset::{
     DEFAULT_MAX_ASSET_ACTIONS, DEFAULT_MAX_ASSET_REGIONS, DEFAULT_MAX_ASSET_TRANSITIONS, DEFAULT_MAX_ASSET_VERTICES,
     DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_MEMORY_BYTES, DEFAULT_MAX_OUTGOING_PER_REGION, DEFAULT_MAX_SECTIONS, DEFAULT_MAX_TILES,
     DIR_ENTRY_LEN, EDGE_FLAG_ENABLED, EFNAV_MAGIC, EFNAV_MAJOR_VERSION, EFNAV_MINOR_VERSION, HASH_LEN, HEADER_LEN, INTEGRITY_HASH_OFFSET,
-    MAX_QUANTUM_EXP, MIN_QUANTUM_EXP, ParsedDirectory, REQUIRED_TAGS, SECTION_ALIGN, SECTION_FLAG_OPTIONAL, STRIDE_ACTN, STRIDE_EDGE,
-    STRIDE_PROF, STRIDE_PRTL, STRIDE_REGN, STRIDE_TILE, STRIDE_VERT, SectionEntry, TAG_ACTN, TAG_EDGE, TAG_PROF, TAG_PRTL, TAG_REGN,
-    TAG_TILE, TAG_VERT, TileRecord, align_up_8, asset_to_bake_err, compute_integrity_hash, decode_navmesh, decode_navmesh_checked,
-    decode_navmesh_via_job, decode_profile, encode_navmesh, parse_directory, parse_header,
+    MAX_QUANTUM_EXP, MIN_QUANTUM_EXP, PLNK_FLAG_HAS_TAKEOFF_INTERVAL, ParsedDirectory, REQUIRED_TAGS, SECTION_ALIGN, SECTION_FLAG_OPTIONAL,
+    STRIDE_ACTN, STRIDE_EDGE, STRIDE_PLNK, STRIDE_PROF, STRIDE_PRTL, STRIDE_REGN, STRIDE_TILE, STRIDE_VERT, SectionEntry, TAG_ACTN,
+    TAG_EDGE, TAG_PLNK, TAG_PROF, TAG_PRTL, TAG_REGN, TAG_TILE, TAG_VERT, TileRecord, align_up_8, asset_to_bake_err,
+    compute_integrity_hash, decode_navmesh, decode_navmesh_checked, decode_navmesh_via_job, decode_profile, encode_navmesh,
+    parse_directory, parse_header,
 };
 
 pub use bake::{
     ALGORITHM_REVISION, Aabb2Q, BakeBackend, BakeBudget, BakeConfig, BakeDiagnostic, BakeError, BakeInput, BakeJob, BakeKernel, BakeLimits,
-    BakeProgress, BakeRequest, BakeSchedulerConfig, BakeStage, BakeStats, BakeTarget, BakedMap, BuildStatus, INPUT_HASH_DOMAIN,
-    InputHasher, NavBuilds, NormalizedLink, NormalizedPolygon, NormalizedRing, NormalizedTopDown, NormalizedZone, Polygon2, RingKind,
+    BakeProgress, BakeRequest, BakeSchedulerConfig, BakeStage, BakeStats, BakeTarget, BakedMap, BuildStatus,
+    DEFAULT_PLATFORM_MAX_ARC_TICKS, DEFAULT_PLATFORM_MAX_CANDIDATES, DEFAULT_PLATFORM_MAX_LADDERS, DEFAULT_PLATFORM_MAX_LINKS,
+    DEFAULT_PLATFORM_MAX_SOLID_VERTICES, DEFAULT_PLATFORM_MAX_SOLIDS, DEFAULT_PLATFORM_MAX_SURFACES, DEFAULT_PLATFORM_MAX_SWEEP_NODES,
+    DEFAULT_PLATFORM_MAX_ZONES, INPUT_HASH_DOMAIN, InputHasher, MAX_PLATFORM_FIXED_DT, MIN_PLATFORM_FIXED_DT, NavBuilds, NormalizedLadder,
+    NormalizedLink, NormalizedPlatform2D, NormalizedPlatformLink, NormalizedPolygon, NormalizedRing, NormalizedSolid, NormalizedSurface,
+    NormalizedTopDown, NormalizedZone, NormalizedZone2D, NormalizedZoneEffect, PLATFORM_MOVEMENT_REVISION, PlatformBakeConfig,
+    PlatformBounds, PlatformInput, PlatformInputError, PlatformLadder, PlatformLimits, PlatformLinkSpec, PlatformProfile,
+    PlatformSettingsQ, PlatformSolid, PlatformSurfaceInput, PlatformZone, PlatformZoneEffect, PlatformerJob, Polygon2, RingKind,
     SpatialBuildJob, TileCoord, TopDownBakeConfig, TopDownInput, TopDownInputError, TopDownJob, TopDownProfile, TopDownSettingsQ, Zone2,
-    hash_normalized_topdown,
+    encode_normalized_platformer, hash_normalized_platformer, hash_normalized_topdown,
 };
 pub use config::{
     AgentProfile, DEFAULT_CONCURRENT_SEARCHES, DEFAULT_FRAME_WORK, DEFAULT_MAX_CORRIDOR_TRANSITIONS, DEFAULT_MAX_PATH_POINTS,

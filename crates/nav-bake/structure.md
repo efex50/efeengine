@@ -10,7 +10,8 @@ Depends only on `efeengine-core` (`default-features = false`), `efeengine-naviga
 
 ```text
 src/
-├── lib.rs   # Versioned `.navsrc` RON schema, `bake_source`, `hash_source`, `inspect_asset`, `validate_asset`, `check_source_against_asset`
+├── lib.rs        # Versioned `.navsrc` RON schema, `bake_source`, `hash_source`, `inspect_asset`, `validate_asset`, `check_source_against_asset`
+├── platformer.rs # `Platform2D` `.navsrc` schema types and conversion into `PlatformInput`
 └── main.rs  # CLI entry point: `bake`, `inspect`, `validate`, `check`
 tests/
 └── cli.rs   # Library and binary tests including stale-hash and hostile-file checks

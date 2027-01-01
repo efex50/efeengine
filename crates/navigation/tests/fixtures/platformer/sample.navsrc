@@ -1,0 +1,37 @@
+(
+    format_version: 1,
+    mode: Platform2D,
+    quantizer: (origin: (0.0, 0.0, 0.0), quanta_per_unit: 1024),
+    top_down: None,
+    platformer: Some((
+        radius: 0.20,
+        height: 1.00,
+        max_walk_speed: 4.00,
+        max_air_speed: 4.00,
+        jump_height: 2.50,
+        gravity: 20.00,
+        safe_fall: 4.00,
+        max_step: 0.20,
+        min_step_width: 0.085,
+        max_slope_radians: 0.7853982,
+        skin: 0.0056,
+        fixed_dt: 0.016666668,
+        allow_drop_through: true,
+        ladder_speed: 3.00,
+        length_unit: 1.0,
+        samples_per_interval: 4,
+        max_links_per_pair: 2,
+        surfaces: [
+            (a: (-4.0, 0.0), b: (0.0, 0.0), normal: (0.0, 1.0), one_way: false, area: 0, source_id: 1),
+            (a: (2.5, 0.0), b: (6.5, 0.0), normal: (0.0, 1.0), one_way: false, area: 0, source_id: 2),
+            (a: (-2.0, 1.5), b: (2.0, 1.5), normal: (0.0, 1.0), one_way: true, area: 0, source_id: 3),
+        ],
+        solids: [
+            Polygon(vertices: [(-4.0, -1.0), (0.0, -1.0), (0.0, 0.0), (-4.0, 0.0)], area: 0, source_id: 1),
+            Polygon(vertices: [(2.5, -1.0), (6.5, -1.0), (6.5, 0.0), (2.5, 0.0)], area: 0, source_id: 2),
+        ],
+        ladders: [
+            (id: 77, bottom: (-1.0, 0.0), top: (-1.0, 1.5), half_width: 0.25, direction: Both, required_capabilities: 0),
+        ],
+    )),
+)

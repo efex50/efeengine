@@ -28,6 +28,8 @@ pub const SECTION_ALIGN: u64 = 8;
 pub const SECTION_FLAG_OPTIONAL: u32 = 1;
 /// Action record flag indicating an explicit `initial_velocity` vector is present.
 pub const ACTN_FLAG_HAS_VELOCITY: u8 = 1;
+/// Optional `PLNK` record flag indicating a `takeoff_interval` `(min, max)` pair is present.
+pub const PLNK_FLAG_HAS_TAKEOFF_INTERVAL: u8 = 1;
 /// Transition record flag indicating the directed transition is enabled.
 pub const EDGE_FLAG_ENABLED: u8 = 1;
 
@@ -39,6 +41,7 @@ pub const MAX_QUANTUM_EXP: i8 = 0;
 /// Canonical 4-byte section tags (strictly ascending ASCII order).
 pub const TAG_ACTN: [u8; 4] = *b"ACTN";
 pub const TAG_EDGE: [u8; 4] = *b"EDGE";
+pub const TAG_PLNK: [u8; 4] = *b"PLNK";
 pub const TAG_PROF: [u8; 4] = *b"PROF";
 pub const TAG_PRTL: [u8; 4] = *b"PRTL";
 pub const TAG_REGN: [u8; 4] = *b"REGN";
@@ -51,6 +54,7 @@ pub const REQUIRED_TAGS: [[u8; 4]; 6] = [TAG_ACTN, TAG_EDGE, TAG_PROF, TAG_PRTL,
 /// Fixed record strides in bytes for every v1.0 section.
 pub const STRIDE_ACTN: u32 = 56;
 pub const STRIDE_EDGE: u32 = 40;
+pub const STRIDE_PLNK: u32 = 40;
 pub const STRIDE_PROF: u32 = 48;
 pub const STRIDE_PRTL: u32 = 32;
 pub const STRIDE_REGN: u32 = 56;

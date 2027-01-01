@@ -4,6 +4,13 @@
 //! [`BakeJob`] state machine as the runtime, encodes canonical `.efnav` v1.0 files, inspects
 //! metadata, validates untrusted binaries and checks canonical source hashes.
 
+mod platformer;
+
+pub use platformer::{
+    PlatformBoundsSource, PlatformLadderSource, PlatformLimitsSource, PlatformLinkSource, PlatformSolidSource, PlatformSourceConfig,
+    PlatformSurfaceSource, PlatformZoneEffectSource, PlatformZoneSource,
+};
+
 use std::fmt;
 
 use efeengine_core::math::{Vec2, Vec3};
@@ -77,6 +84,9 @@ pub struct NavSource {
     pub quantizer: QuantizerSource,
     /// Top-down 2D generation settings (required when `mode == TopDown2D`).
     pub top_down: Option<TopDownSourceConfig>,
+    /// Platformer 2D generation settings and geometry (required when `mode == Platform2D`).
+    #[serde(default)]
+    pub platformer: Option<PlatformSourceConfig>,
     /// Disjoint walkable polygons.
     #[serde(default)]
     pub walkable: Vec<PolygonSource>,
@@ -308,15 +318,34 @@ fn convert_link(l: &LinkSource) -> LinkSpec {
 
 /// Normalize and hash `source` without running full mesh generation.
 pub fn hash_source(source: &NavSource, limits: BakeLimits) -> Result<[u8; 32], NavBakeError> {
-    let (input, config) = source.into_top_down()?;
-    let normalized = NormalizedTopDown::new(&input, config.quantizer, config.top_down, limits)?;
-    Ok(normalized.input_hash())
+    match source.mode {
+        SourceMode::TopDown2D => {
+            let (input, config) = source.into_top_down()?;
+            let normalized = NormalizedTopDown::new(&input, config.quantizer, config.top_down, limits)?;
+            Ok(normalized.input_hash())
+        }
+        SourceMode::Platform2D => {
+            let (input, config) = source.into_platformer()?;
+            platformer::hash_platformer_source(input, config, limits)
+        }
+        SourceMode::Ground3D => Err(NavBakeError::Unsupported("mode Ground3D is not supported by efe-nav-bake yet".to_owned())),
+    }
 }
 
 /// Bake `source` through [`BakeJob`] and encode canonical `.efnav` v1.0 bytes.
 pub fn bake_source(source: &NavSource, bake_limits: BakeLimits, asset_limits: &AssetLimits) -> Result<Vec<u8>, NavBakeError> {
-    let (input, config) = source.into_top_down()?;
-    let mut job = BakeJob::new(BakeInput::TopDown2D(input), config, bake_limits)?;
+    let (bake_input, config) = match source.mode {
+        SourceMode::TopDown2D => {
+            let (input, config) = source.into_top_down()?;
+            (BakeInput::TopDown2D(input), config)
+        }
+        SourceMode::Platform2D => {
+            let (input, config) = source.into_platformer()?;
+            (BakeInput::Platform2D(input), config)
+        }
+        SourceMode::Ground3D => return Err(NavBakeError::Unsupported("mode Ground3D is not supported by efe-nav-bake yet".to_owned())),
+    };
+    let mut job = BakeJob::new(bake_input, config, bake_limits)?;
     let baked = loop {
         match job.step(BakeBudget::unlimited())? {
             BakeProgress::Pending(_) => {}

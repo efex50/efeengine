@@ -201,10 +201,14 @@ fn detect_grounded(
     shape: &dyn Shape,
     pose: &Pose,
 ) -> bool {
+    // A wall or a tip that touches the side is exactly `offset` away for the whole probe. A slightly
+    // slimmer probe passes it instead of reporting it in place of the floor.
+    let slack = (1.0e-3 * params.length_unit).min(params.offset * 0.5);
     let opts = ShapeCastOptions {
-        max_time_of_impact: params.offset + 0.02 * params.length_unit,
-        target_distance: params.offset,
-        stop_at_penetration: true,
+        max_time_of_impact: params.offset + 0.02 * params.length_unit + slack,
+        target_distance: params.offset - slack,
+        // A side contact that the probe moves away from must not hide the floor below.
+        stop_at_penetration: false,
         compute_impact_geometry_on_penetration: true,
     };
     let Some((_, hit)) = cast_ignoring_one_way(

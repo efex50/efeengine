@@ -500,3 +500,151 @@ polygon mesh and `assets/navigation/topdown-room.efnav`, loaded asynchronously v
 `NavBuilds::request_asset` and verified against the outline's canonical source hash.
 
 Press `6` or launch the demo with `?mode=colliders2d` for the map baked from synchronized physics walls.
+
+
+## Platformer maps
+
+The platformer baker (`BakeInput::Platform2D`) generates walkable surface intervals, step
+connections, verified fixed-step jump arcs, walk-off drops, optional one-way drop-through links,
+ladders and author links. It has no runtime dependency on `efeengine-physics2d`; physics2d games
+can capture exact colliders with `adapters::physics2d::capture_platformer` (or convert
+`capture` output with `Gathered::into_platformer`).
+
+### Complete example (level → job → path → play action)
+
+```rust
+use efeengine_core::math::Vec2;
+use efeengine_navigation::{
+    ActionKind, BakeBudget, BakeConfig, BakeInput, BakeJob, BakeLimits, BakeProgress, FilterId,
+    MapId, NavExtent, NavFilter, NavPath, NavPoint, NavSnapshot, PathQuery, PlatformBakeConfig,
+    PlatformInput, PlatformProfile, PlatformSolid, PlatformSurfaceInput, SearchScratch,
+    find_path_blocking,
+};
+use std::sync::Arc;
+
+let mut profile = PlatformProfile::default_meters();
+profile.allow_drop_through = true;
+let cfg = BakeConfig::platformer(PlatformBakeConfig { profile, ..PlatformBakeConfig::default() });
+
+let input = PlatformInput {
+    surfaces: vec![
+        PlatformSurfaceInput::solid(Vec2::new(-4.0, 0.0), Vec2::new(4.0, 0.0), 0, 1),
+        PlatformSurfaceInput::one_way(Vec2::new(-2.0, 1.5), Vec2::new(2.0, 1.5), 0, 42),
+    ],
+    solids: vec![PlatformSolid::rect(-4.0, -1.0, 4.0, 0.0, 0, 1)],
+    ..PlatformInput::default()
+};
+
+let mut job = BakeJob::new(BakeInput::Platform2D(input), cfg, BakeLimits::default())?;
+let baked = loop {
+    if let BakeProgress::Complete(map) = job.step(BakeBudget::unlimited())? {
+        break map;
+    }
+};
+
+let mut path = NavPath::with_capacity(64, 64, 16);
+let query = PathQuery::new(
+    MapId::INVALID,
+    NavPoint::Two(Vec2::new(0.0, 1.5)),
+    NavPoint::Two(Vec2::new(0.0, 0.0)),
+    FilterId::INVALID,
+    NavExtent::uniform(1.0),
+);
+let _scratch = find_path_blocking(
+    NavSnapshot::new(Arc::new(baked.mesh)),
+    query,
+    NavFilter::all(),
+    SearchScratch::with_capacity(256, 256)?,
+    &mut path,
+)?;
+
+for act in path.actions() {
+    match act.kind {
+        ActionKind::Jump => {
+            // Apply `act.initial_velocity` once, integrate `vy -= gravity * fixed_dt`
+            // before moving by `(vx, vy) * fixed_dt` for ~`act.duration_ticks` ticks.
+        }
+        ActionKind::DropThrough => {
+            // Exclude the collider matching `act.support_id` until feet clear it.
+        }
+        _ => {}
+    }
+}
+```
+
+### Settings (`PlatformProfile` and `PlatformBakeConfig`)
+
+| Setting | Default (metres) | Range / constraint | Advice |
+|---|---:|---|---|
+| `radius` | `0.20` | finite, `> 0` | Match `CharacterController2D::radius` |
+| `height` | `1.00` | finite, `>= 2 * radius` | Full standing capsule height |
+| `max_walk_speed` | `4.00` | finite, `>= 0` | Used for walk-off drops and cost scaling |
+| `max_air_speed` | `4.00` | finite, `>= 0` | Horizontal speed cap for jump arcs |
+| `jump_height` | `2.50` | finite, `>= 0` | `0` disables jump generation; launch speed is `sqrt(2 * g * H)` |
+| `gravity` | `20.00` | finite, `> 0` | Positive downward magnitude |
+| `safe_fall` | `4.00` | finite, `>= 0` | `0` disables drops and drop-throughs |
+| `max_step` | `0.20` | finite, `>= 0` | Match `step_height` on your controller |
+| `min_step_width` | `0.085` | finite, `>= 0` | Rejects razor-thin step lips |
+| `max_slope_radians` | `PI / 4` | finite, `0 <= angle < PI / 2` | Symmetric slope limit |
+| `skin` | `0.0056` | finite, `>= 0` | Match `CharacterController2D::offset` |
+| `fixed_dt` | `1 / 60` | finite, `[1/1000, 0.25]` | Gravity-before-move tick size |
+| `allow_drop_through` | `false` | `bool` | Leave `false` unless your controller can exclude one platform temporarily |
+| `ladder_speed` | `3.00` | finite, `>= 0` | Must be `> 0` when ladders exist |
+| `length_unit` | `1.0` | finite, `> 0` | `1.0` for metres, `32.0` for pixel worlds |
+| `samples_per_interval` | `4` | `1..=64` | Interior takeoff samples per interval |
+| `max_links_per_pair` | `2` | `1..=16` | Retained links per ordered interval pair |
+
+When querying a `Platform2D` game map from Büke scripts, register a filter with
+`NavFilter::all()` and pass its handle from `nav.filter("...")` to `nav.path2`: filter `0` defaults
+to `NavFilter::walkable_only()` (`max_link_cost = 0`), which forbids jump/drop/ladder links.
+
+### What each link type asks of the game
+
+- **`Step`**: walk horizontally (or let autostep climb up to `max_step`) across the seam. Up and down
+  are separate links: a one-way platform does not block a character from below, so there is no step
+  up onto it unless the height difference is tiny, only a jump.
+- **`Jump`**: start from `takeoff` (or anywhere in `takeoff_interval` if set), apply
+  `initial_velocity`, integrate gravity before moving each `fixed_dt` for ~`duration_ticks`.
+- **`Drop`**: keep walking at `initial_velocity.x` with normal gravity. The character rolls over the
+  corner, falls and lands; nothing else is needed. It counts as grounded while it rolls over the
+  corner, so end the action when it is grounded near the height of `landing`.
+- **`DropThrough`**: resolve `support_id` to the one-way platform collider and temporarily exclude
+  only that collider until the character clears it.
+- **`Ladder`**: switch to ladder movement at `ladder_speed` (no gravity) from `takeoff` to
+  `landing`, then exit back to normal movement.
+
+### Ledge rule
+
+Walkable intervals keep the character's foot center inside `[a.x, b.x]` (`0.0` overhang past the
+platform endpoint). `CharacterController2D`'s rounded bottom hemisphere stays grounded slightly
+further past a corner (up to `r * sin(max_slope_climb_angle)`), so `0.0` is conservative and
+guarantees every interval endpoint is firmly supported regardless of slope angle.
+
+### Limits and unsupported mechanics
+
+- Double jump, wall jump and variable jump height are not auto-generated; supply them as explicit
+  `PlatformLinkSpec` author links (mark `validated_physics: false` for game-controlled actions).
+- A jump is only offered when nothing catches the character on the way. Like the engine's character
+  system, the baker treats walkable ground up to `skin + 0.02` length units below a falling
+  character as a landing, also the corner of a platform that it only grazes. Your game should clear
+  the fall speed on ground contact in the same way.
+- A jump is also left out when it only works from one exact spot: it must still land when the takeoff
+  moves four quanta to either side.
+- Fixed-step integration uses gravity before position (`vy -= g * dt; pos += vel * dt`), matching
+  `crates/physics2d/src/scripting/character.rs`.
+- `PlatformInput` requires unique non-zero `source_id` values on separate platforms so drop-through
+  exclusion and landing identity stay unambiguous.
+
+### 500-platform release benchmark
+
+Measured on a 25×20 staggered tower (`500` intervals, `3,820` transitions, `986,208` single-work
+steps) with `cargo test --offline --release -p efeengine-navigation --test platformer_edges bench_500_platforms_release -j 2 -- --ignored --nocapture`:
+
+| Run | Total (ms) | p95 (µs) | p99 (µs) | p99.9 (µs) | Max step (µs) |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 2580.75 | 8.44 | 26.15 | 33.40 | 267.42 (`Assemble`) |
+| 1 | 2692.09 | 8.98 | 26.65 | 37.51 | 1911.27 (`Merge`, shared-host spike) |
+| 2 | 2548.43 | 8.33 | 26.00 | 32.94 | 209.33 (`Assemble`) |
+
+The `p95`/`p99`/`p99.9` step latency is well under the 100 µs target; the remaining `210–270 µs`
+single step in `Assemble` is the one-shot link sort over all 3,820 transitions.
