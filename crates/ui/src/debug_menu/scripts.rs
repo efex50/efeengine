@@ -3,7 +3,8 @@
 use efeengine_core::prelude::*;
 use efeengine_core::scripting::{ModuleInfo, ProviderDiagnostics, ScriptBackend, ScriptStats, Scripting};
 
-use super::{DEBUG_MENU_VIEW, DebugMsg, DebugState, DebugTab, module_row, setting_row};
+use super::shared::{module_row, setting_row};
+use crate::debug_types::{DEBUG_MENU_VIEW, DebugMsg, DebugState, DebugTab};
 use crate::{Size, UiViews, column, row, view::*};
 
 pub(super) fn install(engine: &mut Engine) {

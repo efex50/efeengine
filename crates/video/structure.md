@@ -19,7 +19,7 @@ In-game video playback for the engine (plan: `docs/VIDEO_PLAN.md`). Plays WebM c
 crates/video
 ├── src
 │   ├── lib.rs             modules and re-exports
-│   ├── webm.rs            custom EBML/WebM demuxer (AV1 + Opus/Vorbis, av1C validation: 8-bit and 10-bit 4:2:0 only, Cues + cluster fallback seek, Xiph/Fixed/EBML lacing)
+│   ├── webm.rs            module docs & re-exports of `webm/` (`types.rs`, `ebml.rs`, `demux.rs`, `tests.rs`): custom EBML/WebM demuxer (AV1 + Opus/Vorbis, av1C validation: 8-bit and 10-bit 4:2:0 only, Cues + cluster fallback seek, Xiph/Fixed/EBML lacing)
 │   ├── backend.rs         VideoBackend trait, VideoInfo, PlayVideo, VideoEvent (`Started`/`Finished`/`Skipped`/`Error`), VideoError, YuvFrame (8- or 10-bit planes, `bit_depth`; CPU BT.709/BT.601 `to_rgba8`, `to_8bit`, `into_yuv_image`)
 │   ├── player.rs          Videos resource (with pre-allocated TextureHandle pool; `skip`, `play_cutscene`) and VideoPlugin
 │   ├── cutscene.rs        `Cutscene` skip rules (keys / any key / pointer / gamepad, `min_secs`) checked by a `Stage::Update` system
@@ -28,10 +28,10 @@ crates/video
 │   │   ├── mod.rs         Av1Decoder wrapper (native only, safe Rust; 8-bit and 10-bit planes, bounded EAGAIN/frame loops)
 │   │   └── ffi.rs         sole unsafe module: owning Context/Data/Picture wrappers over rav1d's dav1d C API and checked strided PlaneRows (positive and negative stride)
 │   ├── audio_stream.rs    WebmAudioStream: WebM Opus/Vorbis -> efeengine_audio::PcmStream (pre-skip, discard padding, sample-accurate seek)
-│   ├── native_backend.rs  NativeVideoBackend: per-player decode worker (6-frame bounded queue), Audio::position master clock, YuvGpuConverter (`yuv.wgsl`) + SDL CPU fallback
+│   ├── native_backend.rs  module docs & re-exports of `native_backend/` (`gpu.rs`, `worker.rs`, `backend.rs`, `tests.rs`): NativeVideoBackend, decode worker, Audio::position master clock, YuvGpuConverter (`yuv.wgsl`) + SDL CPU fallback
 │   ├── yuv.wgsl           GPU YUV 4:2:0 -> Rgba8UnormSrgb shader (BT.709 / BT.601, limited & full range, 8-bit `R8Unorm` or 10-bit `R16Float` planes)
 │   ├── web_backend.rs     WebVideoBackend (wasm32 HTMLVideoElement + Blob URL + canPlayType + copy_external_image_to_texture + GainNode)
-│   └── scripting.rs       `video` host namespace (`play`, `texture`, `pause`, `resume`, `seek`, `stop`, `skip`), `video.finished` / `video.skipped` events, per-mod ownership & limits
+│   └── scripting.rs       module docs & re-exports of `scripting/` (`state.rs`, `register.rs`, `tests.rs`): `video` host namespace (`play`, `texture`, `pause`, `resume`, `seek`, `stop`, `skip`), `video.finished` / `video.skipped` events, per-mod ownership & limits
 └── tests
     ├── video.rs           integration tests (audio decode/seek, offscreen GPU sprite render, headless plugin, VM script e2e, 1080p30 benchmark)
     ├── texture_cleanup.rs bug 004 tests (native stop/skip texture & state cleanup, paused/finished last frame retention, sprite rendering after texture removal)
