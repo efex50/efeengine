@@ -288,3 +288,140 @@ Both bakers emit convex polygons **already CCW** in `efeengine-navigation`'s `(x
 - `physics3d` character-controller replay against generated meshes (out of scope for WP2; belongs to WP6/WP9).
 - Upstream GitHub activity, issue backlog, release cadence, and security advisories (no network).
 - `huge_span_1e6` live execution (skipped to avoid aborting/OOMing the shared host; verified by inspecting `HeightfieldBuilder::build` and `Heightfield::new`).
+
+## Our baker
+
+The WP6 implementation (`crates/navigation/src/bake/ground3d/`) uses the regular `BakeJob`
+contract. The rerecast measurements above are the WP2 baseline; the ones in this section were
+taken again next to ours.
+
+### Review against the navigation design
+
+Paths in the implementation column are relative to `crates/navigation/src/bake/ground3d/` unless
+they start with `../`. Tests without a file name are in `tests/ground3d*.rs`. "Judge" is
+`ground3d_random`: 72 random scenes (12 kinds, 6 seeds) checked against the source triangles with
+an exact capsule test, never against the baker's own grids. It proves that nothing wrong is walkable
+and that free floor is covered; that routes exist is checked by the built scenes. 7,200 more scenes (seeds 6 to 605)
+are behind `--include-ignored` and `EFE_NAV_SEEDS`.
+
+| Requirement | Implementation | Test or evidence | Status |
+|---|---|---|---|
+| A. Validate finite vertices, flags, area IDs, quantizer, config and bounds | `validate.rs`, `types.rs` | `bad_inputs_and_limits_fail_cleanly_without_panic`, `unknown_triangle_flags_are_rejected`, `cells_wider_than_their_u16_offsets_are_rejected` | OK |
+| A. Index validation for indexed input | `../../../../nav-bake/src/lib.rs` | `ground3d_inline_triangles_and_indexed_mesh_roundtrip` | OK |
+| A. Canonical triangle and link order in bounded work | `validate.rs` | `budget_invariance_worker_parity_cancel_permutation_and_efnav_roundtrip`, `canonical_hash_orders_unassigned_links_by_every_field`, judge (shuffled triangles, same bytes) | OK |
+| A/G. Consistent tile origin and neighbor context | `grid.rs`, `spans.rs` | `g13_diagonal_corridor_seam_reciprocal_and_tiled_equals_untiled`, `negative_coordinates_tile_seam_connects_cleanly`, judge (tiled and untiled) | OK |
+| B. Rasterization yields within a single triangle | `raster.rs` | `huge_single_triangle_yields_step_by_step` | OK |
+| B. Fractional intersections round outwards, signed cells, wide products | `raster.rs`, `math.rs` | `quantized_coordinate_corners_and_partial_bounds`, `slope_comparison_uses_wide_products_at_world_corners`, `hostile_11_large_coordinates_near_quantum_limit` | OK |
+| B. Bounded column merge keeps the layers or rejects an overfull column | `grid.rs` (`insert_span`) | `height_above_u16_max_preserves_both_storeys`, `cell_span_and_output_caps_reject_before_publication`, `columns_stay_sorted_and_merged_and_reuse_freed_nodes` | OK, at most 64 spans a column |
+| B. Normal-based slope and explicit two-sided faces | `validate.rs`, `math.rs` | `g05_ramps_slope_from_real_normal`, `roles_two_sided_areas_links_and_tri_limit`, `hostile_14_roles_and_two_sided_floor_from_below` | OK |
+| C. Separate storeys and shared headroom | `spans.rs` | `g08_bridge_over_floor_distinct_layers`, `headroom_at_effective_limit_is_walkable`, `hostile_01_spiral_stairs`, `hostile_02_two_floors_hole_and_ramp` | OK |
+| C/D. Thin walls, ledges and cracks off the grid | `raster.rs`, `spans.rs` (`can_step_between`, `has_open_edge`) | `thin_walls_on_and_off_tile_borders_block_in_both_windings`, `hostile_06_floor_cracks_narrow_and_wide`, `hostile_07_quantum_thin_wall_and_zigzag_wall`, `hostile_16_gap_over_a_cell_line_with_coarse_cells` | OK. A crack of at most one radius is crossed. |
+| C/D. Slope versus stair rise, tread depth, swept clearance | `footprint.rs`, `spans.rs` | `walkable_stairs_connect_at_any_yaw`, `a_steep_flight_is_not_climbed`, `a_beam_over_a_riser_needs_headroom_from_the_upper_floor`, `ramps_link_only_where_their_surfaces_meet`, `ramps_join_flat_floors_without_a_step_height`, `a_step_hidden_in_one_sloped_cell_is_not_walked`, judge (capsule swept through every portal) | OK |
+| D. Conservative full-cell radius clearance | `footprint.rs`: every cell of the disc is checked; the argument why this is enough is its module comment | Judge, `floor_around_a_wall_end_and_a_pillar`, `a_ceiling_parallel_to_a_ramp`, `extreme_radius_to_cell_ratios_end_cleanly` | OK |
+| E. Components, small platforms and closed solids | `clearance.rs`, `grid.rs` (`border_matter`), `raster.rs` (`centre_winding`) | `small_platforms_kept_by_default_and_filtered_when_requested`, `real_enclosed_room_is_kept_while_closed_box_is_filtered`, `a_solid_hanging_over_the_floor_edge_has_no_floor_inside`, judge (overlapping solids) | OK for solids with outward faces. With explicit bounds, faces outside them do not count. |
+| F. Convex polygons, area and tile borders, incremental growth | `mesh/merge.rs` | `roles_two_sided_areas_links_and_tri_limit`, `hostile_05_coplanar_duplicated_floors` | OK, at most 32 cells a side, at most 2 rows compared per work unit |
+| F and 8.6. Slope and stair detail within tolerance | `mesh_ops.rs` (`compute_corner_height`, `HeightCheck`), `spans.rs` (`smooth`) | `stair_polygons_keep_the_tread_heights`, judge (height of dense samples over every polygon) | OK. Corners are no longer averaged over a riser. |
+| G. Reciprocal seam intervals and validated topology | `mesh/portals.rs`, `mesh_ops.rs` | Judge (every portal has its reciprocal), `hostile_13_corner_touching_wall_and_four_tile_pillar` | OK |
+| 10 and 12. Same output for budgets, workers, raw and normalized input, native and wasm32 | `mod.rs`, `hash.rs`, `reference.rs` | `budget_invariance_worker_parity_cancel_permutation_and_efnav_roundtrip`, judge (budgets 1, 64 and unlimited), `the_reference_scene_has_the_fixed_hashes` | OK. The same input hash and `.efnav` hash came out of a wasm32 build in Node.js. |
+| 12.4. Work and deadline accounting | `mod.rs`, every phase | `cancellation_at_each_step_and_work_limit`, step times below | OK |
+| 12.4. No long allocation, copy or cleanup in a step | `storage.rs`, `validate.rs`, `mesh_finalize.rs`, `mod.rs` (`Release`) | `no_allocation_is_large_except_the_input_and_the_final_arrays`, `no_step_gives_back_a_big_piece_of_memory` | OK. `cancel` is synchronous, see below. |
+| 12.6. Cancelled work discards output, a finished bake is validated | `mod.rs`, `mesh_ops.rs` | `cancellation_at_each_step_and_work_limit` | OK |
+| 13. Canonical hash and asset round trip | `hash.rs` | `canonical_hash_orders_unassigned_links_by_every_field`, `effective_profile_round_trips_at_minimum_height` | OK |
+| 18.3. Doors, transformed inputs, integration boundaries | `mesh_finalize.rs`, `validate.rs` | `authored_door_link_preserves_enabled_state`, `g10_g11_transformed_and_mirrored_geometry`, `hostile_12_explicit_bounds_cut_room_wall_ramp` | OK. G14 adapters and G15 dynamic blockers belong to WP9 and WP12. |
+| 19. Limits before allocation, estimated peak memory | `memory.rs`, `storage.rs`, `grid.rs`, `mesh.rs` | `the_estimate_covers_the_live_memory_and_is_not_far_above_the_peak`, `every_scratch_limit_ends_cleanly_and_is_kept`, `the_other_limits_stop_the_phase_that_checks_them` (`ground3d_memory`, counting allocator) | OK. The estimate is within 2 % of the counted peak on terrain, floors and flat ground, and 16 % above it at 224,000 transitions. |
+| 19. Longest operation, 256 m time and memory, differential results | `tools/nav-eval` (`perf_ours`, `compare_ours`) | The tables below | OK, with the allocator pause described there |
+
+### Time and memory
+
+Native release build, three runs, median and range, other builds running on the machine (load
+about 5 to 8). `max_cells` 4,194,304 and `max_scratch_bytes` 256 MiB. Each step was timed with a
+budget of one work unit. "Same step" is the longest step that was slow in all three runs; "any
+step" is the longest of each run and includes interruptions by the system.
+
+| Fixture | Triangles | Polygons | Total ms | Work units | Same step µs | Any step µs | Peak MiB | Cancel µs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| flat_obstacles | 48 | 39 | 38.0 (36.6..38.5) | 445,811 | 24 | 24..37 | 2.8 | 138 |
+| slopes | 180 | 24 | 13.9 (13.7..14.0) | 181,774 | 5 | 14..36 | 1.3 | 5 |
+| stairs | 336 | 30 | 10.3 (10.0..10.3) | 136,747 | 5 | 7..19 | 0.9 | 5 |
+| two_storeys | 240 | 39 | 31.8 (31.6..32.1) | 341,683 | 43 | 43..44 | 2.5 | 127 |
+| two_storeys_unconnected | 24 | 12 | 15.9 (15.5..18.6) | 189,752 | 5 | 16..65 | 1.4 | 23 |
+| low_ceiling | 216 | 10 | 11.8 (11.3..11.8) | 145,771 | 6 | 6..12 | 1.2 | 4 |
+| narrow_doors | 264 | 14 | 14.4 (14.3..14.6) | 186,177 | 6 | 17..24 | 1.4 | 27 |
+| tile_diagonal_corridor | 156 | 41 | 33.7 (33.2..34.7) | 431,349 | 41 | 41..60 | 2.7 | 142 |
+| pathological_tile_8m | 1,044 | 144 | 32.1 (31.0..32.5) | 324,878 | 13 | 28..48 | 2.5 | 126 |
+| terrain 64 m, 0.25 m cells | 8,384 | 230 | 127 (123..128) | 1,243,039 | 24 | 81..244 | 6.1 | 471 |
+| huge_single_tri_100m | 1 | 458 | 100 (91..103) | 1,257,262 | 94 | 236..357 | 6.9 | 477 |
+| terrain 128 m | 33,536 | 1,037 | 581 (572..674) | 5,051,649 | 30 | 1,876..2,159 | 23.6 | 1,997 |
+| terrain 256 m | 134,144 | 4,718 | 2,200 (2,133..2,719) | 20,531,883 | 69 | 69..350 | 94.2 | 7,531 |
+
+The median, p95 and p99 of a work unit are below 1 µs everywhere, p99.9 is at most 4 µs.
+
+- Target 5 s and 128 MiB for 256 x 256 m: met (2.2 s, 94.2 MiB with input and result). Memory
+  grows with the number of polygons: the 64 m terrain with `detail_max_error` 0 (224,000
+  transitions) peaks at 56 MiB, so 256 m of such ground does not fit into 128 MiB.
+- Target 100 µs for the longest operation: met by the work of the baker itself. One pause remains
+  on glibc: when the cells are freed, the allocator at some point returns all free memory at the
+  end of its heap to the system in a single call. It took 1.0 to 2.2 ms in every run of the 128 m
+  terrain and about 0.3 ms on the 100 m triangle, at a slightly different work unit each time. With
+  `GLIBC_TUNABLES=glibc.malloc.trim_threshold=4000000000:glibc.malloc.mmap_threshold=4000000000`
+  the median of the longest step fell from about 1.2 ms to 0.1 ms. Avoiding it needs an arena that
+  the job keeps, or another allocator. Wasm memory is never returned, so browsers do not have it.
+- `cancel` frees everything at once: 7.5 ms on the 256 m terrain.
+- The step time in a browser was not measured.
+
+### Comparison with rerecast
+
+Same fixtures and agent, `compare_ours`. Neither baker had a wall or ceiling violation.
+
+| Fixture | Area rerecast m² | Area ours m² | Difference | Components | Differing point pairs of 780 | Total ms |
+|---|---:|---:|---:|---:|---:|---:|
+| flat_obstacles | 342.86 | 346.56 | +1.1 % | 7 / 4 | 0 | 6.9 / 37 |
+| slopes | 83.94 | 92.81 | +10.6 % | 9 / 9 | 0 | 2.0 / 14 |
+| stairs | 61.80 | 66.09 | +6.9 % | 5 / 6 | 42 | 1.6 / 10 |
+| two_storeys | 269.66 | 279.81 | +3.8 % | 1 / 1 | 0 | 4.8 / 31 |
+| two_storeys_unconnected | 143.27 | 150.12 | +4.8 % | 2 / 2 | 0 | 2.4 / 23 |
+| low_ceiling | 76.56 | 80.48 | +5.1 % | 4 / 4 | 0 | 2.7 / 16 |
+| narrow_doors | 95.70 | 100.00 | +4.5 % | 4 / 4 | 0 | 2.5 / 15 |
+| tile_diagonal_corridor | 272.89 | 196.94 | -27.8 % | 15 / 3 | 4 | 6.2 / 33 |
+| pathological_tile_8m | 122.32 | 127.44 | +4.2 % | 5 / 5 | 0 | 13 / 30 |
+| terrain 64 m | 3751.28 | 3841.00 | +2.4 % | 1 / 17 | 0 | 15 / 123 |
+| huge_single_tri_100m | 4763.62 | 4814.25 | +1.1 % | 1 / 1 | 0 | 24 / 88 |
+
+Pairs are rerecast / ours. Why they differ, points as (x, y, z):
+
+- **Floor edges (all positive differences).** Ours starts 0.375 m from an edge, rerecast 0.5 m, for
+  example along x = 0.44 on `flat_obstacles`. Radius and skin are 0.36 m, which is three cells of
+  0.125 m. Rerecast first drops the cell at the ledge and then erodes three more. Ours is right: the
+  judge finds no ledge within the radius.
+- **Closed boxes (`tile_diagonal_corridor`, `flat_obstacles`).** Rerecast keeps floor inside closed
+  boxes, for example 12.94 m² around (1.06, 0.03, 9.75). All 4 differing pairs and the 9 points
+  without a polygon of ours lie inside boxes. Ours is right.
+- **Curb (`stairs`).** A curb 0.05 m wide and 0.25 m high crosses the lane at z = 4. Rerecast walks
+  over it, ours does not, so (16.28, 0.03, 0.69) and (15.63, 0.03, 6.06) are connected only in
+  rerecast (all 42 pairs). Ours is right for the engine's character, which needs 0.15 m to step on
+  (`step_min_width` in physics3d). `min_step_width` 0 turns the rule off.
+- **Box tops (`terrain 64 m`).** The 16 tops of 1 m² such as (9.00, 4.92, 9.00) are smaller than
+  rerecast's minimum region. Ours keeps small platforms unless `min_region_cells` is set.
+
+Rerecast is 3 to 8 times faster in total. It cannot stop in between: its longest operation took
+0.6 to 5.9 ms on these fixtures.
+
+### Commands
+
+All exited successfully.
+
+```sh
+cargo test --offline -p efeengine-navigation -j 4                       # also --features scripts, --all-features
+EFE_NAV_SEEDS=6..606 cargo test --offline --release -p efeengine-navigation --test ground3d_random -- --include-ignored --skip print_scene_hashes
+cargo clippy --offline -p efeengine-navigation --all-targets -j 4 -- -D warnings   # also with both feature sets
+cargo clippy --offline --release --manifest-path tools/nav-eval/Cargo.toml --all-targets -j 3 -- -D warnings
+CARGO_ENCODED_RUSTFLAGS='-Ctarget-feature=-atomics,+bulk-memory' cargo check --offline -p efeengine-navigation --lib --target wasm32-unknown-unknown --target-dir target/web-st -j 4
+cargo build --offline --release --manifest-path tools/nav-eval/Cargo.toml --bins -j 3
+tools/nav-eval/target/release/perf_ours
+tools/nav-eval/target/release/compare_ours
+# The reference scene in wasm32: call the export `eval_ground3d_reference` in Node.js, 1 means equal hashes
+CARGO_ENCODED_RUSTFLAGS='-Ctarget-feature=-atomics,+bulk-memory' cargo rustc --offline --release --manifest-path tools/nav-eval/Cargo.toml --target wasm32-unknown-unknown --target-dir tools/nav-eval/target/web-st --lib --crate-type=cdylib -j 3
+```
+
+Not checked: a run in a browser, the threaded wasm32 build, and a replay of paths with the physics
+character controller.

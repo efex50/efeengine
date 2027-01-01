@@ -29,11 +29,13 @@ pub enum DemoScene {
     Platform2DGenerated = 6,
     /// Generated platformer map driven by an ECS `NavAgent` and real `CharacterController2D`.
     Platform2DAgent = 7,
+    /// Two-floor building baked from 3D triangles (stairs, ramp, bridge, door).
+    Ground3DBuilding = 8,
 }
 
 impl DemoScene {
     /// All scenes in deterministic switcher order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Ground3DRoom,
         Self::Ground3DDust2,
         Self::Ground3DAssault,
@@ -42,6 +44,7 @@ impl DemoScene {
         Self::TopDown2DColliders,
         Self::Platform2DGenerated,
         Self::Platform2DAgent,
+        Self::Ground3DBuilding,
     ];
 
     /// Index into fixed-size per-scene arrays.
@@ -60,6 +63,7 @@ impl DemoScene {
             Self::TopDown2DColliders => "colliders2d",
             Self::Platform2DGenerated => "platformer-gen",
             Self::Platform2DAgent => "platformer-agent",
+            Self::Ground3DBuilding => "building3d",
         }
     }
 
@@ -74,6 +78,7 @@ impl DemoScene {
             "colliders2d" => Some(Self::TopDown2DColliders),
             "platformer-gen" | "platform2d-gen" | "platformgen" => Some(Self::Platform2DGenerated),
             "platformer-agent" | "agent" => Some(Self::Platform2DAgent),
+            "building3d" | "building" => Some(Self::Ground3DBuilding),
             _ => None,
         }
     }
@@ -89,13 +94,14 @@ impl DemoScene {
             Self::TopDown2DColliders => "Top-Down 2D: Collider Room",
             Self::Platform2DGenerated => "Platformer (generated)",
             Self::Platform2DAgent => "Platformer (ECS agent)",
+            Self::Ground3DBuilding => "3D Ground: Building",
         }
     }
 
     /// Navigation mode of this scene.
     pub const fn mode(self) -> NavMode {
         match self {
-            Self::Ground3DRoom | Self::Ground3DDust2 | Self::Ground3DAssault => NavMode::Ground3D,
+            Self::Ground3DRoom | Self::Ground3DDust2 | Self::Ground3DAssault | Self::Ground3DBuilding => NavMode::Ground3D,
             Self::TopDown2DRoom | Self::TopDown2DColliders => NavMode::TopDown2D,
             Self::Platform2DArena | Self::Platform2DGenerated | Self::Platform2DAgent => NavMode::Platform2D,
         }
@@ -108,6 +114,8 @@ impl DemoScene {
             Self::Ground3DDust2 | Self::Ground3DAssault => NavExtent::uniform(12.0),
             Self::TopDown2DRoom | Self::TopDown2DColliders => NavExtent::top_down(3.0),
             Self::Platform2DArena | Self::Platform2DGenerated | Self::Platform2DAgent => NavExtent::uniform(3.0),
+            // Short vertically, so that a point never snaps to the other floor.
+            Self::Ground3DBuilding => NavExtent { horizontal: 1.0, up: 0.6, down: 0.6 },
         }
     }
 
@@ -128,6 +136,7 @@ impl DemoScene {
             Self::Platform2DGenerated | Self::Platform2DAgent => {
                 crate::platformer_gen::build().expect("bake generated platformer").baked.mesh
             }
+            Self::Ground3DBuilding => crate::building3d::bake(&crate::building3d::solids()).expect("bake building").mesh,
         }
     }
 
@@ -158,6 +167,12 @@ impl DemoScene {
                 (NavPoint::Two(Vec2::new(-8.0, -7.0)), NavPoint::Two(Vec2::new(8.0, 7.0))),
                 (NavPoint::Two(Vec2::new(-8.0, 1.0)), NavPoint::Two(Vec2::new(8.0, 1.0))),
                 (NavPoint::Two(Vec2::new(-8.0, 7.0)), NavPoint::Two(Vec2::new(8.0, -7.0))),
+            ],
+            Self::Ground3DBuilding => [
+                // Up the stairs, down the ramp and through the door, then from under the bridge onto it.
+                (NavPoint::Three(Vec3::new(0.0, 0.0, 2.5)), NavPoint::Three(Vec3::new(-4.0, 3.0, -4.75))),
+                (NavPoint::Three(Vec3::new(5.5, 3.0, -4.75)), NavPoint::Three(Vec3::new(-4.0, 0.0, 5.0))),
+                (NavPoint::Three(Vec3::new(0.75, 0.0, -4.5)), NavPoint::Three(Vec3::new(0.75, 3.0, -4.5))),
             ],
             Self::Platform2DArena => [
                 (NavPoint::Two(Vec2::new(-11.0, -4.0)), NavPoint::Two(Vec2::new(15.0, -1.0))),

@@ -14,5 +14,10 @@ src/
 ├── platformer.rs # `Platform2D` `.navsrc` schema types and conversion into `PlatformInput`
 └── main.rs  # CLI entry point: `bake`, `inspect`, `validate`, `check`
 tests/
-└── cli.rs   # Library and binary tests including stale-hash and hostile-file checks
+├── cli.rs      # Library and binary tests including stale-hash and hostile-file checks
+├── docs.rs     # The 3D source format section of `docs/NAVIGATION.md`: its example, fields, defaults and error messages
+└── sample3d.rs # The committed 3D sample: `.efnav` equals a fresh CLI bake, path over its stairs
+
+The committed sample assets live in `examples/navigation/assets/navigation/` (`topdown-room`, 2D;
+`ground3d-two-floors`, 3D). The 3D source format is documented in `docs/NAVIGATION.md`.
 ```

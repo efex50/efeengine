@@ -1,7 +1,7 @@
 # Navigation (`efeengine-navigation`)
 
 `efeengine-navigation` is an opt-in, headless navigation crate providing quantized integer
-geometry, authored navigation graphs and convex polygon meshes, top-down 2D outline generation,
+geometry, authored navigation graphs and convex polygon meshes, 3D ground and top-down 2D generation,
 cooperative/worker build jobs with transactional publication, bounded nearest-point queries,
 incremental weighted A* search, funnel smoothing, the runtime `Navigation` scheduler plugin,
 debug line extraction and an optional `nav` Büke scripting namespace.
@@ -69,13 +69,12 @@ enabling `efeengine-core/client`) and `draw3d` (`DebugLines3D` bridge, adding
   adaptive quadtree subdivision, deterministic rectangle merging, O(n log n) sweep portal
   generation, zone overlays, authored link snapping, incremental BVH and validation).
 
-## Not implemented yet
+## Scope
 
-This crate ships version 0.1 (WP0, WP1, WP3, WP4, WP11 and WP13) plus WP7 (top-down 2D generation)
-and WP8 (build jobs and transactional publication) of `docs/reports/2026-12-31-navigation.md`.
-The `.efnav` asset format (WP5), automatic 3D ground baking (WP6), physics/scene adapters (WP9),
-platformer baking (WP10), and ECS agent following / dynamic obstacles / runtime link toggling
-(WP12) are not implemented yet.
+All three modes have a baker: [3D ground](#3d-source-format-efe-nav-bake), top-down 2D and
+[platformer](#platformer-maps). The scene and physics adapters, agents, obstacles and link switches
+are included. Checks, measurements and known limits of the 3D baker:
+[WP6 review](reports/navigation-baker-evaluation.md#our-baker).
 
 ## Coordinate conventions
 
@@ -241,6 +240,302 @@ pool initialization or on single-threaded `wasm32`).
   domain-separated BLAKE3 digest (`"efeengine-navigation-input-v1"`) over `ALGORITHM_REVISION`,
   mode, quantizer (normalizing `-0.0` to `+0.0`), normalized settings, sorted geometry, zones and
   links.
+
+## 3D ground maps
+
+Give `BakeInput::Ground3D` world-space triangles and a standing profile. Winding determines
+whether a surface faces up. Use `Triangle3::two_sided` for input with unknown orientation and
+`SurfaceRole::Obstacle` for triangles that should block without supporting walking. The baker
+shares one XZ grid across tiles and retains stacked floors as separate vertical spans.
+
+```rust
+use efeengine_core::math::Vec3;
+use efeengine_navigation::{
+    BakeBudget, BakeConfig, BakeError, BakeInput, BakeJob, BakeLimits, BakeProgress, BakedMap,
+    GroundBakeSettings, GroundInput, Quantizer, Triangle3,
+};
+
+fn floor_job() -> Result<BakeJob, BakeError> {
+    let a = Vec3::new(0.0, 0.0, 0.0);
+    let b = Vec3::new(0.0, 0.0, 6.0);
+    let c = Vec3::new(6.0, 0.0, 6.0);
+    let d = Vec3::new(6.0, 0.0, 0.0);
+    let triangles = vec![Triangle3::new(a, b, c, 0, 1), Triangle3::new(a, c, d, 0, 2)];
+    let input = GroundInput::new(triangles, GroundBakeSettings::indoor_default());
+    let config = BakeConfig::top_down(0.35).with_quantizer(Quantizer::meters());
+    BakeJob::new(BakeInput::Ground3D(input), config, BakeLimits::default())
+}
+
+// Call once per update until this returns a mesh or an error.
+fn advance(job: &mut BakeJob) -> Result<Option<BakedMap>, BakeError> {
+    match job.step(BakeBudget::cooperative_default())? {
+        BakeProgress::Pending(_) => Ok(None),
+        BakeProgress::Complete(map) => Ok(Some(map)),
+    }
+}
+```
+
+Choose `cell_size` so the narrowest intended opening leaves several cells after applying radius
+and skin. Smaller cells retain more of the opening and cost more work and memory. Choose
+`cell_height` small relative to steps and clearance, because the baker rounds required headroom
+up and the allowed step down. Set `max_slope_radians` from the controller's slope limit and
+`min_step_width` from the required tread depth. Match the profile to the controller's radius,
+height and skin. Ordinary ground portals are reciprocal. A directed drop needs an authored link.
+
+`tile_cells = 0` lets polygons merge across storage buckets. Positive values cut polygons at
+logical tile boundaries. The optional bounds accept whole horizontal cells and prevent clipped
+vertical surfaces from becoming walking surfaces. The default span cap is 64 per column. A bake
+that exceeds the cap returns an error. The mesh uses convex rectangles or triangle pairs.
+`detail_max_error` controls rectangle merging against sampled cell heights. A cell side is at most
+65535 quanta.
+
+Each `step` of a ground bake does a bounded piece of work and of memory release. Apart from the
+input triangles and the arrays of the finished mesh, scratch memory is held in pieces of at most 64
+KiB and given back once no later stage needs it. `max_scratch_bytes` bounds it, input included.
+Those pieces are allocated whole, so even a small bake holds several of them. A 256 x 256 m rolling
+terrain at 0.25 m cells that merges into a few thousand polygons peaks below 100 MiB (more polygons
+take more) and needs `max_cells` and `max_scratch_bytes` raised above their defaults. `cancel`
+frees everything at once, which takes a few milliseconds on a map of that size. That terrain takes about
+2.2 s natively. A work unit is normally below 1 µs and at most about 0.1 ms, but returning freed
+memory to the system can add one pause of 1 to 2 ms
+([measurements](reports/navigation-baker-evaluation.md#our-baker)).
+
+Every point of a ground polygon has a walkable surface within one cell sideways and
+`detail_max_error + cell_height` up or down, and a capsule of `radius + skin` and `height + skin`
+can stand and move there. On stairs it rests at most `max_step + cell_size` above the polygon. No
+ledge is closer than `radius + skin`. In exchange, ground within
+`radius + skin + 2 * sqrt(2) * cell_size` of an obstacle may be missing; `max_clearance_loss`
+reports the part beyond `radius + skin`. Headroom needs up to one `cell_height` more than
+`height + skin`, plus what floor and ceiling rise inside their cells. Below a nearly flat ceiling
+just above the agent's height the lost area can therefore be wider. A crack of at most one `radius`
+is walked over; a wider gap counts as a ledge. Gaps inside one cell are not seen, so keep
+`cell_size` at or below the radius. A closed solid with outward faces keeps no floor inside.
+
+Voxel resolution can close borderline passages and omit thin walkable ledges. The result
+approximates curved edges and surface height. The bake targets static ground and explicit
+links. Arbitrary gravity, climbing, swimming and flight need separate movement logic or links.
+[Accuracy and limitations](reports/2026-12-31-navigation.md#86-accuracy-and-limitations)
+
+## 3D source format (`efe-nav-bake`)
+
+`efe-nav-bake` (`crates/nav-bake`) reads a `.navsrc` manifest in
+[RON](https://github.com/ron-rs/ron) and writes a `.efnav` v1.0 asset. This section covers `mode:
+Ground3D`. Lengths are world units, `+Y` is up and `//` starts a comment. Optional settings with no
+value are written `Some(...)`: `ground: Some((...))`, not `ground: (...)`. **A field the tool does
+not know is ignored without a message**, so a misspelled optional field leaves its default in place.
+
+### Commands
+
+From the repository root (`--` separates Cargo's arguments from the tool's):
+
+```text
+cargo run -p efe-nav-bake -- bake level.navsrc --output level.efnav
+cargo run -p efe-nav-bake -- inspect level.efnav
+cargo run -p efe-nav-bake -- validate level.efnav
+cargo run -p efe-nav-bake -- check level.navsrc --asset level.efnav
+# The committed sample (two floors joined by stairs):
+cargo run -p efe-nav-bake -- bake examples/navigation/assets/navigation/ground3d-two-floors.navsrc --output examples/navigation/assets/navigation/ground3d-two-floors.efnav
+```
+
+`-o` is short for `--output`, `-a` for `--asset`, and `--output=path` works too. `inspect` prints
+the header, the profile and the region, transition and action counts. `validate` checks a file of
+unknown origin. `check` compares only the canonical input hash (geometry, settings, links and baker
+revision), not the mesh bytes. The exit code is 0 on success, 1 on an error and 2 on wrong
+arguments. `bake` prints no warnings: input with nothing walkable gives an asset with `regions=0`,
+so look at `inspect` after a new map.
+
+### Example
+
+A floor with a thin wall (inline triangles), a higher platform in area 1 (indexed) and a ladder.
+The test `crates/nav-bake/tests/docs.rs` bakes this block.
+
+<!-- efe-nav-bake:ground3d-example -->
+```ron
+(
+    format_version: 1,
+    mode: Ground3D,
+    quantizer: (quanta_per_unit: 1024),
+    ground: Some((radius: 0.35, height: 1.8, max_step: 0.35, cell_size: 0.125, cell_height: 0.03125)),
+    triangles: [
+        (a: (0.0, 0.0, 0.0), b: (0.0, 0.0, 4.0), c: (6.0, 0.0, 4.0), source_id: 1),
+        (a: (0.0, 0.0, 0.0), b: (6.0, 0.0, 4.0), c: (6.0, 0.0, 0.0), source_id: 2),
+        (a: (3.0, 0.0, 0.0), b: (3.0, 2.0, 0.0), c: (3.0, 2.0, 2.0), role: Obstacle, two_sided: true, source_id: 3),
+        (a: (3.0, 0.0, 0.0), b: (3.0, 2.0, 2.0), c: (3.0, 0.0, 2.0), role: Obstacle, two_sided: true, source_id: 4),
+    ],
+    vertices: [(7.0, 2.0, 0.0), (7.0, 2.0, 4.0), (10.0, 2.0, 4.0), (10.0, 2.0, 0.0)],
+    indices: [(0, 1, 2), (0, 2, 3)],
+    mesh_area: 1,
+    links3d: [
+        (id: 1, from: (5.25, 0.0, 2.0), to: (7.75, 2.0, 2.0),
+            snap_extent: (horizontal: 0.5, up: 0.25, down: 0.25), kind: Ladder),
+    ],
+)
+```
+
+### Manifest fields
+
+| Field | Type | Default | Meaning and allowed values |
+|---|---|---|---|
+| `format_version` | `u32` | required | Must be `1` |
+| `mode` | name | required | `Ground3D` for this format. `TopDown2D` and `Platform2D` have their own fields |
+| `quantizer` | struct | required | How positions become integers, see below |
+| `ground` | `Some(struct)` | `None` | Agent and grid settings. Required for `Ground3D` |
+| `bounds` | `Some(struct)` | `None` | Box that limits the bake, see below |
+| `triangles` | list | `[]` | Inline triangles |
+| `vertices`, `indices` | lists of `(x, y, z)`, `(i, j, k)` | `[]` | Points, and triangles made of them, counted from 0 |
+| `mesh_area` | `u8` | `0` | Area id of all `indices` triangles, `0..=31` |
+| `links3d` | list | `[]` | Off-mesh links |
+
+`top_down`, `walkable`, `obstacles`, `zones` and `links` belong to `TopDown2D` and `platformer` to
+`Platform2D`; a `Ground3D` bake ignores them.
+
+`quantizer` has `quanta_per_unit` (`u32`, required: integer steps per world unit, a power of two
+from 1 to 1048576; `1024` suits metres) and `origin` (`(x, y, z)`, default `(0.0, 0.0, 0.0)`: a
+finite point subtracted before scaling). Every coordinate, as `(value - origin) * quanta_per_unit`
+rounded half away from zero, must lie in `-268435456..=268435456` (±262144 units at 1024).
+
+`bounds: Some((min: (x, y, z), max: (x, y, z)))` has two required corners, `min` and `max`, with
+`min <= max` on every axis. A triangle whose box does not touch the bounds is dropped and blocks
+nothing. In X and Z only whole cells inside the bounds are baked. In Y the geometry is cut to the
+range; a surface carries an agent only where its part in the cell lies inside the range, and the
+part inside blocks in any case.
+
+### `ground`
+
+| Field | Type | Default | Meaning and allowed values |
+|---|---|---|---|
+| `radius` | `f32`, units | required | Agent radius, `> 0`. Rounded up to a quantum |
+| `height` | `f32`, units | required | Agent height, `>= 2 * radius`. `height + skin` is rounded up to a multiple of `cell_height` |
+| `max_step` | `f32`, units | required | Highest step walked up, `>= 0`. Rounded down to a multiple of `cell_height` |
+| `cell_size` | `f32`, units | required | Horizontal grid spacing, `> 0`. Rounded down to a quantum; 1 to 65535 quanta |
+| `cell_height` | `f32`, units | required | Vertical grid spacing, `> 0`. Rounded down to a quantum; at least 1 quantum |
+| `min_step_width` | `f32`, units | `0.15` | A walkable spot narrower than this along X or Z, with a step down next to it in that direction, is removed, `>= 0`. `0` keeps all |
+| `max_slope_degrees` | `f32`, degrees | `45.0` | Steepest walkable slope, `>= 0` and `< 90` |
+| `max_drop` | `f32`, units | `1.0` | `>= 0`. Only stored in the asset's agent profile; the baker makes no drop links from it |
+| `skin` | `f32`, units | `0.01` | Margin added to radius and height, `>= 0` |
+| `tile_cells` | `u16`, cells | `64` | Polygons are cut every `tile_cells` cells. `0` makes no cuts |
+| `max_spans_per_column` | `u16` | `64` | Most separate solid layers over one cell, `1..=64`. More is an error |
+| `min_region_cells` | `u32`, cells | `0` | Connected walkable areas with fewer cells are removed. `0` keeps all |
+| `max_vertices_per_region` | `u8` | `8` | `3..=8`. `3` emits triangles, every other value rectangles |
+| `filter_hollow_islands` | `bool` | `true` | Remove floors inside closed solids whose faces point outward |
+| `detail_max_error` | `f32`, units | `0.0625` | Height error allowed when cells merge into one polygon, `>= 0` |
+
+### Triangles, winding and roles
+
+| Field | Type | Default | Meaning and allowed values |
+|---|---|---|---|
+| `a`, `b`, `c` | `(x, y, z)` | required | Finite corners |
+| `area` | `u8` | `0` | Area id, `0..=31` |
+| `role` | name | `Automatic` | `Automatic`, `Walkable`, `Obstacle` or `Excluded` |
+| `two_sided` | `bool` | `false` | Direction of the winding does not matter |
+| `source_id` | `u64` | required | Your id for the triangle; part of the input hash, need not be unique |
+
+The front of a triangle is the side its corners run counter-clockwise on: the normal is `(b - a) ×
+(c - a)`. A floor must have the normal pointing up (`+Y`), so seen from above its corners run
+counter-clockwise, as in `(x0, z0)`, `(x0, z1)`, `(x1, z1)`.
+
+- `Automatic` and `Walkable` behave the same: the triangle carries an agent when its front faces up
+  and it is not steeper than `max_slope_degrees`. Otherwise it only blocks (walls, ceilings, steep
+  ramps).
+- `Obstacle` never carries an agent and always blocks.
+- `Excluded` is left out: it neither carries nor blocks.
+- `two_sided: true` judges the slope from whichever side faces up. Use it for thin walls and meshes
+  with unknown winding. Such triangles do not count when the baker decides what is inside a solid.
+
+Closed solids (a box with all faces pointing outward) keep no floor inside while
+`filter_hollow_islands` is on. Triangles with no area are dropped. `indices` triangles are
+`Automatic`, one-sided, in area `mesh_area`, with `source_id` 1, 2, 3 and so on in list order. Both
+forms may be used in one manifest. Area ids only mark polygons; costs and permissions are chosen at
+query time with `NavFilter`. Polygons of different areas are not merged. Where two walkable surfaces
+have the same top height in a cell, the smaller id wins.
+
+### Links
+
+A link joins two places that walking does not: a ladder, jump, drop or teleport. Both ends must
+snap, and to different polygons.
+
+| Field | Type | Default | Meaning and allowed values |
+|---|---|---|---|
+| `from`, `to` | `(x, y, z)` | required | Takeoff and landing, each snapped to the nearest polygon within `snap_extent` |
+| `snap_extent` | struct | required | `horizontal` (required), `up` (`0.0`), `down` (`0.0`): search distances in units, `>= 0` |
+| `kind` | name | required | `Step`, `Jump`, `Drop`, `DropThrough`, `Ladder`, `Door`, `Lift`, `Teleport` or `Custom`. Passed to the game; the baker treats all alike |
+| `id` | `u64` | `0` | `0` is unassigned; other ids must differ between links |
+| `direction` | name | `Both` | `Forward` or `Both` |
+| `required_capabilities` | `u32` | `0` | Bits the querying agent must have |
+| `area` | `u8` | `0` | Area id checked against the query filter, `0..=31` |
+| `traversal_cost` | `u64` | `0` | Cost of crossing (`0` is free), in [graph cost units](#filtering-costs-and-determinism): walking 1 unit at area cost 1.0 with 1024 quanta costs 524288 |
+| `user_tag` | `u32` | `0` | Passed to the game |
+| `enabled` | `bool` | `true` | Initial state |
+| `initial_velocity` | `Some((x, y, z))` | `None` | Finite launch velocity passed to the game |
+| `duration_ticks` | `u32` | `0` | Expected duration passed to the game |
+
+### Limits
+
+The tool uses the default `BakeLimits` and has no option to raise them (the library function
+`efe_nav_bake::bake_source` takes your own). The message is `bake failed: bake limit exceeded
+(<what>: <value> > <limit>)`.
+
+| `<what>` | Limit | Counts |
+|---|---|---|
+| `input_points` | 32768 | 3 per triangle, both forms together: 10922 triangles |
+| `input_links` | 32768 | Links |
+| `grid_cells` | 262144 | Cells of the grid tiles that geometry touches. A tile has a side of `tile_cells` cells, at most 64, and 64 when `tile_cells` is 0, and counts whole. At `cell_size` 0.125 a flat 64 x 64 unit floor starting at the origin fits, 65 x 65 does not. With `tile_cells: 0` the `bounds` and the rectangle around each triangle must fit too |
+| `spans_per_column` | `max_spans_per_column` | Solid layers over one cell |
+| `scratch_bytes` | 33554432 | Working memory of the bake (32 MiB) |
+| `regions` / `vertices` / `transitions` | 250000 / 1000000 / 1000000 | Output size |
+| source, asset | 64 MiB | File size; a larger input file gives an `I/O error:` message |
+
+### Error messages
+
+| Message | Cause |
+|---|---|
+| `unsupported .navsrc manifest: format_version 2 (expected 1)` | Other format version |
+| `failed to parse .navsrc manifest: ground settings are required when mode is Ground3D` | No `ground` |
+| `failed to parse .navsrc manifest: triangle #0 vertex index 99 (slot 2) out of range (len=3)` | Index past `vertices` |
+| `bake failed: navigation error: invalid navigation argument` | `quantizer` is not allowed |
+| `bake failed: invalid bake configuration: invalid ground3d agent profile` | `radius`, `height`, `max_step`, `min_step_width`, `max_slope_degrees`, `max_drop` or `skin` |
+| `bake failed: invalid bake configuration: cell_size must be finite and > 0` | Same form for `cell_height` |
+| `bake failed: invalid bake configuration: cell_size is smaller than one quantum` | Same form for `cell_height` |
+| `bake failed: invalid bake configuration: cell_size exceeds 65535 quanta` | Cell too large |
+| `bake failed: invalid bake configuration: max_spans_per_column must be in 1..=64` | |
+| `bake failed: invalid bake configuration: max_vertices_per_region must be in 3..=8` | |
+| `bake failed: invalid bake configuration: detail_max_error must be finite and >= 0` | |
+| `bake failed: invalid ground3d input: ground3d input contains no triangles` | Nothing in `triangles` or `indices` |
+| `bake failed: invalid ground3d input: invalid area id 32 in triangle #0 (expected 0..32)` | `area` or `mesh_area` |
+| `bake failed: invalid ground3d input: non-finite coordinate in triangle #0 vertex 0` | `NaN` or `inf` |
+| `bake failed: invalid ground3d input: coordinate out of quantized range in triangle #0 vertex 0` | Too far from `origin` |
+| `bake failed: invalid ground3d input: invalid ground3d bounds: bounds min exceeds max` | |
+| `bake failed: invalid ground3d input: invalid authored link #0: link start does not snap onto any generated region` | Also `link end ...` |
+| `bake failed: invalid ground3d input: invalid authored link #0: link start and end snapped to the same region` | |
+| `bake failed: invalid ground3d input: invalid authored link #1: duplicate non-zero link id` | |
+| `bake failed: invalid ground3d input: invalid authored link #0: link area id out of range 0..32` | |
+| `bake failed: invalid ground3d input: invalid authored link #0: invalid link snap extent` | Negative or non-finite |
+
+Each message follows `error:`; numbers and names are those of the case. A missing required field or
+a wrong type gives a `failed to parse .navsrc manifest:` message with the line and column. `triangle
+#` counts from 0, inline triangles first and then `indices` (the vertex index message counts within
+`indices` only). `link #` counts from 0 in manifest order in the area and snap extent messages; the
+snapping, same region and duplicate messages count the links as sorted by `id`, then `from`, then
+`to`.
+
+### Choosing the values
+
+- **`radius`, `height`, `max_step`, `max_slope_degrees`, `skin`:** take them from the character
+  controller that will follow the paths.
+- **`cell_size`:** keep it at or below `radius`, since gaps inside one cell are not seen. Ground
+  within `radius + skin + 2 * sqrt(2) * cell_size` of a wall or ledge may be missing, so a passage
+  narrower than twice that may close, and one between walls less than `2 * (radius + skin)` apart is
+  never open. Smaller cells keep more of narrow places and cost more time and memory; halving the
+  size makes four times the cells. `0.125` is a good start for a human-sized agent in metres.
+- **`cell_height`:** small against `max_step` and the free height, because both are rounded against
+  you. A power-of-two fraction such as `0.03125` is exact in quanta.
+- **`tile_cells`:** keep `64`. Polygons are at most 32 cells long whatever the value, so `0` or
+  larger tiles change little, and smaller ones cut more polygons.
+- **`detail_max_error`:** a mesh point has a source surface within one cell sideways and
+  `detail_max_error + cell_height` above or below. Raise it for fewer polygons on uneven ground,
+  lower it for closer heights.
+- **`min_step_width`:** the shallowest tread your controller can stand on. Raise it to drop thin
+  kerbs; keep it below the tread depth of your stairs.
 
 ## Top-down 2D generation (WP7)
 
@@ -500,6 +795,8 @@ polygon mesh and `assets/navigation/topdown-room.efnav`, loaded asynchronously v
 `NavBuilds::request_asset` and verified against the outline's canonical source hash.
 
 Press `6` or launch the demo with `?mode=colliders2d` for the map baked from synchronized physics walls.
+Press `9` or use `?mode=building3d` for a two-floor building baked from 3D triangles by the 3D ground
+baker (stairs, ramp, bridge, door), with an agent that walks a round trip over both floors.
 
 
 ## Platformer maps

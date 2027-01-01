@@ -1,11 +1,11 @@
 # `efeengine-navigation`
 
 Opt-in, headless navigation crate providing quantized integer geometry, authored waypoint graphs
-and convex polygon meshes, top-down 2D outline generation, cooperative/worker build jobs with
+and convex polygon meshes, 3D ground and top-down 2D generation, cooperative/worker build jobs with
 transactional publication, `.efnav` v1.0 binary assets with steppable untrusted-file validation and
 streaming I/O, bounded nearest-point lookup, incremental weighted A* search, funnel smoothing, the
 runtime `Navigation` scheduler plugin, debug line extraction, and an optional `nav` Büke scripting
-bridge (WP0, WP1, WP3, WP4, WP5, WP7, WP8, WP9, WP11 and WP13 of
+bridge (WP0, WP1, WP3, WP4, WP5, WP6, WP7, WP8, WP9, WP11 and WP13 of
 `docs/reports/2026-12-31-navigation.md`).
 
 Depends on `efeengine-core` (`default-features = false`), `efeengine-platform`, `blake3`
@@ -16,7 +16,7 @@ uses neither of the last two.
 The optional `physics2d` and `physics3d` features use headless physics crates.
 The optional `scene3d` feature uses the renderer crate for published CPU-side model data.
 `libm` is a non-optional dependency used for deterministic cross-target math in platformer baking.
-3D baking (WP6) and ECS agent following / dynamic obstacles (WP12) belong to separate packages.
+The review of the 3D baker (WP6) is in [Our baker](../../docs/reports/navigation-baker-evaluation.md#our-baker).
 
 ## Modules (acyclic DAG)
 
@@ -48,13 +48,34 @@ src/
 │   ├── validate.rs     # Steppable untrusted-mesh validator (`AssetValidator`) and derived-field builder
 │   └── stream.rs       # `AssetLoadRequest`, `AssetLoadJob` (`BakeKernel`) and `NavBuilds::request_asset`
 ├── bake/
-│   ├── mod.rs          # Re-exports for WP7 and WP8
+│   ├── mod.rs          # Re-exports for WP6, WP7 and WP8
 │   ├── types.rs        # `ALGORITHM_REVISION`, `BakeStage`, `BakeDiagnostic`, `BakeBudget`, `BakeStats`, `BakedMap`, `BakeProgress`, `BakeLimits`, `BakeConfig`, `TopDownBakeConfig`, `TopDownSettingsQ`, `RingKind`, `TopDownInputError`, `BakeError`, `BakeKernel`
 │   ├── input.rs        # `Polygon2`, `Zone2`, `TopDownProfile`, `TopDownInput`, `BakeInput`, `Aabb2Q`, `NormalizedRing`, `NormalizedPolygon`, `NormalizedZone`, `NormalizedLink`, `NormalizedTopDown`
 │   ├── tiles.rs        # Floor-division tile math (`div_floor_i32`, `div_floor_i64`, `TileCoord`) and iterative `SpatialBuildJob`
 │   ├── canonical.rs    # Domain-separated BLAKE3 chunked `InputHasher` and `encode_normalized_topdown` / `hash_normalized_topdown`
 │   ├── job_types.rs    # `BakeBackend`, `BakeJob`, `BakeTarget`, `BakeRequest`, `BakeSchedulerConfig`, `BuildStatus`
 │   ├── jobs.rs         # `NavBuilds` worker pool / cooperative fallback scheduler, cancellation, draining worker slot retention, stale revision discarding
+│   ├── ground3d/
+│   │   ├── mod.rs      # Ground3DJob, phase accounting and the stepwise release of the input at the end
+│   │   ├── types.rs    # Triangle3, GroundInput, settings and normalized snapshots
+│   │   ├── math.rs     # Widened integer predicates and deterministic slope thresholds
+│   │   ├── memory.rs   # Scratch-cap admission
+│   │   ├── storage.rs  # `ChunkVec` (64 KiB chunks, never copies, released one a step) and `release_vec_step`
+│   │   ├── reference.rs # Fixed scene and its input and asset hashes, for comparing platforms (hidden from the docs)
+│   │   ├── validate.rs # Per-record validation and resumable stable merge sorting
+│   │   ├── hash.rs     # Canonical byte encoding and bounded hashing
+│   │   ├── grid.rs     # Sparse storage tiles of solid spans (linked lists in a node pool per tile), border matter
+│   │   ├── raster.rs   # Extent preflight and triangle-cell intersections
+│   │   ├── spans.rs    # Headroom, reciprocal neighbors and tread-depth probes; frees solid tiles as it extracts
+│   │   ├── clearance.rs  # Floors inside closed solids, erosion and connected components (flags on the spans)
+│   │   ├── footprint.rs  # Resumable disc check of the erosion: links, headroom and lift, with its proof
+│   │   ├── mesh.rs     # Assembly phases: corner heights, regions, transitions, release of the cells, validation
+│   │   ├── mesh/
+│   │   │   ├── merge.rs   # Rectangle growth with a resumable height check
+│   │   │   └── portals.rs # Portals from the east and +Z border of each rectangle
+│   │   ├── mesh_ops.rs # Height checks, reciprocal validation and link snapping
+│   │   ├── mesh_finalize.rs # Canonical transitions, ranges and immutable mesh assembly
+│   │   └── mesh_spatial.rs  # BVH over spatially ordered regions, allocated at its exact size
 │   └── topdown/
 │       ├── mod.rs      # `TopDownJob` implementing `BakeKernel`
 │       ├── rings.rs    # Exact integer half-open `+X` ray-cast point-in-ring/polygon/zone tests, self-intersection & link normalization helpers
@@ -169,6 +190,15 @@ tests/
 ├── plugin.rs             # Empty plugin, scene unload on 0-step frame, 30/60/144 Hz completion tick invariance
 ├── scripting.rs          # (`scripts`) All 3 modes, mod map/polygon/link authoring, cancel, wire-vec coexistence, docs/NAVIGATION.md Büke example
 ├── scripting_limits.rs   # (`scripts`) PresetPolicy denial, cross-mod forgery, wrong dimension, quotas, retained-bytes stability, trap/reload/unload cleanup
+├── fixtures/ground3d/   # Shared triangle fixtures, bake helpers and standing-clearance checks
+├── ground3d.rs         # Indoor fixtures, layers, link roles, budgets and asset round trip
+├── ground3d_memory.rs  # Counting allocator: scratch estimate, every limit, largest allocation and largest free
+├── ground3d_hostile.rs # Hand-calculated scenes: spiral stairs, cracks, thin walls, extreme profiles, coordinate limits, bounds, roles
+├── ground3d_clearance.rs # Stairs, beams over a riser, ramp seams, sloped ceilings, solids and extreme radii
+├── ground3d_review.rs  # Coordinates, border walls, headroom, ledges, limits and cancellation
+├── ground3d_random.rs  # 72 seeded random scenes judged by `fixtures/ground3d/{scenes,judge,judge_geom}.rs`, with planted-fault checks of the judge
+│                         (`print_scene_hashes`, ignored, prints output hashes to compare a refactoring)
+├── ground3d_seams.rs   # Diagonal and signed-coordinate seams
 ├── jobs.rs               # WP8: `BakeJob` step budgets (measured), cancel at every step, mock 3D kernel, worker vs cooperative parity, draining worker slot retention, stale revision discarding, queue limit, hash tests
 ├── agents.rs             # WP12: follower states, action serials, timeouts, 5000-tick random run, 1000 agents, zero-alloc following
 ├── agents_recovery.rs    # WP12: goals that never rest, full queue, agent under an obstacle, search during an action, dead ends, jump blocking

@@ -7,10 +7,11 @@
 const result = document.querySelector("#result");
 const expectedCollider = "94c6d5d9008772dc6ac7ee7f29b2a10e85d0e515bb997f91329a0dd14b3f3479";
 const expectedPlatformer = "0dbcc92ac9cdcbe6a31c6815f7343c8b240fd9133fb5bb3aba51375b0c51f2fe:5e26a88b2ba70869e0d3d572ddfa31901f7282a54dbc6b4004fbb13ad36d4f9f";
+const expected3d = "ac917e629e47954c0b61da734710b4e11675cf2d2dffaadd7f778d0b68a7307a:75c7fcf4f3eb99bf7a13654281970acd88c6aa907a21fe7edbb3b27fd4c5d8e4";
 const moduleUrl = new URLSearchParams(location.search).get("module") ??
     "/dist/navigation/pkg/st/navigation_demo.js";
 try {
-    const { default: init, collider_room_hash, platformer_gen_hash } = await import(moduleUrl);
+    const { default: init, collider_room_hash, platformer_gen_hash, ground3d_reference_hashes } = await import(moduleUrl);
     await init();
     const actualCollider = collider_room_hash();
     if (actualCollider !== expectedCollider) {
@@ -26,7 +27,11 @@ try {
     if (platformer_gen_hash() !== actualPlatformer) {
         throw new Error("The repeated platformer bake changed the hash");
     }
-    result.textContent = `PASS — collider=${actualCollider} platformer=${actualPlatformer}`;
+    const actual3d = ground3d_reference_hashes();
+    if (actual3d !== expected3d) {
+        throw new Error(`Expected native 3D hashes ${expected3d}, received ${actual3d}`);
+    }
+    result.textContent = `PASS — collider=${actualCollider} platformer=${actualPlatformer} ground3d=${actual3d}`;
 } catch (error) {
     result.textContent = "FAIL — " + error.message;
     throw error;

@@ -377,9 +377,11 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
     };
     state.submit_primary(&mut nav);
     let agent_map = maps[DemoScene::Platform2DAgent.index()];
+    let building_map = maps[DemoScene::Ground3DBuilding.index()];
     engine.insert_resource(nav);
     engine.insert_resource(state);
     crate::agent_demo::EcsPlatformerDemo::install(engine, agent_map);
+    crate::building_agent::BuildingAgent::install(engine, building_map);
 
     engine
         .add_system(Stage::Update, |cx| {

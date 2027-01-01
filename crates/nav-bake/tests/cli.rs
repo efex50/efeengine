@@ -104,6 +104,65 @@ fn cli_binary_bake_inspect_validate_check_and_stale_exit_codes() {
 }
 
 #[test]
+fn ground3d_inline_triangles_and_indexed_mesh_roundtrip() {
+    let ron_text = r"(
+        format_version: 1,
+        mode: Ground3D,
+        quantizer: (quanta_per_unit: 1024),
+        ground: Some((
+            radius: 0.35,
+            height: 1.80,
+            max_step: 0.35,
+            cell_size: 0.125,
+            cell_height: 0.03125,
+            tile_cells: 64,
+        )),
+        triangles: [
+            (a: (0.0, 0.0, 0.0), b: (0.0, 0.0, 6.0), c: (6.0, 0.0, 6.0), area: 0, source_id: 1),
+            (a: (0.0, 0.0, 0.0), b: (6.0, 0.0, 6.0), c: (6.0, 0.0, 0.0), area: 0, source_id: 2),
+        ],
+        vertices: [
+            (0.0, 4.0, 0.0),
+            (0.0, 4.0, 6.0),
+            (6.0, 4.0, 6.0),
+            (6.0, 4.0, 0.0),
+        ],
+        indices: [(0, 1, 2), (0, 2, 3)],
+        mesh_area: 1,
+    )";
+    let source = parse_source_ron(ron_text).expect("parse ground3d navsrc");
+    let bytes = bake_source(&source, BakeLimits::default(), &AssetLimits::default()).expect("bake ground3d");
+    let bytes2 = bake_source(&source, BakeLimits::default(), &AssetLimits::default()).expect("re-bake ground3d");
+    assert_eq!(bytes, bytes2);
+
+    let inspect = inspect_asset(&bytes, &AssetLimits::default()).expect("inspect ground3d");
+    assert!(inspect.contains("mode: Ground3D"), "inspect: {inspect}");
+    assert!(validate_asset(&bytes, &AssetLimits::default()).expect("validate ground3d").contains("mode=Ground3D"));
+    check_source_against_asset(&source, &bytes, BakeLimits::default(), &AssetLimits::default()).expect("check matches");
+
+    let mut stale = source;
+    stale.ground.as_mut().unwrap().cell_size = 0.25;
+    assert!(check_source_against_asset(&stale, &bytes, BakeLimits::default(), &AssetLimits::default()).is_err());
+
+    // Out-of-bounds index must fail cleanly.
+    let bad_idx = r"(
+        format_version: 1,
+        mode: Ground3D,
+        quantizer: (quanta_per_unit: 1024),
+        ground: Some((radius: 0.35, height: 1.80, max_step: 0.35, cell_size: 0.125, cell_height: 0.03125)),
+        vertices: [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
+        indices: [(0, 1, 99)],
+    )";
+    let bad_src = parse_source_ron(bad_idx).unwrap();
+    assert!(bake_source(&bad_src, BakeLimits::default(), &AssetLimits::default()).is_err());
+
+    // Platform2D needs its own settings.
+    let plat = "(format_version: 1, mode: Platform2D, quantizer: (quanta_per_unit: 1024))";
+    let plat_src = parse_source_ron(plat).unwrap();
+    assert!(bake_source(&plat_src, BakeLimits::default(), &AssetLimits::default()).is_err());
+}
+
+#[test]
 fn platformer_navsrc_roundtrip_preserves_plnk_fields() {
     let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../navigation/tests/fixtures/platformer/sample.navsrc");
     let text = std::fs::read_to_string(&sample).expect("read platformer sample.navsrc");

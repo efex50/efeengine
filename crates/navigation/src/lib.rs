@@ -63,16 +63,19 @@ pub use asset::{
 
 pub use bake::{
     ALGORITHM_REVISION, Aabb2Q, BakeBackend, BakeBudget, BakeConfig, BakeDiagnostic, BakeError, BakeInput, BakeJob, BakeKernel, BakeLimits,
-    BakeProgress, BakeRequest, BakeSchedulerConfig, BakeStage, BakeStats, BakeTarget, BakedMap, BuildStatus,
+    BakeProgress, BakeRequest, BakeSchedulerConfig, BakeStage, BakeStats, BakeTarget, BakedMap, BuildStatus, DEFAULT_GROUND_CELL_HEIGHT,
+    DEFAULT_GROUND_CELL_SIZE, DEFAULT_GROUND_DETAIL_MAX_ERROR, DEFAULT_GROUND_MAX_SPANS_PER_COLUMN, DEFAULT_GROUND_TILE_CELLS,
     DEFAULT_PLATFORM_MAX_ARC_TICKS, DEFAULT_PLATFORM_MAX_CANDIDATES, DEFAULT_PLATFORM_MAX_LADDERS, DEFAULT_PLATFORM_MAX_LINKS,
     DEFAULT_PLATFORM_MAX_SOLID_VERTICES, DEFAULT_PLATFORM_MAX_SOLIDS, DEFAULT_PLATFORM_MAX_SURFACES, DEFAULT_PLATFORM_MAX_SWEEP_NODES,
-    DEFAULT_PLATFORM_MAX_ZONES, INPUT_HASH_DOMAIN, InputHasher, MAX_PLATFORM_FIXED_DT, MIN_PLATFORM_FIXED_DT, NavBuilds, NormalizedLadder,
-    NormalizedLink, NormalizedPlatform2D, NormalizedPlatformLink, NormalizedPolygon, NormalizedRing, NormalizedSolid, NormalizedSurface,
-    NormalizedTopDown, NormalizedZone, NormalizedZone2D, NormalizedZoneEffect, PLATFORM_MOVEMENT_REVISION, PlatformBakeConfig,
-    PlatformBounds, PlatformInput, PlatformInputError, PlatformLadder, PlatformLimits, PlatformLinkSpec, PlatformProfile,
-    PlatformSettingsQ, PlatformSolid, PlatformSurfaceInput, PlatformZone, PlatformZoneEffect, PlatformerJob, Polygon2, RingKind,
-    SpatialBuildJob, TileCoord, TopDownBakeConfig, TopDownInput, TopDownInputError, TopDownJob, TopDownProfile, TopDownSettingsQ, Zone2,
-    encode_normalized_platformer, hash_normalized_platformer, hash_normalized_topdown,
+    DEFAULT_PLATFORM_MAX_ZONES, Ground3DJob, GroundBakeSettings, GroundInput, GroundInputError, GroundSettingsQ, INPUT_HASH_DOMAIN,
+    InputHasher, MAX_PLATFORM_FIXED_DT, MIN_PLATFORM_FIXED_DT, NavBuilds, NormalizedGround3D, NormalizedLadder, NormalizedLink,
+    NormalizedLink3D, NormalizedPlatform2D, NormalizedPlatformLink, NormalizedPolygon, NormalizedRing, NormalizedSolid, NormalizedSurface,
+    NormalizedTopDown, NormalizedTri, NormalizedZone, NormalizedZone2D, NormalizedZoneEffect, PLATFORM_MOVEMENT_REVISION,
+    PlatformBakeConfig, PlatformBounds, PlatformInput, PlatformInputError, PlatformLadder, PlatformLimits, PlatformLinkSpec,
+    PlatformProfile, PlatformSettingsQ, PlatformSolid, PlatformSurfaceInput, PlatformZone, PlatformZoneEffect, PlatformerJob, Polygon2,
+    RingKind, SourceFlags, SpatialBuildJob, SurfaceRole, TileCoord, TopDownBakeConfig, TopDownInput, TopDownInputError, TopDownJob,
+    TopDownProfile, TopDownSettingsQ, Triangle3, Zone2, encode_normalized_ground3d, encode_normalized_platformer, hash_normalized_ground3d,
+    hash_normalized_platformer, hash_normalized_topdown,
 };
 pub use config::{
     AgentProfile, DEFAULT_CONCURRENT_SEARCHES, DEFAULT_FRAME_WORK, DEFAULT_MAX_CORRIDOR_TRANSITIONS, DEFAULT_MAX_OBSTACLES,

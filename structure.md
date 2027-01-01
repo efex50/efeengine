@@ -140,7 +140,7 @@ Most examples build as a `lib` (for wasm) plus a `native` binary. `net_game` has
 - `physics2d` — 2D platformer room: crates, ramp, one-way platform, coin sensor and a Büke-scripted ball, with tests.
 - `physics3d` — headless `efeengine-physics3d` demo: stacked boxes, a stair-climbing `CharacterController3D`, and a sensor trigger, with a smoke test.
 - `physics_playground` — interactive 3D physics sandbox (native and web): FPS movement, raycast shooter, stacked boxes, balls, ramp/stairs, dominoes, seesaw joint, trigger zone, Büke `physics3d` fountain and patrol bot, and `DebugLines3D` collider wireframes (`F1`).
-- `navigation` — `efeengine-navigation` demo (`navigation_demo`): five authored maps in all three modes, start and goal by click or keys, layers, work per tick; headless tests.
+- `navigation` — `efeengine-navigation` demo (`navigation_demo`): five authored maps in all three modes, start and goal by click or keys, layers, work per tick; a building baked from 3D triangles (`src/building3d.rs`); headless tests.
 - `multi_window` — multi-window rendering and UI demonstration.
 - `ui_demo` — `efeengine-ui` showcase and integration tests.
 - `editor_demo` — scene/editor integration demo.

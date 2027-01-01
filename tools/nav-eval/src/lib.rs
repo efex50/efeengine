@@ -10,13 +10,21 @@ pub mod bad_input;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod bake_landmark;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
+pub mod bake_ours;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod bake_rerecast;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
+pub mod cases;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod checks;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod convert;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
+pub mod diff;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod fixtures;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark, target_arch = "wasm32")))]
+pub mod perf;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod types;
 
@@ -110,6 +118,14 @@ mod wasm_exports {
             LAST_OK.store(0, Ordering::Relaxed);
             0
         }
+    }
+
+    /// Bake the reference scene of our baker: 1 when input hash and asset bytes equal the native
+    /// ones, 0 when they differ, 2 on an error.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn eval_ground3d_reference() -> u32 {
+        use efeengine_navigation::bake::ground3d::reference::{REFERENCE_HASHES, reference_hashes};
+        reference_hashes().map_or(2, |hashes| u32::from(hashes == REFERENCE_HASHES))
     }
 
     #[unsafe(no_mangle)]

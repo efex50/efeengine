@@ -171,6 +171,7 @@ fn normalize(pm: &PolygonNavmesh, dm: &DetailNavmesh) -> EvalMesh {
         raw_vertices,
         polys,
         neighbors,
+        extra_links: Vec::new(),
         areas: pm.areas.iter().map(|a| a.0).collect(),
         regions: pm.regions.iter().map(|r| u32::from(r.bits())).collect(),
         max_verts_per_poly: nvp,

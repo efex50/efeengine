@@ -83,7 +83,7 @@ fn panel_view(cx: &ViewCx) -> El<Msg> {
         .font_size(12.0),
         text(format!("Lines: {} emitted · {} omitted", ds.emitted, ds.omitted)).key("lines").font_size(12.0),
         text(layer_line).key("layers").font_size(11.0),
-        text("1-8/Tab mode · LMB/Arrows goal · RMB or Shift+WASD start").class("muted").key("help1").font_size(11.0),
+        text("1-9/Tab mode · LMB/Arrows goal · RMB or Shift+WASD start").class("muted").key("help1").font_size(11.0),
         text(format!(
             "Door(E): {} · Box(O): {}",
             if state.topdown_door_open { "open" } else { "closed" },

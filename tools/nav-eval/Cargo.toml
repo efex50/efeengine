@@ -9,6 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
+efeengine-core = { path = "../../crates/core", default-features = false }
 efeengine-navigation = { path = "../../crates/navigation" }
 rerecast = { version = "=1.0.0", default-features = false, features = ["std"] }
 landmark = { version = "=0.2.0", default-features = false }
