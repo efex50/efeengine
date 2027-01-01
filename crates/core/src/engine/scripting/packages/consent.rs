@@ -29,9 +29,9 @@ pub use codec::MAX_CONSENT_BYTES;
 
 /// How a mod's native library is allowed to execute.
 ///
-/// Only `Off`, `WasmOnly`, and `InProcess` exist today; isolated helper and browser-direct Wasm
-/// modes are intentionally omitted until those runtimes are implemented.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+/// Execution can be disabled, limited to EFVM, or in process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NativeMode {
     /// Do not load native code (allowed only for script-only mods or optional native mods with a fallback).
     #[default]

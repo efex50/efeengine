@@ -731,6 +731,7 @@ fn typed_calls_copy_validate_output_account_budget_and_track_stats() {
     assert_eq!(after_pair[4], 1);
 
     // Check accounting matches `1 + (arg_bytes_in + arg_bytes_out) / 256` and stats updated.
+    assert!(host.slots[0].as_ref().unwrap().provider_measurement.is_none());
     let stats = host.slots[0].as_ref().unwrap().external.as_ref().unwrap().stats;
     assert_eq!(stats.calls, 4);
     assert_eq!(stats.calls_this_frame, 4);
@@ -742,6 +743,7 @@ fn typed_calls_copy_validate_output_account_budget_and_track_stats() {
 
     // Verify invalid UTF-8 and every bad output / trap leave caller memory completely untouched!
     let prev_refused = stats.refused;
+    host.slots[0].as_mut().unwrap().provider_measurement = Some(Default::default());
     assert!(host.run_export(caller, "bad_utf8", &[]).is_err());
 
     let cmem = host.slots[1].as_mut().unwrap().instance.as_mut().unwrap().memory_mut();
@@ -785,6 +787,12 @@ fn typed_calls_copy_validate_output_account_budget_and_track_stats() {
     e.scripting_mut().modules.push(s1);
     e.run_frames(1, 0.016);
     assert_eq!(e.scripting().external_provider_stats(nat_id).unwrap().calls_this_frame, 0);
+    let measured = e.scripting().provider_stats().into_iter().find(|row| row.module == nat_id).unwrap();
+    assert_eq!(measured.calls, measured.refused_calls);
+    assert!(measured.refused_calls >= 12);
+    assert!(measured.total_time >= measured.max_call_time);
+    assert_eq!(measured.last_error, Some("Provider call refused or failed"));
+    assert_eq!(measured.backend, Some(super::NativeBackend::InProcess));
     assert!(e.scripting().log_lines().all(|l| l.level != LogLevel::Error || !l.text.contains("nat")));
 
     let _ = (

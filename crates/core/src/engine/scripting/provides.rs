@@ -179,11 +179,62 @@ pub(crate) fn call(
     a: &Args<'_>,
     r: &mut Results<'_>,
 ) -> Result<HostOk, Trap> {
-    let info = meta(c.host(), id, namespace, name)?;
+    let started = super::provider_stats::start(c.host(), id);
+    let info = meta(c.host(), id, namespace, name);
+    let mut bytes = (0, 0);
+    let result = info.and_then(|info| {
+        let result = dispatch(c, id, namespace, qualified, &info, a.raw(), r);
+        if started.is_some() && result.is_ok() {
+            bytes = measured_bytes(&info, a.raw(), r.raw().len());
+        }
+        result
+    });
+    if let Some(started) = started {
+        super::provider_stats::finish(c.host(), id, started, &result, bytes);
+    }
+    result
+}
+
+fn measured_bytes(info: &ProvideMeta, args: &[u64], result_slots: usize) -> (u64, u64) {
+    let mut input = 0u64;
+    let mut output = (result_slots as u64).saturating_mul(8);
+    let mut slot = 0;
+    for (_, kind) in &info.params {
+        match kind {
+            ProvideParamKind::Scalar(count) => {
+                input = input.saturating_add(*count as u64 * 8);
+                slot += count;
+            }
+            ProvideParamKind::Str | ProvideParamKind::Bytes => {
+                let len = args[slot + 1];
+                input = input.saturating_add(len);
+                if matches!(kind, ProvideParamKind::Bytes) {
+                    output = output.saturating_add(len);
+                }
+                slot += 2;
+            }
+            ProvideParamKind::Struct(len) => {
+                input = input.saturating_add(*len as u64);
+                output = output.saturating_add(*len as u64);
+                slot += 1;
+            }
+        }
+    }
+    (input, output)
+}
+
+fn dispatch(
+    c: &mut Caller<'_, ScriptHost>,
+    id: ModuleId,
+    namespace: &str,
+    qualified: &str,
+    info: &ProvideMeta,
+    raw: &[u64],
+    r: &mut Results<'_>,
+) -> Result<HostOk, Trap> {
     if let Some(msg) = info.unavailable_msg.as_deref() {
         return Err(Trap::Host(format!("native provider `{qualified}` is unavailable: {msg}")));
     }
-    let raw = a.raw();
     if raw.len() != info.slots {
         return Err(Trap::Host(format!("`{qualified}` was called with {} argument slots, it takes {}", raw.len(), info.slots)));
     }
@@ -191,7 +242,7 @@ pub(crate) fn call(
     if let Some(fn_idx) = info.external_fn {
         let mut scratch = c.host().take_provide_scratch();
         scratch.clear();
-        let res = super::external_provider::call_provide(c, id, namespace, qualified, fn_idx, &info, raw, r, &mut scratch);
+        let res = super::external_provider::call_provide(c, id, namespace, qualified, fn_idx, info, raw, r, &mut scratch);
         scratch.clear();
         c.host().return_provide_scratch(scratch);
         return res;
@@ -209,7 +260,7 @@ pub(crate) fn call(
     // Copy path: borrow reusable scratch buffers so nested cross-mod calls never alias.
     let mut scratch = c.host().take_provide_scratch();
     scratch.clear();
-    let res = call_with_copies(c, id, qualified, &info, raw, r, &mut scratch);
+    let res = call_with_copies(c, id, qualified, info, raw, r, &mut scratch);
     scratch.clear();
     c.host().return_provide_scratch(scratch);
     res
