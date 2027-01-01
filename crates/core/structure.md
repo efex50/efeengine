@@ -49,7 +49,8 @@ crates/core
 │       ├── resources.rs  `Resources` type map with per-resource change ticks (`Res`, `ResMut` stamps on `DerefMut`)
 │       ├── events.rs     double-buffered `Events<T>` (`send`, `extend_readable`, `update`) and type-erased `EventRegistry`
 │       ├── parallel.rs   `Executor` (pool-backed parallel batch runner), `Access`, `ParCtx` (checked queries, change ticks, `par_for_each`, `res_changed`, `game_input`), `ParCommands` (unit tests in `parallel/tests.rs` and `parallel/payload_tests.rs`)
-│       ├── schedule.rs   `Stage` (7 stages), `Schedule` (lazy sort by `(order, idx)` + parallel batching), `SystemEntry` (`.order()`, `.name()`, `.enabled()`, `.run_if()`), `RunCtx`, `Ctx`, `ScheduleCommands`, `ScheduleError`
+│       ├── schedule.rs   `Schedule` (lazy sort by `(order, idx)` + parallel batching), `SystemEntry` (`.order()`, `.name()`, `.enabled()`, `.run_if()`), re-exports `schedule/ctx.rs`
+│       ├── schedule/     `ctx.rs` (`Stage`, `Ctx`, `RunCtx`, `RunIf`, `System`, `ParSystem`, `ScheduleCommands`, `PendingSystem`, `ScheduleError`), `tests.rs`
 │       ├── order.rs      stage order constants (`INPUT` -1000, `EARLY`, `SCRIPTS`, `USER` 0, `PHYSICS` 500, `TRANSFORM` 900, `LATE`)
 │       ├── plugin.rs     `Plugin` trait (`name`, `dependencies`, `build`), `PluginError`
 │       ├── commands.rs   `Commands` (`EngineCommands` alias), `EngineCommand`, `EngineTask`, queued `WorldOp`s and `ScheduleOp`s, `apply`, `append`
@@ -235,7 +236,7 @@ Without `client`: the engine is always headless (`headless` forced on, `offscree
 - `StartupConfig`: one-shot global configuration (`set_startup_config` / `startup_config`), deserialized from JS camelCase in `__engine_start({ ... })`: `wasmJsPath`, `threads`, `canvasId`, `uiLayerId`, `externalApi`, `graphicsBackend` (`Auto | Webgpu | Webgl`), `gpuMode` (`Auto | Wgpu | WgpuGl | Sdl`; native also reads `EFE_GPU_MODE` when `Auto`).
 - `EngineConfig`: `title`, `size` (800x600 logical), `vsync`, `fixed_dt` (1/60), `max_fps` (`Some(60.0)`), `threads` (`Threads::Auto | Fixed(n) | Single`), `canvas_id`, `headless`, `script_cache: CacheConfig`, `script_backend: ScriptBackend` (`Interpreter | Jit | Auto`), `script_jit: JitConfig`, `api_export` (`bool`, default `true`).
 
-### Schedule, parallel execution, commands, and plugins (`schedule.rs`, `parallel.rs`, `order.rs`, `commands.rs`, `plugin.rs`, `resources.rs`, `events.rs`, `time.rs`)
+### Schedule, parallel execution, commands, and plugins (`schedule.rs`, `schedule/`, `parallel.rs`, `order.rs`, `commands.rs`, `plugin.rs`, `resources.rs`, `events.rs`, `time.rs`)
 - `Stage`: `Startup`, `PreUpdate`, `FixedUpdate`, `Update`, `PostUpdate`, `RenderExtract`, `Shutdown`.
 - `Schedule`: systems are registered with `add_system` (`FnMut(&mut Ctx)`) or `add_par_system` (`Access`, `FnMut(&ParCtx) + Send`) returning `SystemEntry` (`.order(i32)`, `.name(&str)`, `.enabled(bool)`, `.run_if(fn(&RunCtx) -> bool)`). Sorted by `(order, registration_index)`; consecutive non-conflicting parallel systems run concurrently in batches through `Executor` (`ParCtx` provides checked queries with per-system change ticks, `par_for_each`, `res`, `res_mut`, `res_changed`, `game_input`, `ParCommands`).
 - `Commands` (`EngineCommands`): queues structural world edits (`spawn`, `spawn_empty`, `despawn`, `insert`, `insert_bundle`, `remove`, `insert_raw`, `remove_raw`), control requests (`EngineCommand`: `Task(EngineTask)`, `Quit`, `SetTitle`, `SetFrameRate`, `SetCursorVisible`, `SetCursorGrab`, `SetFullscreen`, `SetCursorIcon`, `SetTextInput`, `SetTextInputArea`, `ReloadMods`, `UnloadMods`, `LoadScene`, `UnloadScene`, `CreateWindow`, `CloseWindow`, `SetWindowTitle`, `SetWindowFullscreen`), and deferred `ScheduleCommands` (`add`, `set_enabled`, `remove`).

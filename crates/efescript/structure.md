@@ -13,7 +13,7 @@
 | Features | none |
 | Targets | native (the `std` host, CLI, LSP, debugger, bundler, and packer are native-only; `efevm` and `efa` carry the portable VM/assembler core) |
 | Lints | `unsafe_code` forbidden; non-test code denies `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`, `arithmetic_side_effects`, `as_conversions`, `wildcard_enum_match_arm` and warns on `pedantic` (allow list with reasons at the top of `lib.rs`, `main.rs`, `bin/runner.rs`) |
-| Tests | 23 integration test files under `tests/` (including `tests/run_buke.rs`, `tests/buke_lsp.rs`, `tests/buke_lsp_b6.rs`, `tests/native_gen.rs`, `tests/native_pack.rs`), plus unit tests in `src/lsp/framing.rs`, `src/lsp/buke/mod.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std/tests.rs`, `src/disasm.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
+| Tests | 23 integration test files under `tests/` (including `tests/run_buke.rs`, `tests/buke_lsp.rs`, `tests/buke_lsp_b6.rs`, `tests/native_gen.rs`, `tests/native_pack.rs`), plus unit tests in `src/lsp/framing.rs`, `src/lsp/buke/mod.rs`, `src/main.rs`, `src/bundle.rs`, `src/host_std/tests.rs`, `src/disasm/tests.rs`, `src/run_v2.rs`, `src/lsp/{text,project}.rs`, and `src/compiler/ast/lexer/mod.rs` |
 
 ## Layout
 ```text
@@ -35,7 +35,11 @@ crates/efescript
 │   │                    `jumps`, `recursion`, `floats`, `sound` + `ominous_worse.ogg`, `exit`, `echo`,
 │   │                    `write_file`), plus legacy `main.sfe`
 ├── src/
-│   ├── main.rs          CLI: `run` (`.efa`, `.efvm`, `.buke`), `build`, `dis`, `bundle`, `api`, `api-export` (std host, `.efmod`/`.efvm`, `--rust`/`--c`, or `--native-rust`/`--native-c` bindings), `native-describe` (declarative `*.efnative.json` generator/merger/checker), `pack`, `inspect`, `lsp`, `debug` (`.buke` option parser seam for P14), and `<file.efa>` shorthand
+│   ├── main.rs          CLI entry point (`main()`, `tests`, `grok`), delegating to binary modules `cli_args.rs`, `cli_run.rs`, `cli_pkg.rs`, `cli_tools.rs`
+│   ├── cli_args.rs      shared CLI `USAGE`, option parsers (`V2Args`, `Allow`, `v2_args`, `first_positional`), API index loading, error exit and stdout helpers
+│   ├── cli_run.rs       CLI `run` (`.efa`, `.efvm`, `.buke`), `debug` (`.buke` option parser seam for P14), and `build`
+│   ├── cli_pkg.rs       CLI `api`, `api-export` (std host, `.efmod`/`.efvm`, `--rust`/`--c`, `--native-rust`/`--native-c`), `pack`, and `inspect`
+│   ├── cli_tools.rs     CLI `dis`, `bundle`, and `native-describe` (declarative `*.efnative.json` generator/merger/checker)
 │   ├── lib.rs           public module exports (re-exports `efa::{asm, link}`)
 │   ├── escape.rs        keeps index, package and module strings inside the comment, literal or listing entry they are written into
 │   ├── read.rs          bounded file reads (`MAX_TEXT` 16 MiB, `MAX_BINARY` 256 MiB)
@@ -45,7 +49,8 @@ crates/efescript
 │   ├── host_std/        `StdEnv<H>`, `StdHostEnv<H>`, `StdOptions`, `FsLimits`, `std_registry` (fixed 12 v2 functions), `register_std`, `register_math` (`std.math`); `fs.rs` implements directory-handle-relative `openat`/`fstat` confinement (`O_NOFOLLOW`, `O_NONBLOCK`, no `O_TRUNC` before `fstat`, no check-then-open fallback) with 1 MiB/op and 16 MiB cumulative caps; `tests.rs` holds unit tests
 │   ├── run_buke.rs      standalone `.buke` runner: `BukeLimits`, `BukeRunOptions`, `BukeEnv<H>` (implements `StdHostEnv` + `BukeHost` including `TaskState` and monotonic clock; exposes read-only/scheduler seams for the debugger), `buke_registry` (replaces `buke.print` for shared 1 MiB cap + exact interleaving and `std.exit` for `Suspend::Exit`), `load_buke_path`/`load_buke_source`, `buke_prepare_instance`, `run_buke`/`run_buke_metered`, `drive_standalone`/`drive_standalone_metered` (cooperative task scheduler over `buke_rt::resume_buke`, sleeps until next deadline, shared budget), `trap_report`
 │   ├── run_v2.rs        `load_path`/`load_path_with`/`load_bytes`, `run`/`run_with`/`run_embedded`, trap reports
-│   ├── disasm.rs        `.efvm` -> `.efa` disassembler (`disassemble`, `disassemble_data`); uses `names` section
+│   ├── disasm.rs        `.efvm` -> `.efa` disassembler facade (`disassemble`, `disassemble_data`); uses `names` section
+│   ├── disasm/          disassembler submodules: `names.rs` (sanitisation, signatures, expected type table), `format.rs` (floats, data segments), `func.rs` (register names, stack sizing, labels, instructions), `tests.rs`
 │   ├── pack.rs          mod packaging: `pack_dir` -> `Packed` (`.efmod` formats 1/2/3 + `.api` `ApiIndex` fragment), `write_native_inspect` (formats `inspect`'s `native:` section), `read_api_input` (`.efapi`/`.efmod`), and re-exports from `efa::mod_folder`
 │   ├── bindmodel.rs     language-neutral binding model built from `ApiIndex` (`Node` tree, padded `Layout`, `wasm_lower`)
 │   ├── rustgen.rs       `generate(&ApiIndex)` for `api-export --rust` (`#![no_std]` `wasm32` bindings using `efe-guest` + `efe.api` custom section)

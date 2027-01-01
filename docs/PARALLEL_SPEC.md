@@ -162,7 +162,7 @@ impl<'a> ParCtx<'a> {
   The hecs batches are disjoint, so in-place writes are safe.
   `f` must not touch other systems' data. Only the query items are written in place.
 
-## 6. Schedule (`schedule.rs`)
+## 6. Schedule (`schedule.rs`, `schedule/ctx.rs`)
 
 ```rust
 pub type System = Box<dyn FnMut(&mut Ctx<'_>)>;                       // exclusive, main thread
