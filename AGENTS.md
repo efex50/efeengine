@@ -116,7 +116,7 @@ For work in the engine's repository. These files are in the repository only, not
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --exclude adana_1_6 --all-targets -- -D warnings
 cargo test -p <crate you changed>
 cargo test -p efeengine-gamewiki                 # notes compile, links work, Büke reference is current
 bash scripts/check_platform_boundary.sh          # runtime crates reach the host only through efeengine-platform

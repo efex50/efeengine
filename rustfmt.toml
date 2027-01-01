@@ -2,3 +2,5 @@ edition = "2024"
 # The code base is written with long lines and one-line literals; the default (100) adds a third more lines.
 max_width = 140
 use_small_heuristics = "Max"
+# A game with its own style; rustfmt and the clippy step of rust.yml leave it out.
+ignore = ["examples/adana1.6"]
