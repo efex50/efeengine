@@ -35,10 +35,22 @@ pub fn to_settings(spec: BakeSpec) -> GroundBakeSettings {
         max_drop: 1.0,
         skin: 0.01,
     };
-    GroundBakeSettings::new(profile)
-        .with_cell_sizes(spec.cell_size, spec.cell_height)
-        .with_tile_cells(64)
-        .with_detail_max_error(0.0625)
+    GroundBakeSettings::new(profile).with_cell_sizes(spec.cell_size, spec.cell_height).with_tile_cells(64).with_detail_max_error(0.0625)
+}
+
+/// Job configuration used by every `nav-eval` bake.
+pub fn to_config(spec: BakeSpec) -> BakeConfig {
+    BakeConfig::top_down(spec.radius).with_quantizer(Quantizer::meters())
+}
+
+/// Job limits for `triangles` input triangles.
+pub fn to_limits(triangles: usize, max_cells: usize, max_scratch: u64) -> BakeLimits {
+    BakeLimits {
+        max_input_points: triangles.saturating_mul(3).max(32_768),
+        max_cells,
+        max_scratch_bytes: max_scratch,
+        ..Default::default()
+    }
 }
 
 /// Convert our baked `NavMesh` into `EvalMesh` so `checks.rs` evaluates both bakers identically.
@@ -47,6 +59,7 @@ pub fn navmesh_to_eval(nav: &efeengine_navigation::NavMesh) -> EvalMesh {
     let mut vertices = Vec::with_capacity(nav.vertices().len());
     let mut polys = Vec::with_capacity(nav.regions().len());
     let mut neighbors = Vec::with_capacity(nav.regions().len());
+    let mut extra_links = Vec::with_capacity(nav.regions().len());
     let mut regions = Vec::with_capacity(nav.regions().len());
     let mut areas = Vec::with_capacity(nav.regions().len());
 
@@ -66,17 +79,20 @@ pub fn navmesh_to_eval(nav: &efeengine_navigation::NavMesh) -> EvalMesh {
             vertices.push(v);
         }
         let mut nb = vec![None; rv.len()];
+        let mut extra = Vec::new();
         for t in nav.region_transitions(r) {
             if t.kind == TransitionKind::Portal {
                 let pe = nav.portals()[t.portal_or_action as usize];
                 let ei = usize::from(pe.edge_index);
-                if ei < nb.len() {
-                    nb[ei] = Some(t.to as usize);
+                match nb.get_mut(ei) {
+                    Some(slot @ None) => *slot = Some(t.to as usize),
+                    _ => extra.push(t.to as usize),
                 }
             }
         }
         polys.push(poly);
         neighbors.push(nb);
+        extra_links.push(extra);
         regions.push(r.tile);
         areas.push(r.area);
     }
@@ -91,6 +107,7 @@ pub fn navmesh_to_eval(nav: &efeengine_navigation::NavMesh) -> EvalMesh {
         raw_vertices: Vec::new(),
         polys,
         neighbors,
+        extra_links,
         areas,
         regions,
         max_verts_per_poly: 8,
@@ -108,14 +125,9 @@ pub fn navmesh_to_eval(nav: &efeengine_navigation::NavMesh) -> EvalMesh {
 pub fn bake_with_step(mesh: &MeshData, spec: BakeSpec, step_work: u64, max_cells: usize, max_scratch: u64) -> (BakeResult, u64, usize) {
     let tris = to_triangles(mesh);
     let settings = to_settings(spec);
-    let limits = BakeLimits {
-        max_input_points: tris.len().saturating_mul(3).max(32_768),
-        max_cells,
-        max_scratch_bytes: max_scratch,
-        ..Default::default()
-    };
+    let limits = to_limits(tris.len(), max_cells, max_scratch);
     let input = GroundInput::new(tris, settings);
-    let cfg = BakeConfig::top_down(spec.radius).with_quantizer(Quantizer::meters());
+    let cfg = to_config(spec);
 
     let t0 = Instant::now();
     let mut job = match BakeJob::new(BakeInput::Ground3D(input), cfg, limits) {
@@ -227,32 +239,11 @@ pub fn walkable_area_xz(m: &EvalMesh) -> f64 {
 
 /// Number of connected components across an `EvalMesh` polygon graph.
 pub fn component_count(m: &EvalMesh) -> usize {
-    let n = m.polys.len();
-    let mut seen = vec![false; n];
-    let mut comps = 0usize;
-    let mut stack = Vec::new();
-    for i in 0..n {
-        if seen[i] {
-            continue;
-        }
-        comps += 1;
-        seen[i] = true;
-        stack.push(i);
-        while let Some(u) = stack.pop() {
-            for nb in &m.neighbors[u] {
-                if let Some(v) = *nb
-                    && !seen[v]
-                {
-                    seen[v] = true;
-                    stack.push(v);
-                }
-            }
-        }
-    }
-    comps
+    crate::checks::component_labels(m).iter().max().map_or(0, |&last| last + 1)
 }
 
-fn stage_name(s: efeengine_navigation::BakeStage) -> &'static str {
+/// Short name of a bake stage.
+pub fn stage_name(s: efeengine_navigation::BakeStage) -> &'static str {
     match s {
         efeengine_navigation::BakeStage::Normalize => "normalize",
         efeengine_navigation::BakeStage::Hash => "hash",

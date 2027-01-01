@@ -11,6 +11,7 @@ mod imp {
     static PEAK: AtomicUsize = AtomicUsize::new(0);
     static BASELINE: AtomicUsize = AtomicUsize::new(0);
     static ALLOCS: AtomicU64 = AtomicU64::new(0);
+    static LARGEST: AtomicUsize = AtomicUsize::new(0);
 
     #[global_allocator]
     static GLOBAL: TrackingAlloc = TrackingAlloc;
@@ -34,6 +35,7 @@ mod imp {
                 let cur = CURRENT.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
                 update_peak(cur);
                 ALLOCS.fetch_add(1, Ordering::Relaxed);
+                LARGEST.fetch_max(layout.size(), Ordering::Relaxed);
             }
             ptr
         }
@@ -56,6 +58,7 @@ mod imp {
                     CURRENT.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
                 }
                 ALLOCS.fetch_add(1, Ordering::Relaxed);
+                LARGEST.fetch_max(new_size, Ordering::Relaxed);
             }
             new_ptr
         }
@@ -66,6 +69,12 @@ mod imp {
         BASELINE.store(cur, Ordering::Relaxed);
         PEAK.store(cur, Ordering::Relaxed);
         ALLOCS.store(0, Ordering::Relaxed);
+        LARGEST.store(0, Ordering::Relaxed);
+    }
+
+    /// Largest single allocation or reallocation requested since `reset`.
+    pub fn largest() -> usize {
+        LARGEST.load(Ordering::Relaxed)
     }
 
     pub fn stats() -> (usize, u64) {
@@ -89,6 +98,9 @@ mod imp {
 #[cfg(target_arch = "wasm32")]
 mod imp {
     pub fn reset() {}
+    pub fn largest() -> usize {
+        0
+    }
     pub fn stats() -> (usize, u64) {
         (0, 0)
     }
@@ -97,4 +109,4 @@ mod imp {
     }
 }
 
-pub use imp::{reset, stats, vm_hwm_bytes};
+pub use imp::{largest, reset, stats, vm_hwm_bytes};

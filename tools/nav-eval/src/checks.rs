@@ -282,18 +282,39 @@ pub fn reachable(mesh: &EvalMesh, start: usize, goal: usize, blocked: &[bool]) -
         if u == goal {
             return true;
         }
-        for &nb in &mesh.neighbors[u] {
-            if let Some(v) = nb
-                && v < mesh.polys.len()
-                && !blocked[v]
-                && !seen[v]
-            {
+        for v in mesh.links_of(u) {
+            if v < mesh.polys.len() && !blocked[v] && !seen[v] {
                 seen[v] = true;
                 q.push_back(v);
             }
         }
     }
     false
+}
+
+/// Connected component of every polygon, numbered from 0 in order of the first polygon.
+pub fn component_labels(mesh: &EvalMesh) -> Vec<usize> {
+    let n = mesh.polys.len();
+    let mut labels = vec![usize::MAX; n];
+    let mut next = 0usize;
+    let mut stack = Vec::new();
+    for i in 0..n {
+        if labels[i] != usize::MAX {
+            continue;
+        }
+        labels[i] = next;
+        stack.push(i);
+        while let Some(u) = stack.pop() {
+            for v in mesh.links_of(u) {
+                if v < n && labels[v] == usize::MAX {
+                    labels[v] = next;
+                    stack.push(v);
+                }
+            }
+        }
+        next += 1;
+    }
+    labels
 }
 
 /// Fixture-specific semantic verdict strings (`"PASS: ..."` or `"FAIL: ..."`).
@@ -433,7 +454,7 @@ fn point_in_poly_xz(mesh: &EvalMesh, poly: &[usize], px: f32, pz: f32) -> bool {
     pos == 0 || neg == 0
 }
 
-fn ray_y_on_tri_xz(px: f32, pz: f32, a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> Option<f32> {
+pub(crate) fn ray_y_on_tri_xz(px: f32, pz: f32, a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> Option<f32> {
     let v0x = c[0] - a[0];
     let v0z = c[2] - a[2];
     let v1x = b[0] - a[0];

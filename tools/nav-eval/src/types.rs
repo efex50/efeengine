@@ -187,6 +187,8 @@ pub struct EvalMesh {
     pub raw_vertices: Vec<[u16; 3]>,
     pub polys: Vec<Vec<usize>>,
     pub neighbors: Vec<Vec<Option<usize>>>,
+    /// Links of polygon `i` that `neighbors` cannot hold: a second or later portal on one edge.
+    pub extra_links: Vec<Vec<usize>>,
     pub areas: Vec<u8>,
     pub regions: Vec<u32>,
     pub max_verts_per_poly: usize,
@@ -200,6 +202,12 @@ pub struct EvalMesh {
 }
 
 impl EvalMesh {
+    /// All polygons that polygon `i` links to, including several portals on one edge.
+    pub fn links_of(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        let extra = self.extra_links.get(i).map_or(&[][..], Vec::as_slice);
+        self.neighbors[i].iter().flatten().chain(extra).copied()
+    }
+
     /// Deterministic FNV-1a 64-bit hash over exact float bits and topology.
     pub fn canonical_hash(&self) -> u64 {
         let mut h = 0xcbf29ce484222325u64;

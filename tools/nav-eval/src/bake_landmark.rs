@@ -255,6 +255,7 @@ fn normalize(pm: &PolyMesh, dm: &PolyMeshDetail) -> EvalMesh {
         raw_vertices,
         polys,
         neighbors,
+        extra_links: Vec::new(),
         areas: pm.areas()[..npolys].to_vec(),
         regions: pm.regs()[..npolys].iter().map(|&r| u32::from(r)).collect(),
         max_verts_per_poly: nvp,

@@ -14,11 +14,17 @@ pub mod bake_ours;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod bake_rerecast;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
+pub mod cases;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod checks;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod convert;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
+pub mod diff;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod fixtures;
+#[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark, target_arch = "wasm32")))]
+pub mod perf;
 #[cfg(not(any(eval_only_none, eval_only_rerecast, eval_only_landmark)))]
 pub mod types;
 
