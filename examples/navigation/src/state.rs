@@ -36,7 +36,7 @@ pub struct DemoState {
     /// Active demonstration scene.
     pub scene: DemoScene,
     /// Map handles inserted into [`Navigation`], indexed by `DemoScene::index`.
-    pub maps: [MapId; 5],
+    pub maps: [MapId; DemoScene::ALL.len()],
     /// Secondary top-down map loaded asynchronously from `assets/navigation/topdown-room.efnav` (`M`).
     pub topdown_baked_map: MapId,
     /// Pending asset load job for [`Self::topdown_baked_map`], if still loading.
@@ -80,7 +80,7 @@ pub struct DemoState {
     /// Debug extraction counts from the most recent rendered frame.
     pub debug_stats: NavDebugStats,
     /// Number of complete or partial paths found per scene.
-    pub paths_found_per_scene: [u64; 5],
+    pub paths_found_per_scene: [u64; DemoScene::ALL.len()],
     /// Current FPS estimate (updated by the window loop).
     pub fps: f32,
     /// Whether autoplay cycles presets, modes and request bursts automatically.
@@ -264,7 +264,7 @@ pub fn weighted_filter() -> NavFilter {
 }
 
 /// Construct a [`Navigation`] resource preloaded with all 5 authored demo maps.
-pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; 5], FilterId) {
+pub fn build_navigation(work_per_tick: u64) -> (Navigation, [MapId; DemoScene::ALL.len()], FilterId) {
     let cfg = NavConfig {
         work_per_tick: work_per_tick.max(1),
         concurrent_searches: 4,
@@ -349,7 +349,7 @@ pub fn setup_headless(engine: &mut Engine, controls: &Controls) {
         last_length: 0.0,
         last_actions: 0,
         debug_stats: NavDebugStats::default(),
-        paths_found_per_scene: [0; 5],
+        paths_found_per_scene: [0; DemoScene::ALL.len()],
         fps: 0.0,
         autoplay: controls.autoplay,
         autoplay_timer: 0.0,

@@ -1839,8 +1839,11 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "efeengine-core",
+ "efeengine-physics2d",
+ "efeengine-physics3d",
  "efeengine-platform",
  "efeengine-render3d",
+ "libm",
  "thiserror 2.0.21",
 ]
 
@@ -3838,6 +3841,7 @@ version = "0.1.0"
 dependencies = [
  "efeengine-core",
  "efeengine-navigation",
+ "efeengine-physics2d",
  "efeengine-platform",
  "efeengine-render3d",
  "efeengine-ui",

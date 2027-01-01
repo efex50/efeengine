@@ -14,12 +14,21 @@ draw2d = ["efeengine-core/client"]
 # 3D renderer bridge into `efeengine_render3d::DebugLines3D` (optional renderer crate).
 draw3d = ["dep:efeengine-render3d"]
 
+# Read synchronized colliders without enabling rendering.
+physics2d = ["dep:efeengine-physics2d", "dep:libm"]
+physics3d = ["dep:efeengine-physics3d", "dep:libm"]
+# Read published CPU-side model geometry.
+scene3d = ["dep:efeengine-render3d"]
+
 [dependencies]
 efeengine-core = { path = "../core", default-features = false }
+efeengine-physics2d = { path = "../physics2d", optional = true, default-features = false }
+efeengine-physics3d = { path = "../physics3d", optional = true, default-features = false }
 efeengine-platform = { path = "../platform" }
 efeengine-render3d = { path = "../render3d", optional = true, default-features = false }
 blake3 = { version = "1.8.7", default-features = false, features = ["std"] }
 thiserror = "2.0.21"
+libm = { version = "0.2.16", optional = true }
 
 [dev-dependencies]
 efeengine-core = { path = "../core", default-features = false, features = ["buke", "efa"] }

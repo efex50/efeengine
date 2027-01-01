@@ -23,11 +23,20 @@ pub enum DemoScene {
     TopDown2DRoom = 3,
     /// Platformer 2D intervals connected by ladder, drop, drop-through, jump and step links.
     Platform2DArena = 4,
+    /// Top-down map baked from a rotated box, a ball and a capsule.
+    TopDown2DColliders = 5,
 }
 
 impl DemoScene {
     /// All scenes in deterministic switcher order.
-    pub const ALL: [Self; 5] = [Self::Ground3DRoom, Self::Ground3DDust2, Self::Ground3DAssault, Self::TopDown2DRoom, Self::Platform2DArena];
+    pub const ALL: [Self; 6] = [
+        Self::Ground3DRoom,
+        Self::Ground3DDust2,
+        Self::Ground3DAssault,
+        Self::TopDown2DRoom,
+        Self::Platform2DArena,
+        Self::TopDown2DColliders,
+    ];
 
     /// Index into fixed-size per-scene arrays.
     pub const fn index(self) -> usize {
@@ -42,6 +51,7 @@ impl DemoScene {
             Self::Ground3DAssault => "assault",
             Self::TopDown2DRoom => "topdown2d",
             Self::Platform2DArena => "platform2d",
+            Self::TopDown2DColliders => "colliders2d",
         }
     }
 
@@ -53,6 +63,7 @@ impl DemoScene {
             "assault" => Some(Self::Ground3DAssault),
             "topdown2d" | "topdown" | "2d" | "room2d" => Some(Self::TopDown2DRoom),
             "platform2d" | "platformer" | "platform" => Some(Self::Platform2DArena),
+            "colliders2d" => Some(Self::TopDown2DColliders),
             _ => None,
         }
     }
@@ -65,6 +76,7 @@ impl DemoScene {
             Self::Ground3DAssault => "3D Waypoints: Assault",
             Self::TopDown2DRoom => "Top-Down 2D: Hole Room",
             Self::Platform2DArena => "Platformer 2D: Ledges",
+            Self::TopDown2DColliders => "Top-Down 2D: Collider Room",
         }
     }
 
@@ -72,7 +84,7 @@ impl DemoScene {
     pub const fn mode(self) -> NavMode {
         match self {
             Self::Ground3DRoom | Self::Ground3DDust2 | Self::Ground3DAssault => NavMode::Ground3D,
-            Self::TopDown2DRoom => NavMode::TopDown2D,
+            Self::TopDown2DRoom | Self::TopDown2DColliders => NavMode::TopDown2D,
             Self::Platform2DArena => NavMode::Platform2D,
         }
     }
@@ -82,7 +94,7 @@ impl DemoScene {
         match self {
             Self::Ground3DRoom => NavExtent::uniform(4.0),
             Self::Ground3DDust2 | Self::Ground3DAssault => NavExtent::uniform(12.0),
-            Self::TopDown2DRoom => NavExtent::top_down(3.0),
+            Self::TopDown2DRoom | Self::TopDown2DColliders => NavExtent::top_down(3.0),
             Self::Platform2DArena => NavExtent::uniform(3.0),
         }
     }
@@ -100,6 +112,7 @@ impl DemoScene {
             Self::Ground3DAssault => build_waypoint_graph(&ASSAULT_WAYPOINTS, &ASSAULT_EDGES),
             Self::TopDown2DRoom => build_room_with_hole_2d(),
             Self::Platform2DArena => build_platformer_arena(),
+            Self::TopDown2DColliders => crate::collider_room::bake().expect("bake collider room").mesh,
         }
     }
 
@@ -125,6 +138,11 @@ impl DemoScene {
                 (NavPoint::Two(Vec2::new(-8.0, -8.0)), NavPoint::Two(Vec2::new(8.0, 8.0))),
                 (NavPoint::Two(Vec2::new(-8.0, 0.0)), NavPoint::Two(Vec2::new(13.0, 0.0))),
                 (NavPoint::Two(Vec2::new(-8.0, 8.0)), NavPoint::Two(Vec2::new(8.0, -8.0))),
+            ],
+            Self::TopDown2DColliders => [
+                (NavPoint::Two(Vec2::new(-8.0, -7.0)), NavPoint::Two(Vec2::new(8.0, 7.0))),
+                (NavPoint::Two(Vec2::new(-8.0, 1.0)), NavPoint::Two(Vec2::new(8.0, 1.0))),
+                (NavPoint::Two(Vec2::new(-8.0, 7.0)), NavPoint::Two(Vec2::new(8.0, -7.0))),
             ],
             Self::Platform2DArena => [
                 (NavPoint::Two(Vec2::new(-11.0, -4.0)), NavPoint::Two(Vec2::new(15.0, -1.0))),

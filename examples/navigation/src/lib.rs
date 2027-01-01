@@ -4,6 +4,7 @@
 //! polygon rooms with holes, copied Dust2 and Assault waypoint graphs, live A* search frontier
 //! and closed-state visualization, layer toggling, and request scheduler budget telemetry.
 
+mod collider_room;
 pub mod controls;
 pub mod hud;
 pub mod maps;

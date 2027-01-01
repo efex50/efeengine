@@ -100,3 +100,7 @@ For engine developers. The game author's view is `docs/gamewiki/rust/physics3d.m
 - `SCRIPT_BEGIN_SYSTEM` / `SCRIPT_END_SYSTEM` (`Stage::Update`, `order::SCRIPTS - 1` / `order::SCRIPTS + 1`) — lends `Physics3D` into an `Arc<RwLock<Option<Physics3D>>>` for immediate zero-copy parallel queries and returns it afterwards (leaving any replacement intact). Queries outside this window return `STATUS_UNAVAILABLE`.
 - `STEP_SYSTEM` forwards `CollisionEvent3D`/`SensorEvent3D` and opt-in `Impact3D` as host-only `ScriptEvent`s via `send_batch_now` (zero loss/doubling on 0-step and multi-step frames).
 - `FORCE_FIXED_BEGIN_SYSTEM` (`Stage::FixedUpdate`, `i32::MIN`), `FORCE_UPDATE_BEGIN_SYSTEM` (`Stage::Update`, `i32::MIN`), and `physics3d_force_pre_update` (`Stage::PreUpdate`, `i32::MIN`) switch `Physics3D::apply_force` between step scope and frame scope so calling it in either `Update` or `FixedUpdate` is frame-rate independent without disturbing raw `bodies_mut()` forces.
+
+The Rust-only `Physics3D::collider_source_entity` and `collider_sync_failed` accessors let
+consumers identify synchronized colliders and detect a rejected edit when Rapier retains the last
+valid shape.

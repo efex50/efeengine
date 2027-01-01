@@ -20,6 +20,19 @@ use crate::warnings::WarnKind;
 use crate::world::Physics2D;
 
 impl Physics2D {
+    /// Entity associated with a synchronized collider, including a manually inserted static collider.
+    pub fn collider_source_entity(&self, handle: rapier2d::geometry::ColliderHandle) -> Option<Entity> {
+        self.collider_entities.get(&handle).map(|entry| entry.0)
+    }
+
+    /// Whether the most recent synchronization rejected an update to this collider.
+    ///
+    /// Rapier can retain the previous valid collider after a rejected edit. A caller that
+    /// requires current geometry should check this along with `collider_handle`.
+    pub fn collider_sync_failed(&self, entity: Entity) -> bool {
+        self.collider_records.get(&entity).is_some_and(|record| record.has_error)
+    }
+
     /// Synchronize ECS entities (`RigidBody2D`, `Collider2D`, `Transform`, `Parent`) into Rapier
     /// and immediately refresh broad-phase AABBs so spatial queries see changes right away.
     pub fn sync(&mut self, world: &World) {
