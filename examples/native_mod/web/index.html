@@ -7,11 +7,14 @@
 </head>
 <body>
   <main>
+    <div style="position:relative; height: min(70vh, 480px)">
+      <canvas id="canvas" width="640" height="360" style="width:100%; height:100%"></canvas>
+    </div>
     <h1>native_mod (browser EFVM fallback)</h1>
     <pre id="out">loading…</pre>
   </main>
   <script type="module">
-    import init, { run_fastmath } from "./pkg/native_mod.js";
+    import init, { start_fastmath } from "./pkg/native_mod.js";
 
     const out = document.getElementById("out");
     try {
@@ -21,10 +24,7 @@
         throw new Error(`failed to fetch fastmath.efmod: HTTP ${resp.status}`);
       }
       const bytes = new Uint8Array(await resp.arrayBuffer());
-      const text = run_fastmath(bytes);
-      out.textContent = text;
-      out.dataset.status = "pass";
-      console.log(text);
+      await start_fastmath(bytes);
     } catch (err) {
       const msg = String(err);
       out.textContent = msg;

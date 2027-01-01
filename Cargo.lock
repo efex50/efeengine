@@ -3827,9 +3827,16 @@ dependencies = [
 name = "native_mod"
 version = "0.1.0"
 dependencies = [
+ "efe-native",
  "efe-native-host",
  "efeengine-core",
+ "efeengine-platform",
+ "efeengine-ui",
+ "efemod",
+ "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

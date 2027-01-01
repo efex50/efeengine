@@ -268,20 +268,10 @@ impl Scripting {
             }
         }
         let aot = self.attach_backend(&mut instance, name, jit);
-        self.modules.push(ModuleSlot::new(
-            name.to_string(),
-            module,
-            instance,
-            version,
-            budget,
-            memory_pages,
-            jit,
-            aot,
-            allowed,
-            doc,
-            true,
-            system_plan,
-        ));
+        let mut slot =
+            ModuleSlot::new(name.to_string(), module, instance, version, budget, memory_pages, jit, aot, allowed, doc, true, system_plan);
+        slot.provider_measurement = self.measure_providers.then(Default::default);
+        self.modules.push(slot);
         self.invalidate_topology();
         Ok(id)
     }

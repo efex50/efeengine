@@ -169,3 +169,7 @@ efescript inspect my_mod.efmod
 
 Full signatures: [engine](../../reference/rust/core/engine.md), [scripting](../../reference/rust/core/scripting.md).
 See also: [host.md](host.md), [game-api.md](game-api.md).
+
+For player-reviewed mods, build a clean consent request from inspection, and use the
+approval store to supply the normal loader's policy. A game may display the reusable
+screen or send the typed request to its own launcher. See [native mod consent](../../../NATIVE_MODS.md#your-own-launcher).

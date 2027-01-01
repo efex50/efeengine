@@ -59,13 +59,13 @@ cargo run -p efescript --bin efescript -- pack \
 
 (To keep the library external instead of embedded, pass `--external <LIB>` to `native-describe` and place `<LIB>` beside `target/fastmath.efmod`.)
 
-4. Run with the approved native library:
+4. Open the consent screen. Choose Deny, Run fallback, or Allow native library and confirm. You can revoke the approval from the game window.
 
 ```sh
 cargo run -p native_mod -- target/fastmath.efmod
 ```
 
-Expected output includes `backend: in_process (approved_in_process, target <TARGET>)`, `fastmath dot=32.0 add=42`, and `mapped images: 1 (...)`.
+Headless native runs use `cargo run --offline -p native_mod --no-default-features -- --approve target/fastmath.efmod`. Expected output includes `backend: in_process (approved_in_process, target <TARGET>)`, `fastmath dot=32.0 add=42`, and `mapped images: 1 (...)`.
 
 5. Run with the portable EFVM fallback (no native loader, no native approval):
 
@@ -81,4 +81,28 @@ Expected output includes `backend: efvm_fallback (wasm_only)` and `fastmath dot=
 (cd xtask/pwa-e2e && npm ci) && node examples/native_mod/tests/web/run.mjs chromium
 ```
 
-Expected output on the page includes `backend: efvm_fallback (browser_fallback)` and `fastmath dot=32.0 add=42`.
+Expected output on the page includes `backend: efvm_fallback (wasm_only)` and `fastmath dot=32.0 add=42`.
+
+## Custom launcher and captures
+
+Run the custom launcher using the same approval store as the game:
+
+```sh
+cargo run --offline -p native_mod -- --launcher target
+cargo run --offline -p native_mod --no-default-features -- --launcher-json target
+```
+
+The native store defaults to `config/mod-consent.json` under the game's platform
+data directory. Set `EFE_CONSENT_STORE` to an explicit host-owned location to
+share it with a separate launcher.
+
+To capture the request and warning steps with the native fallback UI backend:
+
+```sh
+EFE_CAPTURE=target/consent-shots EFE_CAPTURE_SECONDS=2 \
+  EFE_CAPTURE_INPUT="0.3 shot request; 0.5 key Right; 0.7 key Right; 0.9 key Enter; 1.4 shot warning" \
+  cargo run --offline -p native_mod -- target/fastmath.efmod
+
+EFE_CAPTURE=target/launcher-shot EFE_CAPTURE_SECONDS=1 EFE_CAPTURE_INPUT="0.5 shot launcher" \
+  cargo run --offline -p native_mod -- --launcher target
+```

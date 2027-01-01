@@ -30,7 +30,9 @@ mod load;
 mod mods;
 mod native;
 mod packages;
+mod provider_stats;
 mod provides;
+pub use provider_stats::ProviderDiagnostics;
 mod reload;
 #[cfg(feature = "buke")]
 mod repl;
@@ -64,6 +66,7 @@ pub use packages::{
     NativeSelectionReason, Preset, PresetPolicy, Reloaded, RiskLevel, UnloadReport, approve_mod, capability_catalog, capability_info,
     load_approved_mod,
 };
+pub use packages::{consent_request, consent_store};
 #[cfg(feature = "buke")]
 pub use repl::{DEFAULT_REPL_BUDGET, LoadBukeError, RESET_COMMAND, RESET_MESSAGE, ReplSession};
 #[cfg(feature = "buke")]
@@ -147,6 +150,7 @@ pub struct Scripting {
     pub(crate) external_factory: Option<Arc<dyn ExternalProviderFactory>>,
     pub(crate) external_count: usize,
     pub(crate) native_host_mode: Option<NativeMode>,
+    measure_providers: bool,
     pub(crate) warned: HashSet<String>,
     /// Qualified events scripts may not send (see [`set_host_only_event`](Self::set_host_only_event)).
     host_only_events: Arc<HashSet<String>>,
@@ -212,6 +216,7 @@ impl Scripting {
             external_factory: None,
             external_count: 0,
             native_host_mode: None,
+            measure_providers: false,
             warned: HashSet::new(),
             host_only_events: Arc::new(HashSet::new()),
             cache: ScriptCache::new(cache),

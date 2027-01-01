@@ -54,7 +54,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use efeengine_core::log::{LogMsg, Logger, NewDefaultLogger, set_global_logger};
 use efeengine_core::prelude::*;
-use efeengine_core::scripting::{ModuleInfo, ScriptBackend, ScriptStats, Scripting};
+use efeengine_core::scripting::ModuleInfo;
+#[cfg(test)]
+use efeengine_core::scripting::{ScriptBackend, Scripting};
+
+mod scripts;
+pub use scripts::ScriptsInfo;
+use scripts::{refresh_scripts, scripts_tab};
 
 use crate::console::{self, console_tab, console_update};
 pub use crate::console::{ConsoleEntry, ConsoleState};
@@ -186,50 +192,6 @@ impl DebugExtraTabs {
     }
 }
 
-/// How often (seconds) the Scripts tab reads the engine.
-const SCRIPTS_REFRESH: f32 = 0.5;
-
-/// A copy of the scripting state for the Scripts tab, refreshed at most twice a second while that
-/// tab is showing (so the view stays cheap). A resource.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScriptsInfo {
-    /// Whether the snapshot was ever filled (false: nothing read yet).
-    pub read: bool,
-    pub backend: ScriptBackend,
-    /// The `jit` feature is compiled in and the target supports it.
-    pub jit_available: bool,
-    pub stats: ScriptStats,
-    /// Every module slot, loaded or not, in id order.
-    pub modules: Vec<ModuleInfo>,
-    /// Seconds since the last refresh, as of that refresh (so 0; infinite while the tab is not
-    /// showing: the next show reads at once). Not advanced between refreshes.
-    pub age: f32,
-}
-
-impl Default for ScriptsInfo {
-    fn default() -> Self {
-        ScriptsInfo {
-            read: false,
-            backend: ScriptBackend::default(),
-            jit_available: false,
-            stats: ScriptStats::default(),
-            modules: Vec::new(),
-            age: f32::INFINITY,
-        }
-    }
-}
-
-impl ScriptsInfo {
-    /// Loaded modules.
-    pub fn loaded(&self) -> usize {
-        self.modules.iter().filter(|m| m.loaded).count()
-    }
-    /// Loaded modules that run on the JIT.
-    pub fn on_jit(&self) -> usize {
-        self.modules.iter().filter(|m| m.loaded && m.jit).count()
-    }
-}
-
 /// `s` without everything that is not an ASCII digit.
 fn digits_only(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
@@ -352,46 +314,6 @@ fn menu_update(cx: &mut Ctx) {
     }
 }
 
-/// Copies the scripting state into [`ScriptsInfo`]: only while the window shows the Scripts tab, and
-/// at most every [`SCRIPTS_REFRESH`] seconds (at once when the tab was just opened).
-fn scripts_update(cx: &mut Ctx) {
-    let shown = cx.resources.get::<UiViews>().is_some_and(|v| v.is_enabled(DEBUG_MENU_VIEW))
-        && cx.resources.get::<DebugState>().is_some_and(|s| s.tab == DebugTab::Scripts);
-    let dt = cx.time.delta();
-    // The age lives in a private resource: writing `ScriptsInfo` every frame would wake the view.
-    let age = {
-        let Some(clock) = cx.resources.get_mut::<ScriptsClock>() else { return };
-        clock.0 = if shown { clock.0 + dt } else { f32::INFINITY };
-        clock.0
-    };
-    if !shown || age < SCRIPTS_REFRESH {
-        // Hidden: the next show reads at once (the view is woken when the tab or window changes).
-        if !shown
-            && cx.resources.get::<ScriptsInfo>().is_some_and(|i| i.age.is_finite())
-            && let Some(info) = cx.resources.get_mut::<ScriptsInfo>()
-        {
-            info.age = f32::INFINITY;
-        }
-        return;
-    }
-    refresh_scripts(cx);
-}
-
-/// Reads the scripting state into [`ScriptsInfo`] and restarts the refresh timer.
-fn refresh_scripts(cx: &mut Ctx) {
-    if let Some(clock) = cx.resources.get_mut::<ScriptsClock>() {
-        clock.0 = 0.0;
-    }
-    let Some(info) = cx.resources.get_mut::<ScriptsInfo>() else { return };
-    info.age = 0.0;
-    let sc = &*cx.scripting;
-    info.read = true;
-    info.backend = sc.backend();
-    info.jit_available = Scripting::jit_available();
-    info.stats = sc.stats();
-    info.modules = sc.modules();
-}
-
 fn fps_update(cx: &mut Ctx) {
     let dt = cx.time.delta();
     if dt <= 0.0 {
@@ -412,9 +334,6 @@ fn fps_update(cx: &mut Ctx) {
 /// The unrounded smoothed FPS (private; [`Fps`] follows it when the rounded value changes).
 #[derive(Default)]
 struct FpsSmooth(f32);
-
-/// Seconds since the Scripts tab last read the engine.
-struct ScriptsClock(f32);
 
 /// Bumped when new log lines arrived, at most [`LOG_REFRESH`] seconds apart: the view's wake-up for
 /// the log (a burst of lines is one rebuild, not one per line).
@@ -665,54 +584,6 @@ fn module_row(m: &ModuleInfo) -> El<DebugMsg> {
     column![head, info, container().class("separator").key("sep")].width(Size::Fill)
 }
 
-fn scripts_tab(info: &ScriptsInfo) -> El<DebugMsg> {
-    let jit = if !info.jit_available {
-        "not compiled in".to_string()
-    } else {
-        format!("compiled in, {} of {} modules active", info.on_jit(), info.loaded())
-    };
-    let st = &info.stats;
-    let choose = |label: &str, key: &str, b: ScriptBackend| {
-        let btn = button(label).key(key).class("tab").on_click(DebugMsg::SetBackend(b));
-        if info.backend == b { btn.class("tab-active") } else { btn }
-    };
-    // Without the JIT every choice runs the interpreter, so the switch is replaced by a note.
-    let backend_control = if info.jit_available {
-        row![
-            choose("Interpreter", "b_interp", ScriptBackend::Interpreter),
-            choose("Auto", "b_auto", ScriptBackend::Auto),
-            choose("JIT", "b_jit", ScriptBackend::Jit),
-        ]
-        .key("control")
-    } else {
-        row![text("JIT not compiled in (build with --jit)").class("muted").key("no_jit")].key("control")
-    };
-    let no_grant = info.modules.iter().filter(|m| m.loaded && !m.jit_allowed).count();
-    let mut col = column![
-        setting_row("backend", "Backend", backend_control),
-        setting_row("jit", "JIT", text(jit)),
-        setting_row("lanes", "Lanes (last run)", text(st.lanes.to_string())),
-        setting_row("conflicts", "Write conflicts", text(st.write_conflicts.to_string())),
-        setting_row("overflows", "Spawn overflows", text(st.spawn_overflows.to_string())),
-        setting_row("dropped", "Dropped events", text(st.dropped_events.to_string())),
-        text(format!("Modules ({} loaded of {})", info.loaded(), info.modules.len())).key("modules_title").class("wire-row").bold(true),
-        container().class("separator").key("sep_modules"),
-    ]
-    .width(Size::Fill);
-    if info.modules.is_empty() {
-        col = col.child(text("(no scripts or mods loaded)").class("muted").class("wire-row").key("empty"));
-    }
-    if info.jit_available && info.backend != ScriptBackend::Interpreter && no_grant > 0 {
-        col = col.child(
-            text(format!("{no_grant} mod(s) stay interpreted: no jit grant (Grant::jit)")).class("muted").class("wire-row").key("no_grant"),
-        );
-    }
-    for m in &info.modules {
-        col = col.child(module_row(m).key(format!("m{}", m.id.0)));
-    }
-    scroll().width(Size::Fill).height(Size::Fill).key("scripts").child(col)
-}
-
 /// The whole window. `recent`: log lines, newest first.
 fn menu_view(
     fps: f32,
@@ -830,19 +701,17 @@ impl Plugin for DebugMenuPlugin {
         let limit = engine.config().max_fps.filter(|f| f.is_finite() && *f > 0.0).map_or(0, |f| f.round() as u32);
         engine.insert_resource(Fps::default());
         engine.insert_resource(FpsSmooth::default());
-        engine.insert_resource(ScriptsClock(f32::INFINITY));
         engine.insert_resource(LogTick::default());
         engine.insert_resource(LogWatch { seen: lines().lock().map_or(0, |s| s.next_id), since: f32::INFINITY });
         engine.add_system(Stage::Update, log_update).name("debug_menu_log");
         engine.insert_resource(DebugState::with_limit(limit));
-        engine.insert_resource(ScriptsInfo::default());
         let console_state = match console::register(engine) {
             Some(host) => ConsoleState::with_host(host),
             None => ConsoleState::default(),
         };
         engine.insert_resource(console_state);
         engine.add_system(Stage::Update, console_update).name("debug_menu_console");
-        engine.add_system(Stage::Update, scripts_update).name("debug_menu_scripts");
+        scripts::install(engine);
         engine.add_system(Stage::Update, menu_update).order(order::EARLY).name("debug_menu_update");
         engine.add_system(Stage::Update, fps_update).name("debug_menu_fps");
         engine.insert_resource(DebugExtraTabs::default());

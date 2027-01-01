@@ -141,6 +141,8 @@ pub(crate) struct ModuleSlot {
     pub external: Option<super::external_provider::ExternalSlot>,
     /// Backend selection made once at load for format 3 mods (`None` for formats 1/2 and game modules).
     pub native_selection: Option<super::packages::NativeSelection>,
+    /// Call statistics, present only while the host measures providers.
+    pub(super) provider_measurement: Option<super::provider_stats::CallStats>,
     /// Doc of the namespace the mod's provides live in (only used with section 13).
     pub doc: String,
     /// What a loaded `.efmod` package adds (manifest, grant, assets); `None` for game modules
@@ -284,6 +286,7 @@ impl ModuleSlot {
             provides,
             external: None,
             native_selection: None,
+            provider_measurement: None,
             doc,
             package: None,
             #[cfg(feature = "buke")]
@@ -333,6 +336,7 @@ impl ModuleSlot {
         self.instance = None;
         self.external = None;
         self.native_selection = None;
+        self.provider_measurement = None;
         self.package = None;
         self.state_reset_pending = false;
         self.may_spawn = false;

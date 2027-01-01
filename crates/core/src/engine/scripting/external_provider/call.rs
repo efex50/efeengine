@@ -259,9 +259,9 @@ fn invoke_provider(
     }
     slot.remaining -= units;
     ensure_output_buf(output_buf);
-    let started = Instant::now();
+    let started = slot.provider_measurement.as_ref().map(|_| Instant::now());
     let call_res = provider.call(fn_desc.id, input_bytes, output_buf);
-    let elapsed_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    let elapsed_ns = started.map_or(0, |time| u64::try_from(time.elapsed().as_nanos()).unwrap_or(u64::MAX));
 
     let slot = host.slots[local].as_mut().expect("slot stays in lane");
     let ext = slot.external.as_mut().expect("external stays in slot");
@@ -547,6 +547,19 @@ pub(crate) fn native_loaded(c: &mut Caller<'_, ScriptHost>, _a: &Args<'_>, r: &m
 /// Host function `engine.native.call(name: str, input: bytes, output: bytes) -> i64`: calls a
 /// symbol on the calling mod's own live native provider using ABI v1 wire frames.
 pub(crate) fn native_call(c: &mut Caller<'_, ScriptHost>, a: &Args<'_>, r: &mut Results<'_>) -> Result<HostOk, Trap> {
+    let Some(id) = c.host().current else {
+        return Err(Trap::Host("engine.native.call: no calling module".into()));
+    };
+    let started = super::super::provider_stats::start(c.host(), id);
+    let result = native_call_inner(c, id, a, r);
+    if let Some(started) = started {
+        let bytes = if result.is_ok() { (a.bytes(1).map_or(0, |arg| arg.len), r.raw()[0]) } else { (0, 0) };
+        super::super::provider_stats::finish(c.host(), id, started, &result, bytes);
+    }
+    result
+}
+
+fn native_call_inner(c: &mut Caller<'_, ScriptHost>, id: ModuleId, a: &Args<'_>, r: &mut Results<'_>) -> Result<HostOk, Trap> {
     let name = c.read_str(a.str(0)?)?;
     let in_slice = a.bytes(1)?;
     let out_slice = a.bytes(2)?;
@@ -555,9 +568,6 @@ pub(crate) fn native_call(c: &mut Caller<'_, ScriptHost>, a: &Args<'_>, r: &mut 
     };
     let (Some(out_ptr), Some(out_len)) = (nonneg(out_slice.ptr), nonneg(out_slice.len)) else {
         return Err(Trap::Host("engine.native.call: negative output pointer or length".into()));
-    };
-    let Some(id) = c.host().current else {
-        return Err(Trap::Host("engine.native.call: no calling module".into()));
     };
     let (mod_name, descriptor, fn_idx) = {
         let Some(slot) = c.host().slot(id) else {

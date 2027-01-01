@@ -61,8 +61,8 @@ pub mod scripting {
     #[cfg(feature = "buke")]
     pub use crate::engine::scripting::buke_rt::{self, BukeHeap, BukeQuota, BukeStats, RootMaps};
     pub use crate::engine::scripting::{
-        CodeStats, LogLevel, LogLine, ModuleId, ModuleInfo, Script, ScriptError, ScriptEvent, ScriptEventError, ScriptHost,
-        ScriptReloadPolicy, ScriptStats, Scripting,
+        CodeStats, LogLevel, LogLine, ModuleId, ModuleInfo, ProviderDiagnostics, Script, ScriptError, ScriptEvent, ScriptEventError,
+        ScriptHost, ScriptReloadPolicy, ScriptStats, Scripting,
     };
     #[cfg(feature = "buke")]
     pub use crate::engine::scripting::{DEFAULT_REPL_BUDGET, LoadBukeError, REPL_MODULE, ReplSession};
@@ -84,6 +84,7 @@ pub mod mods {
         ProviderError, ProviderStats, Reloaded, RiskLevel, SpawnedBy, UnloadReport, approve_mod, capability_catalog, capability_info,
         load_approved_mod,
     };
+    pub use crate::engine::scripting::{consent_request, consent_store};
 }
 
 pub mod cache {
