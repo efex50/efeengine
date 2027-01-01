@@ -2,6 +2,10 @@
 
 #![allow(dead_code)]
 
+pub mod judge;
+pub mod judge_geom;
+pub mod scenes;
+
 use efeengine_core::math::Vec3;
 use efeengine_navigation::{
     BakeBudget, BakeConfig, BakeError, BakeInput, BakeJob, BakeLimits, BakeProgress, BakedMap, GroundBakeSettings, GroundInput, NavExtent,

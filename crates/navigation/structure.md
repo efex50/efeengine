@@ -157,6 +157,7 @@ tests/
 ├── fixtures/ground3d/   # Shared triangle fixtures, bake helpers and standing-clearance checks
 ├── ground3d.rs         # Indoor fixtures, layers, link roles, budgets and asset round trip
 ├── ground3d_review.rs  # Coordinates, border walls, headroom, ledges, limits and cancellation
+├── ground3d_random.rs  # 72 seeded random scenes judged by `fixtures/ground3d/{scenes,judge,judge_geom}.rs`, with planted-fault checks of the judge
 ├── ground3d_seams.rs   # Diagonal and signed-coordinate seams
 ├── jobs.rs               # WP8: `BakeJob` step budgets (measured), cancel at every step, mock 3D kernel, worker vs cooperative parity, draining worker slot retention, stale revision discarding, queue limit, hash tests
 ├── publication.rs        # WP8: atomic batch publication between ticks, replace while searching, stale source revision discard, scene unload cancels queued publish, end-to-end plugin flow
