@@ -75,7 +75,8 @@ fn bindings_are_up_to_date() {
 fn built_wasm_dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("wasm_mods_out");
+        // One folder per process: nextest runs every test in its own, and each clears the folder first.
+        let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("wasm_mods_out/{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&out);
         let script = example_dir().join("build_mods.py");
         let o = match Command::new("python3").arg(&script).arg("--out").arg(&out).output() {
